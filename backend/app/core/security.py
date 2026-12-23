@@ -18,6 +18,8 @@ from fastapi import Depends, HTTPException, Request, WebSocket, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import Settings, get_settings
+from app.core.keycloak import KeycloakOidcClient
+from app.core.linux_auth import LinuxAuthenticator
 
 Role = Literal["admin", "operator", "viewer"]
 ROLE_LEVEL: dict[str, int] = {"viewer": 1, "operator": 2, "admin": 3}
@@ -70,7 +72,10 @@ class AuthStore:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.jwt_secret = settings.resolve_jwt_secret()
         self.users: dict[str, UserAccount] = {}
+        self.linux_auth = LinuxAuthenticator(settings)
+        self.keycloak = KeycloakOidcClient(settings)
         self._ws_tickets: dict[str, tuple[AuthenticatedUser, float]] = {}
         self._failed_logins: dict[str, deque[float]] = defaultdict(deque)
         self._load_users()
@@ -144,8 +149,30 @@ class AuthStore:
     def clear_failed_logins(self, client_ip: str) -> None:
         self._failed_logins.pop(client_ip, None)
 
-    def authenticate(self, username: str, password: str, client_ip: str) -> AuthenticatedUser:
+    def authenticate(
+        self,
+        username: str,
+        password: str,
+        client_ip: str,
+        auth_method: Literal["local", "linux"] = "local",
+    ) -> AuthenticatedUser:
         self.check_rate_limit(client_ip)
+
+        if auth_method == "linux":
+            try:
+                uname, role, display = self.linux_auth.authenticate(username, password)
+            except HTTPException:
+                self.record_failed_login(client_ip)
+                raise
+            self.clear_failed_logins(client_ip)
+            return AuthenticatedUser(username=uname, role=role, display_name=display)  # type: ignore[arg-type]
+
+        if not self.settings.auth_local_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="L'authentification locale est désactivée par l'administrateur.",
+            )
+
         account = self.users.get(username)
         if not account or not verify_password(password, account.password_hash):
             self.record_failed_login(client_ip)
@@ -173,7 +200,7 @@ class AuthStore:
         }
         return jwt.encode(
             payload,
-            self.settings.jwt_secret_key,
+            self.jwt_secret,
             algorithm=self.settings.jwt_algorithm,
         )
 
@@ -181,7 +208,7 @@ class AuthStore:
         try:
             payload = jwt.decode(
                 token,
-                self.settings.jwt_secret_key,
+                self.jwt_secret,
                 algorithms=[self.settings.jwt_algorithm],
             )
             username = payload.get("sub")
@@ -254,11 +281,6 @@ def get_current_user(
         token = credentials.credentials
     elif request.cookies.get(store.settings.cookie_name):
         token = request.cookies.get(store.settings.cookie_name)
-    elif request.query_params.get("ticket"):
-        # Allowed specifically for EventSource (SSE) where custom headers aren't supported
-        user = store.consume_ws_ticket(request.query_params["ticket"])
-        if user:
-            return user
 
     if not token:
         raise HTTPException(
@@ -266,6 +288,20 @@ def get_current_user(
             detail="Authentification requise.",
         )
     return store.decode_token(token)
+
+
+def get_sse_user(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    store: AuthStore = Depends(get_auth_store),
+) -> AuthenticatedUser:
+    """Dedicated dependency for EventSource (SSE) endpoints allowing single-use tickets."""
+    ticket = request.query_params.get("ticket")
+    if ticket:
+        user = store.consume_ws_ticket(ticket)
+        if user:
+            return user
+    return get_current_user(request, credentials, store)
 
 
 def require_role(min_role: Role):

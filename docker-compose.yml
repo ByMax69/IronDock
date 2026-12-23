@@ -1,105 +1,68 @@
 # ==============================================================================
-# IronDock — Déploiement Production sur Hôte Linux (KVM/libvirt + Docker + SMART)
+# IronDock — Déploiement simplifié (prêt à l'emploi sans .env obligatoire)
 # ==============================================================================
-# Prérequis :
-#   1. cp .env.example .env && éditer JWT_SECRET_KEY + IRONDOCK_ADMIN_PASSWORD_HASH
-#   2. Adapter la liste `devices:` ci-dessous aux disques réels de votre serveur (`lsblk`)
-#   3. Exposer derrière un reverse-proxy HTTPS (voir deploy/nginx.conf ou traefik-labels.yml)
+# Lancer immédiatement :
+#   docker compose up -d --build
+#
+# Changer le port ou le mot de passe sans toucher au fichier :
+#   PORT=8080 IRONDOCK_ADMIN_PASSWORD='MonMotDePasse!' docker compose up -d
 # ==============================================================================
 
 services:
   irondock:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    build: .
     image: irondock:1.0.0
     container_name: irondock
     restart: unless-stopped
-
-    # IMPORTANT RÉSEAU :
-    # - `network_mode: host` permet :
-    #     1) de joindre les ports VNC locaux QEMU (127.0.0.1:59xx) sans exposer VNC sur 0.0.0.0
-    #     2) d'observer directement toutes les interfaces réseau physiques/bridges de l'hôte
-    #   Dans ce mode, limiter l'écoute sur 127.0.0.1:8000 (via HOST=127.0.0.1) et placer
-    #   Nginx/Caddy/Traefik devant pour TLS/HTTPS.
-    # - Si vous préférez un réseau bridge isolé, commentez `network_mode: host`,
-    #   décommentez `ports:` et configurez VNC sur socket UNIX ou IP du bridge (`VNC_HOST_OVERRIDE`).
     network_mode: host
-    # ports:
-    #   - "127.0.0.1:8000:8000"
 
     env_file:
       - path: .env
         required: false
 
     environment:
-      IRONDOCK_ENV: ${IRONDOCK_ENV:-production}
+      PORT: ${PORT:-8000}
       MOCK_MODE: ${MOCK_MODE:-false}
-      HOST_PROC: /host/proc
-      HOST_SYS: /host/sys
-      DOCKER_HOST: ${DOCKER_HOST:-unix:///var/run/docker.sock}
-      LIBVIRT_URI: ${LIBVIRT_URI:-qemu:///system}
+      AUTH_LOCAL_ENABLED: ${AUTH_LOCAL_ENABLED:-true}
+      AUTH_LINUX_ENABLED: ${AUTH_LINUX_ENABLED:-false}
+      AUTH_KEYCLOAK_ENABLED: ${AUTH_KEYCLOAK_ENABLED:-false}
+      IRONDOCK_ADMIN_USER: ${IRONDOCK_ADMIN_USER:-admin}
+      IRONDOCK_ADMIN_PASSWORD: ${IRONDOCK_ADMIN_PASSWORD:-admin123!}
+      IRONDOCK_ADMIN_PASSWORD_HASH: ${IRONDOCK_ADMIN_PASSWORD_HASH:-}
 
-    # Minimisation des privilèges : pas de `privileged: true` !
-    # SYS_RAWIO est requis uniquement par `smartctl` pour les ioctl ATA/NVMe.
+    # SYS_RAWIO : lecture SMART | SYS_ADMIN : création/démontage tmpfs RAM
     cap_drop:
       - ALL
     cap_add:
       - SYS_RAWIO
+      - SYS_ADMIN
       - DAC_OVERRIDE
     security_opt:
       - no-new-privileges:true
 
     volumes:
-      # 1. Intégration Docker (alternative durcie : utiliser le sidecar docker-proxy ci-dessous)
+      - irondock-data:/data
       - /var/run/docker.sock:/var/run/docker.sock:rw
-
-      # 2. Intégration libvirt / KVM (compatible Cockpit)
-      # On monte le dossier /var/run/libvirt plutôt que le fichier socket seul :
-      # cela survit aux redémarrages de libvirtd et évite de créer un faux dossier libvirt-sock.
       - /var/run/libvirt:/var/run/libvirt:rw
-      # Décommentez si vos VMs utilisent des sockets UNIX VNC dans /var/lib/libvirt/qemu
-      # - /var/lib/libvirt/qemu:/var/lib/libvirt/qemu:rw
-
-      # 3. Métriques hôte réelles en lecture seule (CPU, RAM, réseau, OS)
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /etc/os-release:/host/etc/os-release:ro
+      - type: bind
+        source: /mnt/irondock-tmpfs
+        target: /mnt/irondock-tmpfs
+        bind:
+          create_host_path: true
+          propagation: rshared
+      # Pour activer l'authentification par comptes Linux natifs (AUTH_LINUX_ENABLED=true) :
+      # - /etc/passwd:/host/etc/passwd:ro
+      # - /etc/group:/host/etc/group:ro
+      # - /etc/shadow:/host/etc/shadow:ro
 
-    # 4. Accès SMART ciblé par périphérique (recommandé à la place de monter tout /dev)
-    # Adaptez aux disques présents sur votre serveur (`sudo smartctl --scan-open`).
-    # Pour un SSD NVMe, mappez à la fois le contrôleur (/dev/nvme0) et le namespace (/dev/nvme0n1).
+    # Sur serveur physique avec disques SMART, décommentez vos disques (`lsblk -d`) :
     # devices:
     #   - /dev/sda:/dev/sda:ro
     #   - /dev/nvme0:/dev/nvme0:ro
     #   - /dev/nvme0n1:/dev/nvme0n1:ro
 
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "5"
-
-  # ============================================================================
-  # OPTION SÉCURITÉ AVANCÉE : Proxy filtrant pour le socket Docker
-  # ============================================================================
-  # Pour éviter de monter /var/run/docker.sock directement dans IronDock :
-  # 1. Décommentez ce service et passez IronDock en mode bridge (sans network_mode: host)
-  # 2. Définissez DOCKER_HOST=http://docker-proxy:2375 dans .env
-  #
-  # docker-proxy:
-  #   image: tecnativa/docker-socket-proxy:0.3
-  #   container_name: irondock-docker-proxy
-  #   restart: unless-stopped
-  #   read_only: true
-  #   environment:
-  #     CONTAINERS: 1
-  #     POST: 1
-  #     INFO: 1
-  #     VERSION: 1
-  #     IMAGES: 0
-  #     VOLUMES: 0
-  #     NETWORKS: 0
-  #     EXEC: 0
-  #   volumes:
-  #     - /var/run/docker.sock:/var/run/docker.sock:ro
+volumes:
+  irondock-data:

@@ -1,25 +1,61 @@
 # IronDock - Unified Linux Host Control Plane
 
-**IronDock** est une application web d'administration d'infrastructure Linux inspirée de **Red Hat OpenShift Console (PatternFly)** et de **Cockpit**, packagée en un conteneur Docker multi-architecture (`linux/amd64`, `linux/arm64`).
+**IronDock** est une console web unifiée d'administration d'infrastructure Linux inspirée de **Red Hat OpenShift Console (PatternFly)** et de **Cockpit**, packagée en un seul conteneur Docker multi-architecture (`linux/amd64`, `linux/arm64`).
 
-Elle centralise en temps réel sur un point d'entrée unique :
-- **La supervision hôte & matérielle** : CPU, RAM, systèmes de fichiers, **bande passante réseau temps réel (Upload/Download)** par interface ou global, et **santé SMART des disques** HDD/SSD/NVMe (température, `PASSED`/`FAILED`, usure SSD, heures de fonctionnement, alertes).
-- **Les machines virtuelles (libvirt / QEMU / KVM)** : inventaire `UP`/`DOWN`, vCPU/RAM/IP, actions (`Démarrer`, `Arrêter ACPI`, `Forcer destroy`, `Redémarrer`) et **console interactive intégrée dans la page** (**noVNC** graphique + **xterm.js** console série).
-- **Les conteneurs Docker** : inventaire `UP`/`DOWN`, images, ports, consommation CPU/RAM, actions (`Démarrer`, `Arrêter`, `Redémarrer`) et **logs en direct (SSE)**.
-- **La recherche unifiée globale (`Ctrl+K`)** : filtrage instantané sur VMs et conteneurs par nom, ID, image, tag/label, IP ou état (`UP`/`DOWN`).
+## Fonctionnalités Clés
+
+- **Supervision Hôte & Réseau 24h** : CPU, RAM, partitions, **bande passante réseau temps réel (RX/TX)** et **historique persistant sur 24 heures** (`Temps réel`, `1h`, `6h`, `24h`) avec statistiques moyenne/pic/volume et survol horodaté.
+- **Stockage, Santé SMART, Planification & Disques RAM (`tmpfs`)** :
+  - État SMART des disques HDD/SSD/NVMe (température, `PASSED`/`FAILED`, usure SSD, heures, alertes).
+  - **Planificateur de vérifications SMART** intégré (horaire, quotidien, hebdomadaire, intervalle personnalisé ; scan santé, self-test `short` ou `long`, déclenchement manuel et historique persisté).
+  - **Création et gestion de disques RAM (`tmpfs`)** sécurisés sous `/mnt/irondock-tmpfs` avec garde-fou mémoire et choix des permissions/options (`noexec`, `nosuid`, `nodev`).
+- **Machines Virtuelles (libvirt / QEMU / KVM)** : inventaire `UP`/`DOWN`, vCPU/RAM/IP, actions (`Démarrer`, `Arrêter ACPI`, `Forcer destroy`, `Redémarrer`) et **console interactive fiabilisée intégrée** (**noVNC** + **xterm.js**) avec **copier-coller autorisé depuis l'hôte** (clipboard RFB + injection clavier universelle KVM + zone de collage HTTP + `Ctrl+Shift+C/V`), reconnexion automatique et raccourcis (`Ctrl+Alt+Del`, `TTY1/2`).
+- **Conteneurs Docker** : présentation enrichie avec bandeau KPI (CPU/RAM cumulés), **double vue Cartes / Tableau**, tri multi-critères, actions (`Démarrer`, `Arrêter`, `Redémarrer`) et **logs en direct (SSE)**.
+- **WebApp Installable (PWA) & Smartphone** : interface responsive mobile-first (tiroir latéral mobile, barre de navigation inférieure tactile, cartes VMs/conteneurs, bouton *Installer l'app* Android/Desktop, support iOS Safari, Service Worker sécurisé sans cache `/api/*`).
+- **Authentification au choix** : **Comptes locaux** (PBKDF2), **Utilisateurs natifs de l'OS Linux** (`/etc/shadow` `libcrypt` / PAM avec mapping de groupes `sudo`/`docker`/`libvirt` → RBAC) et **Keycloak SSO** (OpenID Connect Authorization Code + PKCE `S256` + vérification cryptographique JWKS).
+- **Sécurité auditée** : JWT `HttpOnly`, protection anti-CSRF (`Origin`/`Referer`), CSP stricte, `Cache-Control: no-store` sur `/api/*`, `FORWARDED_ALLOW_IPS` restreint, zéro appel shell et rapport d'audit complet dans [`docs/security-audit.md`](./docs/security-audit.md).
+
+---
+
+## Démarrage Ultra-Rapide (1 seule commande, sans `.env` obligatoire)
+
+### Lancement standard sur hôte Linux
+```bash
+docker compose up -d --build
+```
+*(Ou version encore plus épurée : `docker compose -f docker-compose.simple.yml up -d --build`.)*
+
+Changer le port ou le mot de passe admin sans éditer aucun fichier :
+```bash
+PORT=8080 IRONDOCK_ADMIN_PASSWORD='MonMotDePasseFort!' docker compose up -d
+```
+
+- Interface web : **http://localhost:8000** (ou le `PORT` choisi)
+- Identifiants par défaut : `admin` / `admin123!`
+- La clé JWT, l'historique réseau 24h et les planifications SMART sont automatiquement persistés dans le volume Docker `irondock-data`.
+
+### Mode Démonstration (sans KVM, Docker ni disques physiques)
+```bash
+docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build
+```
+Comptes démo : `admin` / `admin123!`, `operator` / `operator123!`, `viewer` / `viewer123!`.
+
+### Variante Production Durcie (proxy Docker filtrant)
+```bash
+docker compose -f deploy/docker-compose.hardened.yml up -d --build
+```
 
 ---
 
 ## Documentation d'Architecture & Exploitation
 
-L'ensemble du dossier documentaire est versionné dans [`docs/`](./docs/) :
-
 | Document | Contenu |
 | :--- | :--- |
-| [**Cahier des Charges (`docs/cdc.md`)**](./docs/cdc.md) | Périmètre fonctionnel, exigences non fonctionnelles, critères d'acceptation, sécurité et hors-scope. |
-| [**High-Level Design (`docs/hld.md`)**](./docs/hld.md) | Architecture globale (Mermaid), découpage des composants, flux de données, stratégie reverse-proxy, modèle STRIDE et ADR. |
-| [**Low-Level Design (`docs/lld.md`)**](./docs/lld.md) | Spécifications des modules, contrats API REST/WebSocket/SSE, payloads JSON, proxy console noVNC/TTY, mappings Docker et diagrammes de séquence. |
-| [**Guide d'Exploitation (`docs/operations.md`)**](./docs/operations.md) | Prérequis hôte (Cockpit/libvirt/Docker/smartmontools), installation, checklist permissions hôte, troubleshooting, limites connues et FAQ sécurité. |
+| [**Cahier des Charges (`docs/cdc.md`)**](./docs/cdc.md) | Périmètre fonctionnel, exigences non fonctionnelles, critères d'acceptation et sécurité. |
+| [**High-Level Design (`docs/hld.md`)**](./docs/hld.md) | Architecture globale (Mermaid), flux temps réel & 24h, sécurité STRIDE et ADR. |
+| [**Low-Level Design (`docs/lld.md`)**](./docs/lld.md) | Modules, contrats API REST/WS/SSE, planificateur SMART, `tmpfs`, proxy console et séquences. |
+| [**Guide d'Exploitation (`docs/operations.md`)**](./docs/operations.md) | Prérequis hôte, Auth Linux/Keycloak, PWA mobile, checklist sécurité et troubleshooting. |
+| [**Audit de Sécurité (`docs/security-audit.md`)**](./docs/security-audit.md) | Synthèse des contrôles OWASP/STRIDE, correctifs appliqués et recommandations production. |
 
 ---
 
@@ -27,109 +63,40 @@ L'ensemble du dossier documentaire est versionné dans [`docs/`](./docs/) :
 
 ```text
 cockpit/
-├── docs/
-│   ├── cdc.md                       # Cahier des charges consolidé
-│   ├── hld.md                       # High-Level Design (schémas Mermaid, sécurité, ADR)
-│   ├── lld.md                       # Low-Level Design (API, WS, proxy console, séquences)
-│   └── operations.md                # Guide d'installation, exploitation, troubleshooting, FAQ
+├── docs/                            # cdc.md, hld.md, lld.md, operations.md
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                  # FastAPI + middleware sécurité + service SPA
-│   │   ├── core/                    # config.py, security.py (JWT/RBAC/PBKDF2), audit.py
+│   │   ├── main.py                  # FastAPI + lifespan (TelemetryHub + SmartScheduler) + SPA
+│   │   ├── core/                    # config.py, security.py (JWT auto-persisté, RBAC), audit.py
 │   │   ├── models/schemas.py        # Modèles Pydantic v2
-│   │   ├── services/                # host, smart, libvirt, docker, console_proxy, telemetry_hub, mock
+│   │   ├── services/                # host (24h), smart, smart_scheduler, tmpfs, libvirt, docker, console_proxy
 │   │   └── routers/                 # auth, host, vms, containers, search, ws
-│   ├── tests/                       # Tests unitaires & E2E (pytest)
-│   └── requirements.txt
+│   └── tests/                       # Tests unitaires & E2E (pytest)
 ├── frontend/
-│   ├── src/
-│   │   ├── api/client.ts            # Client REST + tickets WebSocket éphémères
-│   │   ├── context/                 # AuthContext, RealtimeContext (WS auto-reconnect)
-│   │   ├── components/              # NetworkChart, SmartDiskCard, VmConsoleDrawer (noVNC+xterm), ContainerLogsDrawer, GlobalSearchModal
-│   │   └── pages/                   # Login, Dashboard, VMs, Containers, Storage & SMART
-│   ├── package.json
-│   └── vite.config.ts
+│   └── src/                         # React 18 / TypeScript / Tailwind (OpenShift UI)
 ├── deploy/
-│   ├── nginx.conf                   # Reverse-proxy HTTPS + WSS + SSE prêt à l'emploi
-│   └── traefik-labels.yml           # Exemple labels Traefik TLS
-├── Dockerfile                       # Build multi-stage (Node 22 + Python 3.12, amd64/arm64)
-├── docker-compose.yml               # Déploiement hôte Linux commenté
-├── docker-compose.demo.yml          # Surcharge démo interactive (MOCK_MODE=true)
-├── .env.example                     # Modèle des variables d'environnement
-├── Makefile                         # Raccourcis build / démo / tests
-└── README.md
+│   ├── docker-compose.hardened.yml  # Variante durcie (docker-socket-proxy + bridge)
+│   ├── nginx.conf                   # Reverse-proxy HTTPS + WSS + SSE
+│   └── traefik-labels.yml           # Labels Traefik TLS
+├── Dockerfile                       # Build multi-stage (amd64/arm64)
+├── docker-compose.yml               # Déploiement principal simplifié (prêt sans .env)
+├── docker-compose.simple.yml        # Déploiement express minimaliste
+├── docker-compose.demo.yml          # Mode démo simulé (MOCK_MODE=true)
+└── .env.example                     # Variables optionnelles
 ```
 
 ---
 
-## Démarrage Rapide
+## Variables d'Environnement Essentielles
 
-### Option 1 — Mode Démonstration (immédiat, sans KVM ni privilèges hôte)
-Permet de tester l'interface complète (métriques temps réel, alertes SMART, cycle de vie VMs/Docker, console VNC noVNC et terminal série xterm.js simulés) sur n'importe quelle machine :
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build
-```
-Ouvrir **http://localhost:8000** et se connecter avec l'un des comptes démo :
-- `admin` / `admin123!` (rôle **admin**)
-- `operator` / `operator123!` (rôle **operator**)
-- `viewer` / `viewer123!` (rôle **viewer** — lecture seule)
-
-### Option 2 — Déploiement Production sur Hôte Linux (KVM/libvirt + Docker + SMART)
-
-1. Vérifier les prérequis hôte (`libvirtd`, `docker`, `smartmontools`) — voir [`docs/operations.md`](./docs/operations.md#1-prérequis-hôte-linux).
-2. Préparer la configuration :
-   ```bash
-   cp .env.example .env
-   # Éditer .env : générer JWT_SECRET_KEY (openssl rand -hex 32) et IRONDOCK_ADMIN_PASSWORD_HASH
-   ```
-3. Déclarer les disques SMART dans `docker-compose.yml` sous `devices:` (ex. `/dev/nvme0:/dev/nvme0:ro`, `/dev/nvme0n1:/dev/nvme0n1:ro`, `/dev/sda:/dev/sda:ro`).
-4. Lancer le conteneur :
-   ```bash
-   docker compose up -d --build
-   ```
-5. Placer un reverse-proxy HTTPS/WSS devant `127.0.0.1:8000` (exemples fournis dans [`deploy/nginx.conf`](./deploy/nginx.conf) et [`deploy/traefik-labels.yml`](./deploy/traefik-labels.yml)).
-
----
-
-## Variables d'Environnement Principales
-
-Voir la liste exhaustive dans [`.env.example`](./.env.example) et [`docs/operations.md`](./docs/operations.md#3-variables-denvironnement).
+Voir [`.env.example`](./.env.example). Aucune variable n'est obligatoire pour démarrer.
 
 | Variable | Défaut | Rôle |
 | :--- | :--- | :--- |
-| `MOCK_MODE` | `false` | Active le simulateur complet sans accès hôte. |
-| `JWT_SECRET_KEY` | *(requis)* | Clé secrète HS256 (≥ 32 caractères). |
-| `IRONDOCK_ADMIN_PASSWORD_HASH` | *(vide)* | Hash PBKDF2-SHA256 du compte admin. |
-| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Socket Docker ou `http://docker-proxy:2375`. |
-| `LIBVIRT_URI` | `qemu:///system` | URI libvirt (compatible Cockpit). |
-| `SMART_ENABLED` | `true` | Active la supervision SMART via `smartctl --json`. |
+| `PORT` | `8000` | Port d'écoute (en `network_mode: host`). |
+| `IRONDOCK_ADMIN_USER` | `admin` | Identifiant administrateur. |
+| `IRONDOCK_ADMIN_PASSWORD` | `admin123!` | Mot de passe dev/démarrage rapide. |
+| `IRONDOCK_ADMIN_PASSWORD_HASH` | *(vide)* | Hash PBKDF2-SHA256 recommandé en production (entouré de `'...'` dans `.env`). |
+| `MOCK_MODE` | `false` | Active le mode démo complet sans accès hôte. |
+| `TMPFS_BASE_DIR` | `/mnt/irondock-tmpfs` | Répertoire confiné pour la création de disques RAM `tmpfs`. |
 | `COOKIE_SECURE` | `false` | Passer à `true` derrière HTTPS en production. |
-
----
-
-## Limites Connues & Points de Vigilance
-
-1. **Accès `/dev` & SMART** : `smartctl` nécessite `CAP_SYS_RAWIO` et le mapping des périphériques bloc (`devices:`). Éviter `privileged: true` ; pour un NVMe, mapper le contrôleur (`/dev/nvme0`) et le namespace (`/dev/nvme0n1`).
-2. **Ports VNC & réseau conteneur** : Si QEMU écoute sur `127.0.0.1:59xx`, utiliser `network_mode: host` (avec écoute IronDock restreinte sur `127.0.0.1:8000` derrière reverse-proxy HTTPS) ou configurer QEMU sur socket UNIX / IP du bridge (`VNC_HOST_OVERRIDE`). Ne jamais exposer les ports 5900+ sur Internet.
-3. **Arrêt propre (`shutdown`) vs Arrêt forcé (`destroy`)** : `shutdown` envoie un signal ACPI (peut être ignoré si l'invité est bloqué) ; `destroy` coupe brutalement QEMU (confirmation explicite demandée dans l'UI).
-4. **Détection des IPs VM** : Installer `qemu-guest-agent` dans les VMs invitées pour remonter de manière fiable les adresses IP sur les bridges externes.
-5. **Protocole SPICE** : L'affichage graphique intégré repose sur `noVNC` (VNC/RFB) + `xterm.js` (série). Les VMs configurées uniquement en SPICE sont détectées et orientées vers la console série ou l'ajout d'un listener VNC.
-
----
-
-## Développement & Tests Locaux
-
-```bash
-# Backend (mode démo)
-cd backend
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-pytest -v
-MOCK_MODE=true IRONDOCK_ENV=development uvicorn app.main:app --reload --port 8000
-
-# Frontend (dans un autre terminal)
-cd frontend
-npm install
-npm run dev
-```

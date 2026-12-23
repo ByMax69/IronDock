@@ -1,12 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { api, setStoredToken } from "../api/client";
-import type { UserProfile } from "../types";
+import type { AuthMethod, UserProfile } from "../types";
 
 interface AuthContextValue {
   user: UserProfile | null;
   loading: boolean;
   canOperate: boolean;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, authMethod?: AuthMethod) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -27,8 +27,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .finally(() => setLoading(false));
   }, []);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const res = await api.login(username, password);
+  const login = useCallback(async (username: string, password: string, authMethod: AuthMethod = "local") => {
+    const res = await api.login(username, password, authMethod);
     setStoredToken(res.access_token);
     setUser(res.user);
   }, []);

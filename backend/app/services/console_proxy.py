@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import socket
 import struct
 from datetime import datetime, timezone
 
@@ -56,6 +57,14 @@ class ConsoleProxyService:
                     asyncio.open_connection(target_host, caps.vnc_port),
                     timeout=5.0,
                 )
+                # Reduce keyboard/mouse input latency on VNC TCP sessions
+                sock = writer.get_extra_info("socket")
+                if sock is not None:
+                    try:
+                        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                    except OSError:
+                        pass
             else:
                 await websocket.close(code=4004, reason="Port ou socket VNC introuvable dans la config libvirt.")
                 return
@@ -192,11 +201,25 @@ class ConsoleProxyService:
             try:
                 while not stop_event.is_set():
                     raw = await websocket.receive_text()
-                    # Ignore JSON control resize frames
-                    if raw.startswith("{") and '"type":"resize"' in raw:
-                        continue
+                    # Handle JSON control frames (resize / keepalive ping)
+                    if raw.startswith("{"):
+                        try:
+                            ctrl = json.loads(raw)
+                            ctype = ctrl.get("type")
+                            if ctype == "resize":
+                                continue
+                            if ctype == "ping":
+                                await websocket.send_text("")
+                                continue
+                        except json.JSONDecodeError:
+                            pass
+                    # Chunk large clipboard pastes so serial ttyS0 buffer never overflows
                     data = raw.encode("utf-8")
-                    await asyncio.to_thread(stream.send, data)
+                    chunk_size = 128
+                    for i in range(0, len(data), chunk_size):
+                        await asyncio.to_thread(stream.send, data[i : i + chunk_size])
+                        if len(data) > chunk_size:
+                            await asyncio.sleep(0.01)
             except (WebSocketDisconnect, RuntimeError, Exception):
                 stop_event.set()
 

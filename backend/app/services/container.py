@@ -12,8 +12,10 @@ from app.services.docker_service import DockerService
 from app.services.host_service import HostMetricsService
 from app.services.libvirt_service import LibvirtService
 from app.services.mock_provider import MockInfrastructureState
+from app.services.smart_scheduler import SmartSchedulerService
 from app.services.smart_service import SmartService
 from app.services.telemetry_hub import TelemetryHub
+from app.services.tmpfs_service import TmpfsService
 
 
 @dataclass
@@ -22,6 +24,8 @@ class ServiceContainer:
     mock_state: MockInfrastructureState | None
     host_service: HostMetricsService
     smart_service: SmartService
+    smart_scheduler: SmartSchedulerService
+    tmpfs_service: TmpfsService
     libvirt_service: LibvirtService
     docker_service: DockerService
     console_proxy: ConsoleProxyService
@@ -32,6 +36,8 @@ def build_services(settings: Settings) -> ServiceContainer:
     mock_state = MockInfrastructureState(history_points=settings.network_history_points) if settings.mock_mode else None
     host_service = HostMetricsService(settings, mock_state)
     smart_service = SmartService(settings, mock_state)
+    smart_scheduler = SmartSchedulerService(settings, smart_service)
+    tmpfs_service = TmpfsService(settings)
     libvirt_service = LibvirtService(settings, mock_state)
     docker_service = DockerService(settings, mock_state)
     console_proxy = ConsoleProxyService(settings, libvirt_service)
@@ -47,6 +53,8 @@ def build_services(settings: Settings) -> ServiceContainer:
         mock_state=mock_state,
         host_service=host_service,
         smart_service=smart_service,
+        smart_scheduler=smart_scheduler,
+        tmpfs_service=tmpfs_service,
         libvirt_service=libvirt_service,
         docker_service=docker_service,
         console_proxy=console_proxy,

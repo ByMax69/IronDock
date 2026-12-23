@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.core.audit import record_audit_event
-from app.core.security import AuthenticatedUser, extract_client_ip, require_role
+from app.core.security import AuthenticatedUser, extract_client_ip, get_sse_user, require_role
 from app.models.schemas import (
     ContainerActionRequest,
     ContainerActionResponse,
@@ -104,7 +104,7 @@ async def get_container_logs(
 async def stream_container_logs(
     container_id: str,
     tail: int = Query(default=100, ge=1, le=1000),
-    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    _user: AuthenticatedUser = Depends(get_sse_user),
     services: ServiceContainer = Depends(get_services),
 ) -> StreamingResponse:
     async def event_generator():

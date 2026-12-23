@@ -27,10 +27,13 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await app.state.services.telemetry_hub.start()
+        await app.state.services.smart_scheduler.start()
         try:
             yield
         finally:
+            await app.state.services.smart_scheduler.stop()
             await app.state.services.telemetry_hub.stop()
+            app.state.services.host_service._persist_24h_history(force=True)
 
     app = FastAPI(
         title=settings.app_name,
@@ -53,11 +56,55 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next):
+        # CSRF Origin/Referer check for cookie-authenticated mutating requests
+        if (
+            request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and request.url.path.startswith("/api/")
+            and request.url.path != "/api/v1/auth/login"
+            and not request.headers.get("authorization")
+            and request.cookies.get(settings.cookie_name)
+        ):
+            origin = request.headers.get("origin") or ""
+            referer = request.headers.get("referer") or ""
+            host_header = request.headers.get("host") or ""
+            allowed_origins = set(settings.cors_origin_list)
+            if host_header:
+                allowed_origins.add(f"http://{host_header}")
+                allowed_origins.add(f"https://{host_header}")
+            if origin and origin not in allowed_origins:
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": {"code": "CSRF_ORIGIN_MISMATCH", "message": "Origine CSRF non autorisée."}},
+                )
+            if not origin and referer and not any(referer.startswith(o + "/") or referer == o for o in allowed_origins):
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": {"code": "CSRF_REFERER_MISMATCH", "message": "Referer CSRF non autorisé."}},
+                )
+
         response: Response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "script-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; "
+            "font-src 'self' data:; "
+            "worker-src 'self' blob:; "
+            "connect-src 'self' ws: wss:; "
+            "frame-ancestors 'self'; "
+            "base-uri 'self'; "
+            "form-action 'self';",
+        )
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        elif request.url.path == "/sw.js":
+            response.headers["Cache-Control"] = "no-cache"
+            response.headers["Service-Worker-Allowed"] = "/"
         return response
 
     @app.exception_handler(StarletteHTTPException)
@@ -86,7 +133,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         if assets_dir.exists():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
-        @app.get("/{full_path:path}", include_in_schema=False)
+        @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
         async def serve_spa(full_path: str):
             if full_path.startswith(("api/", "ws/")):
                 return JSONResponse(status_code=404, content={"error": {"code": "HTTP_404", "message": "Not Found"}})

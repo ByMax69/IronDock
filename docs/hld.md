@@ -81,24 +81,25 @@ flowchart TB
 ## 3. Découpage des Composants
 
 ### 3.1. Composants Backend (`backend/app/`)
-- **`core/`** : Configuration centralisée (Pydantic Settings), authentification JWT, hachage sécurisé des mots de passe, politique RBAC, journal d'audit structuré et limiteur de débit (rate limiter).
-- **`services/host_service.py`** : Collecte CPU, RAM, swap, systèmes de fichiers et compteurs réseau par interface (`RX/TX` en octets/s avec historique glissant circulaire en mémoire).
-- **`services/smart_service.py`** : Inventaire des périphériques bloc (`smartctl --scan-open -j`) et interrogation SMART (`smartctl -a -j`), mise en cache TTL (60 s) et calcul des alertes santé/usure/température.
+- **`core/`** : Configuration centralisée (`config.py`), authentification multi-fournisseurs (`security.py` Local PBKDF2/JWT/RBAC + `linux_auth.py` shadow `libcrypt`/PAM + `keycloak.py` OIDC PKCE S256 + JWKS), middleware anti-CSRF & CSP, journal d'audit structuré et rate limiter.
+- **`services/host_service.py`** : Collecte CPU, RAM, swap, systèmes de fichiers, compteurs réseau temps réel (`RX/TX`, 60 pts) **et agrégation par minute sur 24 heures (1440 points)** persistée périodiquement dans `/data/bandwidth_24h.json`.
+- **`services/smart_service.py` & `smart_scheduler.py`** : Inventaire SMART (`smartctl -a -j`, cache TTL 60 s, alertes) et **ordonnanceur persistant** (`/data/smart_schedules.json`) déclenchant des scans santé ou self-tests `short`/`long` (`smartctl -t`).
+- **`services/tmpfs_service.py`** : Création, supervision et démontage sécurisés de volumes **RAM `tmpfs`** confinés sous `TMPFS_BASE_DIR` (`/mnt/irondock-tmpfs`) avec plafond de sécurité mémoire (`70%` de la RAM disponible).
 - **`services/libvirt_service.py`** : Abstraction du cycle de vie KVM (`list`, `start`, `shutdown`, `destroy`, `reboot`, `reset`), extraction XML des endpoints graphiques (VNC/SPICE) et résolution IP multi-sources.
 - **`services/docker_service.py`** : Inventaire conteneurs, agrégation stats CPU/RAM, actions `start`/`stop`/`restart` et générateur asynchrone de logs.
-- **`services/console_proxy.py`** : Pont bidirectionnel asynchrone `WebSocket ↔ TCP/UNIX VNC` (compatible noVNC) et `WebSocket ↔ Console série libvirt/PTY` (compatible xterm.js).
-- **`services/mock_provider.py`** : Fournisseur de données réalistes et interactives lorsque `MOCK_MODE=true` (permet la démonstration, le développement macOS/Windows et les tests CI sans hyperviseur KVM).
+- **`services/console_proxy.py`** : Pont bidirectionnel fiabilisé (`TCP_NODELAY`, `SO_KEEPALIVE`, chunking série anti-overflow, keepalive WS) entre `WebSocket ↔ VNC` (noVNC + clipboard hôte) et `WebSocket ↔ Console série` (xterm.js).
+- **`services/mock_provider.py`** : Fournisseur de données réalistes et interactives lorsque `MOCK_MODE=true` (incluant 24h d'historique réseau simulé, planifications SMART, tmpfs et consoles).
 - **`routers/`** : Contrôleurs REST (`/api/v1/*`) et endpoints temps réel (`/ws/metrics`, `/ws/vms/{id}/vnc`, `/ws/vms/{id}/serial`).
 
 ### 3.2. Composants Frontend (`frontend/src/`)
-- **Layout OpenShift** : Barre supérieure (`Masthead`) avec recherche globale (`Ctrl+K`), sélecteur de thème, statut temps réel WebSocket et profil utilisateur ; barre latérale gauche (`NavSidebar`) avec navigation : *Vue d'ensemble (Dashboard)*, *Machines Virtuelles*, *Conteneurs Docker*, *Disques & SMART*.
-- **Store Temps Réel (`RealtimeContext`)** : Maintient une unique connexion WebSocket `/ws/metrics` avec reconnexion exponentielle, alimentant toutes les vues sans dupliquer les requêtes.
+- **Layout OpenShift** : Barre supérieure (`Masthead`) affichant **IronDock - Unified Linux Host Control Plane**, recherche globale (`Ctrl+K`), sélecteur de thème, statut temps réel WebSocket et profil utilisateur ; barre latérale gauche (`NavSidebar`).
+- **Store Temps Réel (`RealtimeContext`)** : Maintient une unique connexion WebSocket `/ws/metrics` avec reconnexion exponentielle.
 - **Composants métiers** :
-  - `NetworkChart` : Courbes RX/TX temps réel avec sélecteur d'interface (Global / `eth0` / `br0` / etc.).
-  - `SmartHealthGrid` : Cartes détaillées par disque avec jauge température, barre d'usure, statut `PASSED`/`FAILED` et alertes.
-  - `VmConsoleDrawer` : Tiroir/vue plein écran intégrant les onglets **VNC (noVNC)** et **Console Série (xterm.js)**.
-  - `ContainerLogsDrawer` : Tiroir de logs temps réel avec filtrage, pause et copie.
-  - `GlobalSearchModal` : Palette de recherche unifiée multi-critères (nom, ID, image, tag, état `UP`/`DOWN`).
+  - `NetworkChart` : Courbes RX/TX temps réel **et historique `1h` / `6h` / `24h`** avec statistiques (moyenne, pic, volume) et survol horodaté.
+  - `SmartHealthGrid` & `StoragePage` : Cartes SMART, **planificateur SMART** (CRUD + historique des exécutions), **gestionnaire de disques RAM `tmpfs`** et partitions hôtes.
+  - `ContainersPage` : Bandeau KPI agrégé, **vue Cartes / Tableau**, tri par état/nom/CPU/RAM et tiroir de logs SSE (`ContainerLogsDrawer`).
+  - `VmConsoleDrawer` : Console VM fiabilisée (**noVNC** + **xterm.js**) avec **autorisation du copier-coller depuis l'hôte** (clipboard RFB + frappe synthétique universelle KVM + zone de collage HTTP + `Ctrl+Shift+C/V`), reconnexion automatique et raccourcis clavier.
+  - `GlobalSearchModal` : Palette de recherche unifiée multi-critères (`Ctrl+K`).
 
 ---
 

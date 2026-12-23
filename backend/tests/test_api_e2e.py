@@ -109,5 +109,65 @@ def test_websockets_metrics_and_serial_console(client: TestClient) -> None:
         banner = ws.receive_text()
         assert up_vm["name"] in banner
         ws.send_text("whoami\r")
-        out = ws.receive_text() + ws.receive_text()
-        assert "whoami" in out or "root" in out
+        out = "".join(ws.receive_text() for _ in range(8))
+        assert "whoami" in out and "root" in out
+
+
+def test_network_24h_history_smart_scheduler_and_tmpfs(client: TestClient) -> None:
+    admin_headers = _auth_headers(client, "admin", "admin123!")
+    viewer_headers = _auth_headers(client, "viewer", "viewer123!")
+
+    # 1. 24h Network Bandwidth History
+    net24 = client.get("/api/v1/host/network/history?window=24h&interface=all", headers=viewer_headers)
+    assert net24.status_code == 200
+    net_body = net24.json()
+    assert net_body["window"] == "24h"
+    assert len(net_body["points"]) >= 100
+    assert net_body["summary"]["total_rx_bytes"] > 0
+
+    # 2. SMART Scheduling CRUD + Manual Run
+    create_sched = client.post(
+        "/api/v1/host/smart/schedules",
+        json={
+            "name": "Test NVMe Hebdo",
+            "device": "/dev/nvme0n1",
+            "test_type": "short",
+            "frequency": "weekly",
+            "run_hour": 2,
+            "run_minute": 30,
+            "day_of_week": 6,
+            "enabled": True,
+        },
+        headers=admin_headers,
+    )
+    assert create_sched.status_code == 201
+    sched_id = create_sched.json()["id"]
+
+    run_res = client.post(f"/api/v1/host/smart/schedules/{sched_id}/run", headers=admin_headers)
+    assert run_res.status_code == 200
+    assert run_res.json()["status"] in {"success", "warning"}
+
+    assert client.delete(f"/api/v1/host/smart/schedules/{sched_id}", headers=admin_headers).status_code == 200
+
+    # 3. RAM tmpfs creation (admin only) & deletion
+    denied = client.post(
+        "/api/v1/host/tmpfs",
+        json={"name": "testram", "size_mb": 256, "mode": "0755", "noexec": True, "nosuid": True, "nodev": True},
+        headers=viewer_headers,
+    )
+    assert denied.status_code == 403
+
+    created_tmpfs = client.post(
+        "/api/v1/host/tmpfs",
+        json={"name": "testram", "size_mb": 256, "mode": "0755", "noexec": True, "nosuid": True, "nodev": True},
+        headers=admin_headers,
+    )
+    assert created_tmpfs.status_code == 201
+    assert created_tmpfs.json()["name"] == "testram"
+
+    listed_tmpfs = client.get("/api/v1/host/tmpfs", headers=viewer_headers)
+    assert listed_tmpfs.status_code == 200
+    assert any(m["name"] == "testram" for m in listed_tmpfs.json()["items"])
+
+    del_tmpfs = client.delete("/api/v1/host/tmpfs/testram", headers=admin_headers)
+    assert del_tmpfs.status_code == 200

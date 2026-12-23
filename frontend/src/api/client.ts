@@ -1,10 +1,21 @@
 import type {
+  AuthMethod,
+  AuthProviders,
   ContainerInfo,
   ContainerListResponse,
   HostSummary,
   LoginResponse,
+  NetworkHistoryResponse,
   NetworkSnapshot,
+  NetworkWindow,
   SmartResponse,
+  SmartRunRecord,
+  SmartSchedule,
+  SmartScheduleCreate,
+  SmartScheduleListResponse,
+  TmpfsCreateRequest,
+  TmpfsListResponse,
+  TmpfsMountInfo,
   UserProfile,
   VmInfo,
   VmListResponse,
@@ -72,10 +83,11 @@ export function buildWsUrl(path: string, ticket: string): string {
 }
 
 export const api = {
-  login: (username: string, password: string) =>
+  getAuthProviders: () => request<AuthProviders>("/api/v1/auth/providers"),
+  login: (username: string, password: string, authMethod: AuthMethod = "local") =>
     request<LoginResponse>("/api/v1/auth/login", {
       method: "POST",
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, auth_method: authMethod }),
     }),
   logout: () => request<{ status: string }>("/api/v1/auth/logout", { method: "POST" }),
   me: () => request<UserProfile>("/api/v1/auth/me"),
@@ -83,8 +95,43 @@ export const api = {
 
   getHostSummary: () => request<HostSummary>("/api/v1/host/summary"),
   getNetwork: () => request<NetworkSnapshot>("/api/v1/host/network"),
+  getNetworkHistory: (window: NetworkWindow, iface: string) =>
+    request<NetworkHistoryResponse>(
+      `/api/v1/host/network/history?window=${encodeURIComponent(window)}&interface=${encodeURIComponent(iface)}`
+    ),
   getSmart: () => request<SmartResponse>("/api/v1/host/smart"),
   refreshSmart: () => request<SmartResponse>("/api/v1/host/smart/refresh", { method: "POST" }),
+
+  listSmartSchedules: () => request<SmartScheduleListResponse>("/api/v1/host/smart/schedules"),
+  createSmartSchedule: (payload: SmartScheduleCreate) =>
+    request<SmartSchedule>("/api/v1/host/smart/schedules", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateSmartSchedule: (id: string, payload: Partial<SmartScheduleCreate>) =>
+    request<SmartSchedule>(`/api/v1/host/smart/schedules/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteSmartSchedule: (id: string) =>
+    request<{ status: string; id: string }>(`/api/v1/host/smart/schedules/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  runSmartSchedule: (id: string) =>
+    request<SmartRunRecord>(`/api/v1/host/smart/schedules/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+    }),
+
+  listTmpfs: () => request<TmpfsListResponse>("/api/v1/host/tmpfs"),
+  createTmpfs: (payload: TmpfsCreateRequest) =>
+    request<TmpfsMountInfo>("/api/v1/host/tmpfs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteTmpfs: (name: string) =>
+    request<{ status: string; mountpoint: string }>(`/api/v1/host/tmpfs/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
 
   listVms: () => request<VmListResponse>("/api/v1/vms"),
   vmAction: (vmId: string, action: "start" | "shutdown" | "destroy" | "reboot" | "reset") =>

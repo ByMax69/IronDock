@@ -30,9 +30,10 @@ class Settings(BaseSettings):
     port: int = 8000
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     static_dir: str = "/app/static"
+    data_dir: str = "/data"
 
-    # Security & JWT
-    jwt_secret_key: str = Field(default_factory=lambda: secrets.token_hex(32))
+    # Security & JWT (auto-generated and persisted in data_dir if left empty)
+    jwt_secret_key: str = ""
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 480
     cookie_name: str = "irondock_session"
@@ -41,11 +42,37 @@ class Settings(BaseSettings):
     login_rate_limit_max: int = 10
     login_rate_limit_window_seconds: int = 300
 
-    # Built-in users (stateless v1 configuration)
+    # Built-in local users
+    auth_local_enabled: bool = True
     irondock_admin_user: str = "admin"
     irondock_admin_password: str = "admin123!"
     irondock_admin_password_hash: str = ""
     irondock_users_json: str = ""
+
+    # Native Linux OS Authentication (shadow/libcrypt or PAM)
+    auth_linux_enabled: bool = False
+    auth_linux_backend: Literal["auto", "shadow", "pam"] = "auto"
+    auth_linux_pam_service: str = "login"
+    auth_linux_etc_dir: str = "/host/etc"
+    auth_linux_min_uid: int = 1000
+    auth_linux_allow_root: bool = False
+    auth_linux_admin_groups: str = "sudo,wheel,irondock-admin"
+    auth_linux_operator_groups: str = "docker,libvirt,irondock-operator"
+    auth_linux_viewer_groups: str = "users,irondock-viewer"
+
+    # Keycloak / OpenID Connect (Authorization Code + PKCE S256)
+    auth_keycloak_enabled: bool = False
+    keycloak_url: str = ""
+    keycloak_realm: str = ""
+    keycloak_client_id: str = "irondock"
+    keycloak_client_secret: str = ""
+    keycloak_redirect_uri: str = ""
+    keycloak_display_name: str = "Keycloak SSO"
+    keycloak_admin_role: str = "irondock-admin"
+    keycloak_operator_role: str = "irondock-operator"
+    keycloak_viewer_role: str = "irondock-viewer"
+    keycloak_default_role: Literal["none", "viewer", "operator"] = "none"
+    keycloak_verify_ssl: bool = True
 
     # Host / Infrastructure Integrations
     docker_host: str = "unix:///var/run/docker.sock"
@@ -56,10 +83,40 @@ class Settings(BaseSettings):
     smart_cache_ttl_seconds: int = 60
     vnc_host_override: str = ""
 
-    # Real-time Telemetry
+    # RAM disk (tmpfs) management guardrails
+    tmpfs_base_dir: str = "/mnt/irondock-tmpfs"
+    tmpfs_max_ram_ratio: float = 0.7
+
+    # Real-time Telemetry & 24h Network History
     telemetry_interval_seconds: float = 2.0
     inventory_refresh_interval_seconds: float = 5.0
     network_history_points: int = 60
+    network_24h_minutes: int = 1440
+
+    def resolve_jwt_secret(self) -> str:
+        """Return configured JWT secret or load/create a persistent one in data_dir."""
+        if self.jwt_secret_key.strip():
+            return self.jwt_secret_key.strip()
+        from pathlib import Path
+
+        try:
+            data_path = Path(self.data_dir)
+            data_path.mkdir(parents=True, exist_ok=True)
+            secret_file = data_path / ".jwt_secret"
+            if secret_file.exists():
+                val = secret_file.read_text(encoding="utf-8").strip()
+                if len(val) >= 32:
+                    self.jwt_secret_key = val
+                    return val
+            generated = secrets.token_hex(32)
+            secret_file.write_text(generated, encoding="utf-8")
+            secret_file.chmod(0o600)
+            self.jwt_secret_key = generated
+            return generated
+        except OSError:
+            generated = secrets.token_hex(32)
+            self.jwt_secret_key = generated
+            return generated
 
     @property
     def cors_origin_list(self) -> list[str]:

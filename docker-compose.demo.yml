@@ -12,13 +12,15 @@ services:
   irondock:
     network_mode: !reset null
     ports:
-      - "8000:8000"
+      - "${PORT:-8000}:8000"
     cap_add: !reset []
     volumes: !reset []
     env_file: !reset []
     environment:
       IRONDOCK_ENV: development
       MOCK_MODE: "true"
+      AUTH_LOCAL_ENABLED: "true"
+      AUTH_LINUX_ENABLED: "true"
       COOKIE_SECURE: "false"
       JWT_SECRET_KEY: "demo-secret-key-do-not-use-in-production-32chars"
       IRONDOCK_ADMIN_USER: admin

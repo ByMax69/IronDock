@@ -1,0 +1,59 @@
+# ==============================================================================
+# IronDock — Variante durcie (proxy Docker filtrant + réseau bridge isolé)
+# Usage : docker compose -f deploy/docker-compose.hardened.yml up -d --build
+# ==============================================================================
+
+services:
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.3
+    container_name: irondock-docker-proxy
+    restart: unless-stopped
+    read_only: true
+    environment:
+      CONTAINERS: 1
+      POST: 1
+      INFO: 1
+      VERSION: 1
+      IMAGES: 0
+      VOLUMES: 0
+      NETWORKS: 0
+      EXEC: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  irondock:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: irondock:1.0.0
+    container_name: irondock
+    restart: unless-stopped
+    depends_on:
+      - docker-proxy
+    ports:
+      - "127.0.0.1:${PORT:-8000}:8000"
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      IRONDOCK_ENV: production
+      COOKIE_SECURE: "true"
+      DOCKER_HOST: http://docker-proxy:2375
+      LIBVIRT_URI: ${LIBVIRT_URI:-qemu:///system}
+      VNC_HOST_OVERRIDE: ${VNC_HOST_OVERRIDE:-172.17.0.1}
+    cap_drop:
+      - ALL
+    cap_add:
+      - SYS_RAWIO
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - irondock-data:/data
+      - /var/run/libvirt:/var/run/libvirt:rw
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /etc/os-release:/host/etc/os-release:ro
+
+volumes:
+  irondock-data:

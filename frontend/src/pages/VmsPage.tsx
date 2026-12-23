@@ -115,7 +115,84 @@ export const VmsPage: React.FC<VmsPageProps> = ({ onOpenConsole }) => {
         </div>
       )}
 
-      <div className="overflow-x-auto rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark shadow-sm">
+      {/* Mobile Card List (< md) */}
+      <div className="space-y-3 md:hidden">
+        {items.map((vm) => {
+          const isBusy = busyId === vm.id;
+          return (
+            <div
+              key={vm.id}
+              className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-3.5 shadow-sm space-y-3"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-semibold text-sm text-slate-900 dark:text-white truncate">{vm.name}</div>
+                  <div className="font-mono text-[11px] text-slate-400 truncate">
+                    {vm.vcpus} vCPU • {vm.memory_mb} MiB {vm.ip_addresses[0] ? `• ${vm.ip_addresses[0]}` : ""}
+                  </div>
+                </div>
+                <StatusBadge status={vm.status} detail={vm.raw_state} />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                <button
+                  onClick={() => onOpenConsole(vm)}
+                  disabled={!canOperate || vm.status !== "UP"}
+                  className="inline-flex items-center gap-1 rounded border border-pf-blue px-2.5 py-1.5 font-medium text-pf-blue dark:text-pf-blue-light disabled:opacity-40"
+                >
+                  <Terminal className="h-3.5 w-3.5" />
+                  Console
+                </button>
+                {vm.status !== "UP" ? (
+                  <button
+                    onClick={() => runAction(vm, "start")}
+                    disabled={!canOperate || isBusy}
+                    className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 font-semibold text-white disabled:opacity-40"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Démarrer
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => runAction(vm, "reboot")}
+                      disabled={!canOperate || isBusy}
+                      className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-600 px-2.5 py-1.5 font-medium text-slate-700 dark:text-slate-200 disabled:opacity-40"
+                    >
+                      <RotateCw className="h-3.5 w-3.5" />
+                      Reboot
+                    </button>
+                    <button
+                      onClick={() => runAction(vm, "shutdown")}
+                      disabled={!canOperate || isBusy}
+                      className="inline-flex items-center gap-1 rounded border border-amber-400 px-2.5 py-1.5 font-medium text-amber-700 dark:text-amber-300 disabled:opacity-40"
+                    >
+                      <Square className="h-3.5 w-3.5" />
+                      Arrêter
+                    </button>
+                    <button
+                      onClick={() => setConfirmDestroy(vm)}
+                      disabled={!canOperate || isBusy}
+                      className="inline-flex items-center gap-1 rounded border border-red-400 px-2.5 py-1.5 font-medium text-red-700 dark:text-red-300 disabled:opacity-40"
+                    >
+                      <Power className="h-3.5 w-3.5" />
+                      Forcer
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
+        {items.length === 0 && (
+          <div className="rounded border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500">
+            Aucune machine virtuelle trouvée.
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Table (md+) */}
+      <div className="hidden md:block overflow-x-auto rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark shadow-sm">
         <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-xs">
           <thead className="bg-slate-50 dark:bg-slate-800/70 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             <tr>

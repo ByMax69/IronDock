@@ -1,10 +1,11 @@
-"""Host metrics, network bandwidth, SMART health, and connector health endpoints."""
+"""Host metrics, 24h network bandwidth, SMART health/scheduling, and RAM tmpfs endpoints."""
 
 from __future__ import annotations
 
 import asyncio
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.core.audit import record_audit_event
 from app.core.security import AuthenticatedUser, extract_client_ip, require_role
@@ -12,9 +13,18 @@ from app.models.schemas import (
     ConnectorHealth,
     HealthResponse,
     HostSummary,
+    NetworkHistoryResponse,
     NetworkSnapshot,
     ResourceCounters,
     SmartResponse,
+    SmartRunRecord,
+    SmartSchedule,
+    SmartScheduleCreate,
+    SmartScheduleListResponse,
+    SmartScheduleUpdate,
+    TmpfsCreateRequest,
+    TmpfsListResponse,
+    TmpfsMountInfo,
 )
 from app.services.container import ServiceContainer, get_services
 
@@ -68,6 +78,16 @@ async def get_host_network(
     return await asyncio.to_thread(services.host_service.collect_network)
 
 
+@router.get("/host/network/history", response_model=NetworkHistoryResponse)
+async def get_host_network_history(
+    window: Literal["live", "1h", "6h", "24h"] = Query(default="24h"),
+    interface: str = Query(default="all"),
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> NetworkHistoryResponse:
+    return await asyncio.to_thread(services.host_service.get_network_history, window, interface)
+
+
 @router.get("/host/smart", response_model=SmartResponse)
 async def get_host_smart(
     _user: AuthenticatedUser = Depends(require_role("viewer")),
@@ -93,3 +113,137 @@ async def refresh_host_smart(
     )
     await services.telemetry_hub.broadcast_now(force_inventory=True)
     return result
+
+
+# --- SMART Schedules ---
+@router.get("/host/smart/schedules", response_model=SmartScheduleListResponse)
+async def list_smart_schedules(
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> SmartScheduleListResponse:
+    return services.smart_scheduler.list_schedules()
+
+
+@router.post("/host/smart/schedules", response_model=SmartSchedule, status_code=201)
+async def create_smart_schedule(
+    body: SmartScheduleCreate,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> SmartSchedule:
+    sched = await services.smart_scheduler.create_schedule(body)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="smart.schedule.create",
+        target=f"{sched.name} ({sched.device}, {sched.test_type})",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    return sched
+
+
+@router.patch("/host/smart/schedules/{schedule_id}", response_model=SmartSchedule)
+async def update_smart_schedule(
+    schedule_id: str,
+    body: SmartScheduleUpdate,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> SmartSchedule:
+    sched = await services.smart_scheduler.update_schedule(schedule_id, body)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="smart.schedule.update",
+        target=f"{sched.name} ({schedule_id})",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    return sched
+
+
+@router.delete("/host/smart/schedules/{schedule_id}")
+async def delete_smart_schedule(
+    schedule_id: str,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> dict[str, str]:
+    await services.smart_scheduler.delete_schedule(schedule_id)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="smart.schedule.delete",
+        target=schedule_id,
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    return {"status": "deleted", "id": schedule_id}
+
+
+@router.post("/host/smart/schedules/{schedule_id}/run", response_model=SmartRunRecord)
+async def run_smart_schedule_now(
+    schedule_id: str,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> SmartRunRecord:
+    record = await services.smart_scheduler.run_schedule_now(schedule_id, triggered_by=user.username)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="smart.schedule.run",
+        target=f"{record.schedule_name} ({record.device})",
+        outcome=record.status,
+        client_ip=extract_client_ip(request),
+    )
+    await services.telemetry_hub.broadcast_now(force_inventory=True)
+    return record
+
+
+# --- RAM Disks (tmpfs) ---
+@router.get("/host/tmpfs", response_model=TmpfsListResponse)
+async def list_tmpfs_mounts(
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> TmpfsListResponse:
+    return await services.tmpfs_service.list_tmpfs()
+
+
+@router.post("/host/tmpfs", response_model=TmpfsMountInfo, status_code=201)
+async def create_tmpfs_mount(
+    body: TmpfsCreateRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("admin")),
+    services: ServiceContainer = Depends(get_services),
+) -> TmpfsMountInfo:
+    info = await services.tmpfs_service.create_tmpfs(body)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="tmpfs.create",
+        target=f"{info.mountpoint} ({body.size_mb}MB)",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    return info
+
+
+@router.delete("/host/tmpfs/{name}")
+async def delete_tmpfs_mount(
+    name: str,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("admin")),
+    services: ServiceContainer = Depends(get_services),
+) -> dict[str, str]:
+    mountpoint = await services.tmpfs_service.delete_tmpfs(name)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="tmpfs.delete",
+        target=mountpoint,
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    return {"status": "unmounted", "mountpoint": mountpoint}

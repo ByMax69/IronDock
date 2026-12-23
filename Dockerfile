@@ -45,9 +45,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libvirt0 \
+    libpam0g \
     smartmontools \
     ca-certificates \
     curl \
+    && mkdir -p /data /mnt/irondock-tmpfs \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -61,9 +63,9 @@ COPY --from=frontend-builder /build/frontend/dist /app/static
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8000/api/v1/health || exit 1
+    CMD sh -c 'curl -fsS http://127.0.0.1:${PORT:-8000}/api/v1/health || exit 1'
 
 # Note: En production sur hôte Linux, l'accès à /var/run/docker.sock,
 # /var/run/libvirt/libvirt-sock et aux ioctl SMART (CAP_SYS_RAWIO)
 # dépend des GID hôtes configurés dans docker-compose.yml.
-CMD ["sh", "-c", "exec uvicorn app.main:app --host ${HOST:-0.0.0.0} --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips '*'"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host ${HOST:-0.0.0.0} --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]

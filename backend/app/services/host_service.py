@@ -1,14 +1,20 @@
-"""Host CPU, RAM, filesystem and real-time RX/TX network metrics collector."""
+"""Host CPU, RAM, filesystem, live RX/TX metrics and persistent 24h bandwidth history."""
 
 from __future__ import annotations
 
+import json
+import logging
+import math
 import os
 import platform
+import random
 import socket
 import time
 from collections import deque
-from datetime import datetime, timezone
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
 import psutil
 
@@ -16,12 +22,17 @@ from app.core.config import Settings
 from app.models.schemas import (
     FilesystemUsage,
     HostSummary,
+    NetworkHistoryPoint,
+    NetworkHistoryResponse,
+    NetworkHistorySummary,
     NetworkInterfaceStats,
     NetworkSample,
     NetworkSnapshot,
     ResourceCounters,
 )
 from app.services.mock_provider import MockInfrastructureState
+
+logger = logging.getLogger("irondock.host")
 
 IGNORED_FSTYPES = {
     "tmpfs",
@@ -43,8 +54,36 @@ IGNORED_FSTYPES = {
 }
 
 
+@dataclass
+class _MinuteBucket:
+    minute_epoch: int
+    rx_sum: float = 0.0
+    tx_sum: float = 0.0
+    rx_peak: float = 0.0
+    tx_peak: float = 0.0
+    count: int = 0
+
+    def add(self, rx: float, tx: float) -> None:
+        self.rx_sum += rx
+        self.tx_sum += tx
+        self.rx_peak = max(self.rx_peak, rx)
+        self.tx_peak = max(self.tx_peak, tx)
+        self.count += 1
+
+    def to_point(self) -> NetworkHistoryPoint:
+        denom = max(1, self.count)
+        ts = datetime.fromtimestamp(self.minute_epoch * 60, tz=timezone.utc).isoformat()
+        return NetworkHistoryPoint(
+            timestamp=ts,
+            rx_bytes_per_sec=round(self.rx_sum / denom, 1),
+            tx_bytes_per_sec=round(self.tx_sum / denom, 1),
+            rx_peak_bytes_per_sec=round(self.rx_peak, 1),
+            tx_peak_bytes_per_sec=round(self.tx_peak, 1),
+        )
+
+
 class HostMetricsService:
-    """Collects Linux host telemetry with support for mounted /host/proc and /host/sys."""
+    """Collects Linux host telemetry with 24h per-minute persisted bandwidth history."""
 
     def __init__(self, settings: Settings, mock_state: MockInfrastructureState | None = None) -> None:
         self.settings = settings
@@ -54,11 +93,221 @@ class HostMetricsService:
         self._history: dict[str, deque[NetworkSample]] = {
             "all": deque(maxlen=settings.network_history_points)
         }
-        # Prime psutil cpu_percent so subsequent reads are non-blocking
+        # 24h rolling per-minute history (up to 1440 points per interface)
+        self._history_24h: dict[str, deque[NetworkHistoryPoint]] = {
+            "all": deque(maxlen=settings.network_24h_minutes)
+        }
+        self._current_buckets: dict[str, _MinuteBucket] = {}
+        self._history_file = Path(settings.data_dir) / "bandwidth_24h.json"
+        self._last_persist_ts = time.monotonic()
+
+        if settings.mock_mode:
+            self._seed_mock_24h_history()
+        else:
+            self._load_24h_history()
+
         try:
             psutil.cpu_percent(interval=None)
         except Exception:
             pass
+
+    def _seed_mock_24h_history(self) -> None:
+        """Pre-populate 24 hours of realistic day/night bandwidth curves for demo mode."""
+        now_min = int(time.time() // 60)
+        total_mins = min(1440, self.settings.network_24h_minutes)
+        ifaces = ("eno1", "virbr0", "docker0")
+        for key in ("all", *ifaces):
+            self._history_24h[key] = deque(maxlen=total_mins)
+
+        for offset in range(total_mins, 0, -1):
+            minute_epoch = now_min - offset
+            ts = datetime.fromtimestamp(minute_epoch * 60, tz=timezone.utc).isoformat()
+            # Realistic diurnal cycle + burst spikes
+            hour_angle = (minute_epoch % 1440) / 1440.0 * 2 * math.pi
+            diurnal = 0.55 + 0.45 * math.sin(hour_angle - math.pi / 2)
+            burst = 1.65 if (minute_epoch % 97 == 0) else 1.0
+
+            eno1_rx = max(200_000.0, (12_000_000 * diurnal * burst) + random.uniform(-1_000_000, 1_500_000))
+            eno1_tx = max(120_000.0, (7_500_000 * diurnal * burst) + random.uniform(-600_000, 900_000))
+            virbr_rx = max(80_000.0, (3_800_000 * diurnal) + random.uniform(-300_000, 400_000))
+            virbr_tx = max(60_000.0, (2_900_000 * diurnal) + random.uniform(-250_000, 350_000))
+            docker_rx = max(40_000.0, (1_800_000 * diurnal) + random.uniform(-150_000, 220_000))
+            docker_tx = max(30_000.0, (1_300_000 * diurnal) + random.uniform(-120_000, 180_000))
+
+            per_nic = {
+                "eno1": (eno1_rx, eno1_tx),
+                "virbr0": (virbr_rx, virbr_tx),
+                "docker0": (docker_rx, docker_tx),
+            }
+            for nic, (rx, tx) in per_nic.items():
+                self._history_24h[nic].append(
+                    NetworkHistoryPoint(
+                        timestamp=ts,
+                        rx_bytes_per_sec=round(rx, 1),
+                        tx_bytes_per_sec=round(tx, 1),
+                        rx_peak_bytes_per_sec=round(rx * 1.25, 1),
+                        tx_peak_bytes_per_sec=round(tx * 1.25, 1),
+                    )
+                )
+            tot_rx = eno1_rx + virbr_rx + docker_rx
+            tot_tx = eno1_tx + virbr_tx + docker_tx
+            self._history_24h["all"].append(
+                NetworkHistoryPoint(
+                    timestamp=ts,
+                    rx_bytes_per_sec=round(tot_rx, 1),
+                    tx_bytes_per_sec=round(tot_tx, 1),
+                    rx_peak_bytes_per_sec=round(tot_rx * 1.25, 1),
+                    tx_peak_bytes_per_sec=round(tot_tx * 1.25, 1),
+                )
+            )
+
+    def _load_24h_history(self) -> None:
+        if not self._history_file.exists():
+            return
+        try:
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+            raw = json.loads(self._history_file.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return
+            for iface, pts in raw.items():
+                if not isinstance(pts, list):
+                    continue
+                dq: deque[NetworkHistoryPoint] = deque(maxlen=self.settings.network_24h_minutes)
+                for p in pts:
+                    try:
+                        pt = NetworkHistoryPoint.model_validate(p)
+                        if datetime.fromisoformat(pt.timestamp) >= cutoff:
+                            dq.append(pt)
+                    except Exception:
+                        continue
+                self._history_24h[iface] = dq
+        except Exception as exc:
+            logger.warning("Could not load 24h bandwidth history: %s", exc)
+
+    def _persist_24h_history(self, force: bool = False) -> None:
+        if self.settings.mock_mode:
+            return
+        now = time.monotonic()
+        if not force and (now - self._last_persist_ts) < 60.0:
+            return
+        self._last_persist_ts = now
+        try:
+            self._history_file.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                iface: [p.model_dump() for p in dq]
+                for iface, dq in self._history_24h.items()
+            }
+            self._history_file.write_text(json.dumps(payload), encoding="utf-8")
+        except OSError as exc:
+            logger.debug("Skipping 24h bandwidth persistence (%s): %s", self._history_file, exc)
+
+    def _record_24h_sample(self, iface: str, rx_bps: float, tx_bps: float) -> None:
+        now_min = int(time.time() // 60)
+        if iface not in self._history_24h:
+            self._history_24h[iface] = deque(maxlen=self.settings.network_24h_minutes)
+
+        bucket = self._current_buckets.get(iface)
+        if bucket is None:
+            bucket = _MinuteBucket(minute_epoch=now_min)
+            self._current_buckets[iface] = bucket
+        elif bucket.minute_epoch != now_min:
+            self._history_24h[iface].append(bucket.to_point())
+            bucket = _MinuteBucket(minute_epoch=now_min)
+            self._current_buckets[iface] = bucket
+        bucket.add(rx_bps, tx_bps)
+
+    def get_network_history(
+        self,
+        window: Literal["live", "1h", "6h", "24h"] = "24h",
+        interface: str = "all",
+    ) -> NetworkHistoryResponse:
+        iface = interface.strip() or "all"
+        if window == "live":
+            if self.settings.mock_mode and self.mock_state:
+                snap = self.mock_state.get_network_snapshot()
+                raw_samples = snap.total_history if iface == "all" else next(
+                    (i.history for i in snap.interfaces if i.name == iface), snap.total_history
+                )
+            else:
+                raw_samples = list(self._history.get(iface) or self._history.get("all", []))
+
+            points = [
+                NetworkHistoryPoint(
+                    timestamp=s.timestamp,
+                    rx_bytes_per_sec=s.rx_bytes_per_sec,
+                    tx_bytes_per_sec=s.tx_bytes_per_sec,
+                    rx_peak_bytes_per_sec=s.rx_bytes_per_sec,
+                    tx_peak_bytes_per_sec=s.tx_bytes_per_sec,
+                )
+                for s in raw_samples
+            ]
+            granularity = max(1, int(round(self.settings.telemetry_interval_seconds)))
+            return NetworkHistoryResponse(
+                window="live",
+                interface=iface,
+                granularity_seconds=granularity,
+                points=points,
+                summary=self._summarize_points(points, granularity),
+            )
+
+        # 1h (60 min), 6h (360 min -> 5 min buckets = 72 pts), 24h (1440 min -> 10 min buckets = 144 pts)
+        minutes_map = {"1h": 60, "6h": 360, "24h": 1440}
+        downsample_map = {"1h": 1, "6h": 5, "24h": 10}
+        target_minutes = minutes_map[window]
+        group_size = downsample_map[window]
+
+        series = list(self._history_24h.get(iface) or self._history_24h.get("all", []))
+        active_bucket = self._current_buckets.get(iface)
+        if active_bucket and active_bucket.count > 0:
+            series.append(active_bucket.to_point())
+
+        sliced = series[-target_minutes:]
+        if group_size > 1 and len(sliced) > group_size:
+            aggregated: list[NetworkHistoryPoint] = []
+            for idx in range(0, len(sliced), group_size):
+                chunk = sliced[idx : idx + group_size]
+                n = len(chunk)
+                aggregated.append(
+                    NetworkHistoryPoint(
+                        timestamp=chunk[-1].timestamp,
+                        rx_bytes_per_sec=round(sum(p.rx_bytes_per_sec for p in chunk) / n, 1),
+                        tx_bytes_per_sec=round(sum(p.tx_bytes_per_sec for p in chunk) / n, 1),
+                        rx_peak_bytes_per_sec=round(max(p.rx_peak_bytes_per_sec or p.rx_bytes_per_sec for p in chunk), 1),
+                        tx_peak_bytes_per_sec=round(max(p.tx_peak_bytes_per_sec or p.tx_bytes_per_sec for p in chunk), 1),
+                    )
+                )
+            points = aggregated
+        else:
+            points = sliced
+
+        granularity = group_size * 60
+        return NetworkHistoryResponse(
+            window=window,
+            interface=iface,
+            granularity_seconds=granularity,
+            points=points,
+            summary=self._summarize_points(sliced, 60),
+        )
+
+    @staticmethod
+    def _summarize_points(points: list[NetworkHistoryPoint], step_seconds: int) -> NetworkHistorySummary:
+        if not points:
+            return NetworkHistorySummary()
+        n = len(points)
+        avg_rx = sum(p.rx_bytes_per_sec for p in points) / n
+        avg_tx = sum(p.tx_bytes_per_sec for p in points) / n
+        peak_rx = max(p.rx_peak_bytes_per_sec or p.rx_bytes_per_sec for p in points)
+        peak_tx = max(p.tx_peak_bytes_per_sec or p.tx_bytes_per_sec for p in points)
+        total_rx = int(sum(p.rx_bytes_per_sec * step_seconds for p in points))
+        total_tx = int(sum(p.tx_bytes_per_sec * step_seconds for p in points))
+        return NetworkHistorySummary(
+            avg_rx_bytes_per_sec=round(avg_rx, 1),
+            avg_tx_bytes_per_sec=round(avg_tx, 1),
+            peak_rx_bytes_per_sec=round(peak_rx, 1),
+            peak_tx_bytes_per_sec=round(peak_tx, 1),
+            total_rx_bytes=total_rx,
+            total_tx_bytes=total_tx,
+        )
 
     def _proc_path(self, rel: str) -> Path | None:
         host_candidate = Path(self.settings.host_proc) / rel
@@ -113,7 +362,11 @@ class HostMetricsService:
 
     def collect_network(self) -> NetworkSnapshot:
         if self.settings.mock_mode and self.mock_state:
-            return self.mock_state.get_network_snapshot()
+            snap = self.mock_state.get_network_snapshot()
+            self._record_24h_sample("all", snap.total_rx_bytes_per_sec, snap.total_tx_bytes_per_sec)
+            for nic in snap.interfaces:
+                self._record_24h_sample(nic.name, nic.rx_bytes_per_sec, nic.tx_bytes_per_sec)
+            return snap
 
         now = time.monotonic()
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -147,6 +400,7 @@ class HostMetricsService:
                     tx_bytes_per_sec=round(tx_bps, 1),
                 )
             )
+            self._record_24h_sample(name, rx_bps, tx_bps)
             total_rx_bps += rx_bps
             total_tx_bps += tx_bps
             is_up, speed_mbps = self._read_iface_state(name)
@@ -172,6 +426,8 @@ class HostMetricsService:
                 tx_bytes_per_sec=round(total_tx_bps, 1),
             )
         )
+        self._record_24h_sample("all", total_rx_bps, total_tx_bps)
+        self._persist_24h_history(force=False)
 
         return NetworkSnapshot(
             collected_at=now_iso,

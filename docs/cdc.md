@@ -26,8 +26,10 @@ Les administrateurs système et équipes DevOps exploitant des serveurs Linux hy
 | :--- | :--- | :--- | :--- |
 | **F-DASH-01** | Synthèse des ressources globales | Affichage en temps réel de l'utilisation CPU (pourcentage global, nombre de cœurs, load average 1/5/15 min), mémoire vive (utilisée, totale, cache/disponible), stockage système (taux d'occupation des montages) et compteurs rapides (VMs UP/DOWN, conteneurs UP/DOWN). | Must |
 | **F-DASH-02** | Santé matérielle & SMART | Découverte et affichage de l'état SMART de tous les disques HDD, SSD SATA/SAS et NVMe : périphérique (`/dev/sda`, `/dev/nvme0n1`), modèle, numéro de série, statut (`PASSED` / `FAILED` / `UNKNOWN`), température (°C), pourcentage d'usure (`wear_level_pct`), heures de fonctionnement (`power_on_hours`), secteurs réalloués/erreurs média et alertes proactives (seuil température / usure / statut FAILED). | Must |
-| **F-DASH-03** | Réseau & bande passante temps réel | Mesure et affichage des débits instantanés d'upload (TX) et de download (RX) en octets/s et Mbps, avec historique glissant configurable (60 points minimum) filtrable par interface réseau physique/bridge ou agrégé en vue globale. | Must |
+| **F-DASH-03** | Réseau & bande passante temps réel + 24h | Mesure et affichage des débits instantanés d'upload (TX) et de download (RX) en octets/s et Mbps, avec historique temps réel (60 points) **et historique persistant sur 24 heures** (`Temps réel`, `1h`, `6h`, `24h`) avec statistiques agrégées (moyenne, pic, volume transféré), filtrable par interface ou global. | Must |
 | **F-DASH-04** | Alertes et synthèse de santé | Bandeau ou carte synthétisant les alertes actives (disque SMART en échec, température > seuil, CPU/RAM critiques, services hôtes déconnectés). | Should |
+| **F-STOR-01** | Planification des vérifications SMART | Création, activation/pause, suppression et exécution à la demande de vérifications SMART planifiées (scan santé, self-test court `short` ou étendu `long`, fréquence horaire/quotidienne/hebdomadaire/intervalle personnalisé) avec historique des exécutions persisté. | Must |
+| **F-STOR-02** | Disques RAM (`tmpfs`) | Création et démontage encadrés de volumes `tmpfs` en mémoire vive depuis la section Stockage, avec contrôle du plafond RAM de sécurité, confinement dans un répertoire dédié (`TMPFS_BASE_DIR`), choix des permissions et options (`noexec`, `nosuid`, `nodev`). | Must |
 
 ### 2.2. Gestion des Machines Virtuelles (libvirt / QEMU / KVM)
 
@@ -35,14 +37,14 @@ Les administrateurs système et équipes DevOps exploitant des serveurs Linux hy
 | :--- | :--- | :--- | :--- |
 | **F-VM-01** | Inventaire temps réel des VMs | Liste complète des domaines libvirt avec nom, UUID, état normalisé (`UP`, `DOWN`, `PAUSED`, `CRASHED`, `UNKNOWN`), état natif libvirt, vCPU alloués, RAM allouée/utilisée, adresses IP détectées (via guest-agent, baux DHCP ou ARP) et type de console configuré (VNC, SPICE, Série). | Must |
 | **F-VM-02** | Actions de cycle de vie | Actions unitaires accessibles par ligne et dans la vue détail : **Démarrer** (`start`), **Arrêter proprement** (`shutdown` via signal ACPI), **Forcer l'arrêt** (`destroy` avec confirmation explicite), **Redémarrer** (`reboot` ACPI ou `reset` forcé). | Must |
-| **F-VM-03** | Console interactive intégrée | Ouverture de la console d'une VM active directement dans l'application (vue dédiée ou tiroir/onglet) sans client externe : support **VNC** via WebSocket (`noVNC`) et **console série** via WebSocket (`xterm.js`), avec barre d'outils (Ctrl+Alt+Del, plein écran, statut de connexion, reconnexion). | Must |
+| **F-VM-03** | Console interactive intégrée & copier-coller hôte | Ouverture de la console d'une VM active directement dans l'application (vue dédiée ou tiroir/onglet) sans client externe : support **VNC** via WebSocket (`noVNC`) et **console série** via WebSocket (`xterm.js`), **copier-coller bidirectionnel autorisable depuis l'hôte** (synchronisation RFB + injection clavier universelle KVM + panneau de collage manuel pour HTTP + `Ctrl+Shift+C/V` sur série), reconnexion automatique, raccourcis (`Ctrl+Alt+Del`, `TTY1/2`), plein écran et redimensionnement dynamique. | Must |
 | **F-VM-04** | Diagnostic & métadonnées VM | Affichage de l'hyperviseur, de l'autostart, des disques/interfaces attachés et de l'état de la connexion libvirt. | Should |
 
 ### 2.3. Gestion des Conteneurs Docker
 
 | ID | Exigence | Description détaillée | Priorité |
 | :--- | :--- | :--- | :--- |
-| **F-DKR-01** | Inventaire des conteneurs | Liste de tous les conteneurs (actifs et arrêtés) avec nom, ID court, état normalisé (`UP` / `DOWN`), statut Docker détaillé, image et tag, ports exposés/publiés, consommation CPU (%) et RAM (Mo / limite), labels et date de création. | Must |
+| **F-DKR-01** | Inventaire enrichi des conteneurs | Présentation moderne avec bandeau KPI (total, UP/DOWN, CPU et RAM cumulés), **double vue Cartes / Tableau**, tri (état, nom, CPU, RAM), badges `UP`/`DOWN`, image & tag, ports, jauges CPU/RAM et labels. | Must |
 | **F-DKR-02** | Actions de cycle de vie | Actions unitaires avec retour visuel immédiat : **Démarrer** (`start`), **Arrêter** (`stop` avec timeout gracieux), **Redémarrer** (`restart`). | Must |
 | **F-DKR-03** | Consultation des logs | Ouverture rapide d'un tiroir de logs affichant les dernières lignes (ex. 200 lignes configurables) avec suivi temps réel (streaming SSE/WebSocket), recherche textuelle dans les logs et bouton de téléchargement/copie. | Should |
 
@@ -53,13 +55,14 @@ Les administrateurs système et équipes DevOps exploitant des serveurs Linux hy
 | **F-SRC-01** | Recherche globale unifiée | Barre de recherche omniprésente dans l'en-tête (raccourci clavier `Ctrl+K` ou `/`) permettant de filtrer instantanément VMs et conteneurs par **nom**, **ID/UUID**, **image**, **tag/label** ou **état** (`UP` / `DOWN`). | Must |
 | **F-SRC-02** | Filtrage contextuel par vue | Filtres rapides par statut (`Tous`, `UP`, `DOWN`) et champ de recherche dédié dans les onglets VMs et Conteneurs. | Must |
 
-### 2.5. Authentification & Contrôle d'Accès (RBAC)
+### 2.5. Authentification Multi-Fournisseurs, RBAC & PWA Mobile
 
 | ID | Exigence | Description détaillée | Priorité |
 | :--- | :--- | :--- | :--- |
-| **F-SEC-01** | Authentification | Connexion par identifiant/mot de passe générant un JWT signé (HS256), transmis via cookie `HttpOnly` ou en-tête `Authorization: Bearer`. Protection contre le brute-force (rate limiting). | Must |
-| **F-SEC-02** | Gestion des rôles (RBAC) | Trois profils : `admin` (accès complet), `operator` (consultation, actions start/stop/restart, consoles, logs), `viewer` (lecture seule strictement, sans actions d'état ni console interactive). | Should |
-| **F-SEC-03** | Journalisation d'audit | Trace structurée (JSON) de chaque connexion, échec d'authentification, action sur VM/conteneur et ouverture/fermeture de session console. | Should |
+| **F-SEC-01** | Authentification multi-modes | Choix activable entre : **Comptes locaux** (PBKDF2-SHA256), **Utilisateurs natifs de l'OS Linux** (shadow `libcrypt`/PAM avec mapping de groupes Linux → rôles RBAC) et **Keycloak SSO** (OpenID Connect Authorization Code + PKCE S256 + vérification JWKS). Session JWT `HttpOnly`, protection CSRF et rate limiting. | Must |
+| **F-SEC-02** | Gestion des rôles (RBAC) | Trois profils : `admin` (accès complet + gestion `tmpfs`), `operator` (consultation, actions VMs/conteneurs, consoles, planification SMART), `viewer` (lecture seule strictement). | Must |
+| **F-SEC-03** | Journalisation d'audit | Trace structurée (JSON) de chaque connexion (local/Linux/Keycloak), échec, action sur VM/conteneur, planification SMART, opération `tmpfs` et ouverture de session console. | Should |
+| **F-MOB-01** | Smartphone & WebApp installable (PWA) | Interface responsive mobile-first (tiroir latéral mobile, barre de navigation inférieure tactile, vue cartes VMs/conteneurs) et **WebApp PWA** installable (`manifest.webmanifest`, icônes 192/512/iOS, Service Worker App Shell sans cache des données `/api/*`). | Must |
 
 ---
 

@@ -36,33 +36,43 @@ sudo smartctl --scan-open
 
 ## 2. Installation et Déploiement Docker
 
-### 2.1. Configuration initiale
-1. Cloner le dépôt et créer le fichier `.env` :
+### 2.1. Démarrage express (Zéro configuration requise)
+IronDock démarre en **une seule commande** sans même créer de fichier `.env` (la clé JWT est générée et persistée automatiquement dans le volume `irondock-data:/data` avec l'historique réseau 24h et les planifications SMART) :
+
+```bash
+# Option A : compose principal (recommandé, inclut tmpfs + SMART + Docker + KVM)
+docker compose up -d --build
+
+# Option B : compose ultra-minimaliste
+docker compose -f docker-compose.simple.yml up -d --build
+
+# Personnaliser le port ou le mot de passe en une ligne :
+PORT=8080 IRONDOCK_ADMIN_PASSWORD='MonMotDePasseFort!' docker compose up -d
+```
+
+### 2.2. Durcissement production (optionnel)
+1. Copier `.env.example` en `.env` et générer un hash PBKDF2-SHA256 pour le compte admin :
    ```bash
    cp .env.example .env
-   ```
-2. Générer une clé JWT forte et un hash de mot de passe sécurisé :
-   ```bash
-   # Clé secrète JWT (64 caractères hex)
-   openssl rand -hex 32
-
-   # Hash mot de passe PBKDF2-SHA256 (sans dépendance externe)
-   docker run --rm python:3.12-slim python -c '
+   python3 -c '
    import hashlib, os, base64, getpass
-   pwd = getpass.getpass("Mot de passe admin: ")
+   pwd = getpass.getpass("Mot de passe admin : ")
    salt = os.urandom(16)
    dk = hashlib.pbkdf2_hmac("sha256", pwd.encode(), salt, 260000)
-   print(f"pbkdf2_sha256$260000${base64.b64encode(salt).decode()}${base64.b64encode(dk).decode()}")
+   h = f"pbkdf2_sha256$260000${base64.b64encode(salt).decode()}${base64.b64encode(dk).decode()}"
+   print(f"IRONDOCK_ADMIN_PASSWORD_HASH='\''{h}'\''")
    '
    ```
-3. Renseigner `JWT_SECRET_KEY` et `IRONDOCK_ADMIN_PASSWORD_HASH` (ou `IRONDOCK_USERS_JSON`) dans `.env`.
+   *(Conserver les guillemets simples `'...'` autour du hash dans `.env` afin que Docker Compose n'interprète pas les `$`.)*
+2. Pour un déploiement isolé avec proxy filtrant Docker (`docker-socket-proxy`), utiliser `deploy/docker-compose.hardened.yml`.
 
-### 2.2. Démarrage en production (Hôte Linux réel)
-```bash
-docker compose up -d --build
-docker compose logs -f irondock
-```
-L'interface est accessible par défaut sur `http://127.0.0.1:8000` (à exposer en HTTPS via reverse-proxy).
+### 2.3. Disques RAM (`tmpfs`) et Copier-coller Console VM
+- **Disques RAM (`tmpfs`)** : IronDock crée et démonte les volumes RAM exclusivement sous `/mnt/irondock-tmpfs` (propagation `rshared` pour que le montage soit visible sur l'hôte) et refuse toute taille dépassant 70% de la RAM disponible. Cette action est réservée au rôle **`admin`** et nécessite la capacité `CAP_SYS_ADMIN` (déjà incluse dans `docker-compose.yml`).
+- **Copier-coller Hôte ↔ VM** :
+  - Activable/désactivable directement dans la barre d'outils de la console (`Presse-papiers ON/OFF`).
+  - Sur **VNC**, le bouton **« Coller hôte »** utilise à la fois le presse-papiers RFB (`clipboardPasteFrom`) et la frappe clavier synthétique (fonctionne même sans `qemu-guest-agent` ou en console TTY/GRUB).
+  - En accès **HTTP local** (sans HTTPS), les navigateurs restreignent parfois `navigator.clipboard.readText()` : utilisez alors le bouton **« Zone collage »** (`Ctrl+V` dans le champ puis *Envoyer vers la VM*).
+  - Sur **Console Série**, utilisez `Ctrl+Shift+C` / `Ctrl+Shift+V` ou les boutons Copier/Coller.
 
 ### 2.3. Démarrage en mode Démonstration (sans KVM/Docker/SMART)
 Idéal pour tester l'UX, les graphiques, les alertes SMART et les consoles interactives simulées sur n'importe quelle machine :
@@ -71,7 +81,42 @@ MOCK_MODE=true docker compose -f docker-compose.yml -f docker-compose.demo.yml u
 ```
 Ou en définissant `MOCK_MODE=true` dans `.env`.
 
-### 2.4. Build Multi-Architecture (`amd64` / `arm64`)
+### 2.4. Authentification Linux Native (OS) & Keycloak SSO
+
+#### Activer les utilisateurs natifs de l'hôte Linux
+1. Dans `.env` (ou `docker-compose.yml`), définissez :
+   ```dotenv
+   AUTH_LINUX_ENABLED=true
+   AUTH_LINUX_ADMIN_GROUPS=sudo,wheel,irondock-admin
+   AUTH_LINUX_OPERATOR_GROUPS=docker,libvirt,irondock-operator
+   AUTH_LINUX_VIEWER_GROUPS=users,irondock-viewer
+   ```
+2. Décommentez les 3 montages en lecture seule (`:ro`) dans [docker-compose.yml](../docker-compose.yml) :
+   ```yaml
+   - /etc/passwd:/host/etc/passwd:ro
+   - /etc/group:/host/etc/group:ro
+   - /etc/shadow:/host/etc/shadow:ro
+   ```
+3. Par sécurité, `root`, les UID < 1000, les comptes verrouillés/expirés et les shells `nologin` sont bloqués par défaut.
+
+#### Activer Keycloak (OIDC + PKCE S256)
+1. Dans Keycloak, créez un client `irondock` (Standard Flow activé, PKCE `S256` recommandé) avec Valid Redirect URI : `https://votre-domaine/api/v1/auth/keycloak/callback`.
+2. Créez les rôles `irondock-admin`, `irondock-operator` et/ou `irondock-viewer` et assignez-les à vos utilisateurs.
+3. Configurez dans `.env` :
+   ```dotenv
+   AUTH_KEYCLOAK_ENABLED=true
+   KEYCLOAK_URL=https://auth.example.local
+   KEYCLOAK_REALM=infra
+   KEYCLOAK_CLIENT_ID=irondock
+   KEYCLOAK_CLIENT_SECRET=           # optionnel si client public PKCE
+   ```
+   *(Vous pouvez désactiver `AUTH_LOCAL_ENABLED=false` pour imposer 100% SSO ou Linux OS.)*
+
+#### Installer la WebApp (PWA) sur Smartphone
+- **Android (Chrome / Edge)** : ouvrir IronDock en HTTPS → cliquer sur **« Installer l'app »** dans la barre supérieure (ou menu navigateur → *Installer l'application*).
+- **iOS (Safari)** : ouvrir IronDock → bouton *Partager* → *Sur l'écran d'accueil*.
+
+### 2.5. Build Multi-Architecture (`amd64` / `arm64`)
 ```bash
 docker buildx create --use --name irondock-builder
 docker buildx build \

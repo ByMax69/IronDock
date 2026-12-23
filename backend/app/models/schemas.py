@@ -13,9 +13,22 @@ RoleType = Literal["admin", "operator", "viewer"]
 
 
 # --- Auth ---
+AuthMethod = Literal["local", "linux"]
+
+
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=256)
+    auth_method: AuthMethod = "local"
+
+
+class AuthProvidersResponse(BaseModel):
+    local_enabled: bool
+    linux_enabled: bool
+    keycloak_enabled: bool
+    keycloak_display_name: str = "Keycloak SSO"
+    default_method: AuthMethod = "local"
+    mock_mode: bool = False
 
 
 class UserProfile(BaseModel):
@@ -70,6 +83,31 @@ class NetworkSnapshot(BaseModel):
     total_tx_bytes_per_sec: float
     total_history: list[NetworkSample] = Field(default_factory=list)
     interfaces: list[NetworkInterfaceStats] = Field(default_factory=list)
+
+
+class NetworkHistoryPoint(BaseModel):
+    timestamp: str
+    rx_bytes_per_sec: float
+    tx_bytes_per_sec: float
+    rx_peak_bytes_per_sec: float = 0.0
+    tx_peak_bytes_per_sec: float = 0.0
+
+
+class NetworkHistorySummary(BaseModel):
+    avg_rx_bytes_per_sec: float = 0.0
+    avg_tx_bytes_per_sec: float = 0.0
+    peak_rx_bytes_per_sec: float = 0.0
+    peak_tx_bytes_per_sec: float = 0.0
+    total_rx_bytes: int = 0
+    total_tx_bytes: int = 0
+
+
+class NetworkHistoryResponse(BaseModel):
+    window: Literal["live", "1h", "6h", "24h"]
+    interface: str
+    granularity_seconds: int
+    points: list[NetworkHistoryPoint] = Field(default_factory=list)
+    summary: NetworkHistorySummary = Field(default_factory=NetworkHistorySummary)
 
 
 class ResourceCounters(BaseModel):
@@ -129,6 +167,101 @@ class SmartResponse(BaseModel):
     collected_at: str
     message: str | None = None
     disks: list[SmartDiskInfo] = Field(default_factory=list)
+
+
+SmartTestType = Literal["health_scan", "short", "long"]
+SmartFrequency = Literal["hourly", "daily", "weekly", "custom"]
+
+
+class SmartScheduleCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    device: str = Field(default="all", max_length=64)
+    test_type: SmartTestType = "short"
+    frequency: SmartFrequency = "daily"
+    interval_minutes: int | None = Field(default=None, ge=15, le=43200)
+    run_hour: int = Field(default=3, ge=0, le=23)
+    run_minute: int = Field(default=0, ge=0, le=59)
+    day_of_week: int | None = Field(default=None, ge=0, le=6)  # 0=Monday .. 6=Sunday
+    enabled: bool = True
+
+
+class SmartScheduleUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=80)
+    device: str | None = Field(default=None, max_length=64)
+    test_type: SmartTestType | None = None
+    frequency: SmartFrequency | None = None
+    interval_minutes: int | None = Field(default=None, ge=15, le=43200)
+    run_hour: int | None = Field(default=None, ge=0, le=23)
+    run_minute: int | None = Field(default=None, ge=0, le=59)
+    day_of_week: int | None = Field(default=None, ge=0, le=6)
+    enabled: bool | None = None
+
+
+class SmartSchedule(BaseModel):
+    id: str
+    name: str
+    device: str
+    test_type: SmartTestType
+    frequency: SmartFrequency
+    interval_minutes: int | None = None
+    run_hour: int = 3
+    run_minute: int = 0
+    day_of_week: int | None = None
+    enabled: bool = True
+    created_at: str
+    last_run_at: str | None = None
+    last_status: Literal["never", "success", "warning", "error"] = "never"
+    last_summary: str | None = None
+    next_run_at: str | None = None
+
+
+class SmartRunRecord(BaseModel):
+    id: str
+    schedule_id: str | None = None
+    schedule_name: str
+    device: str
+    test_type: SmartTestType
+    started_at: str
+    finished_at: str
+    status: Literal["success", "warning", "error"]
+    summary: str
+    triggered_by: str = "scheduler"
+
+
+class SmartScheduleListResponse(BaseModel):
+    schedules: list[SmartSchedule] = Field(default_factory=list)
+    recent_runs: list[SmartRunRecord] = Field(default_factory=list)
+
+
+# --- RAM Disk (tmpfs) ---
+class TmpfsMountInfo(BaseModel):
+    name: str
+    mountpoint: str
+    size_bytes: int
+    used_bytes: int
+    free_bytes: int
+    percent: float
+    options: str
+    managed: bool = True
+
+
+class TmpfsCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=48, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
+    size_mb: int = Field(ge=16, le=262144)
+    mode: Literal["1777", "0755", "0750", "0700"] = "0755"
+    noexec: bool = True
+    nosuid: bool = True
+    nodev: bool = True
+
+
+class TmpfsListResponse(BaseModel):
+    available: bool
+    base_dir: str
+    host_ram_total_bytes: int
+    host_ram_available_bytes: int
+    max_recommended_mb: int
+    message: str | None = None
+    items: list[TmpfsMountInfo] = Field(default_factory=list)
 
 
 # --- Virtual Machines (libvirt/KVM) ---

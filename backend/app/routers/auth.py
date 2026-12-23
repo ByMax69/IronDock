@@ -1,8 +1,11 @@
-"""Authentication endpoints: login, logout, profile, and ephemeral WebSocket tickets."""
+"""Authentication endpoints: local, native Linux OS (shadow/PAM), Keycloak OIDC & WS tickets."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, Response
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import RedirectResponse
 
 from app.core.audit import record_audit_event
 from app.core.security import (
@@ -12,9 +15,46 @@ from app.core.security import (
     get_auth_store,
     get_current_user,
 )
-from app.models.schemas import LoginRequest, LoginResponse, UserProfile, WsTicketResponse
+from app.models.schemas import (
+    AuthProvidersResponse,
+    LoginRequest,
+    LoginResponse,
+    UserProfile,
+    WsTicketResponse,
+)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+
+
+def _set_session_cookie(response: Response, store: AuthStore, token: str) -> int:
+    max_age = store.settings.jwt_expire_minutes * 60
+    response.set_cookie(
+        key=store.settings.cookie_name,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=store.settings.cookie_secure,
+        max_age=max_age,
+        path="/",
+    )
+    return max_age
+
+
+@router.get("/providers", response_model=AuthProvidersResponse)
+async def list_auth_providers(store: AuthStore = Depends(get_auth_store)) -> AuthProvidersResponse:
+    """Public non-sensitive metadata describing enabled authentication providers."""
+    local_ok = store.settings.auth_local_enabled
+    linux_ok = store.settings.auth_linux_enabled
+    kc_ok = store.keycloak.is_configured
+    default_method = "local" if local_ok else ("linux" if linux_ok else "local")
+    return AuthProvidersResponse(
+        local_enabled=local_ok,
+        linux_enabled=linux_ok,
+        keycloak_enabled=kc_ok,
+        keycloak_display_name=store.settings.keycloak_display_name,
+        default_method=default_method,
+        mock_mode=store.settings.mock_mode,
+    )
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -26,12 +66,17 @@ async def login(
 ) -> LoginResponse:
     client_ip = extract_client_ip(request)
     try:
-        user = store.authenticate(payload.username, payload.password, client_ip)
+        user = store.authenticate(
+            payload.username,
+            payload.password,
+            client_ip,
+            auth_method=payload.auth_method,
+        )
     except Exception:
         record_audit_event(
             actor=payload.username,
             role="unknown",
-            action="auth.login",
+            action=f"auth.login.{payload.auth_method}",
             target="session",
             outcome="failure",
             client_ip=client_ip,
@@ -39,20 +84,11 @@ async def login(
         raise
 
     token = store.create_access_token(user)
-    max_age = store.settings.jwt_expire_minutes * 60
-    response.set_cookie(
-        key=store.settings.cookie_name,
-        value=token,
-        httponly=True,
-        samesite="lax",
-        secure=store.settings.cookie_secure,
-        max_age=max_age,
-        path="/",
-    )
+    max_age = _set_session_cookie(response, store, token)
     record_audit_event(
         actor=user.username,
         role=user.role,
-        action="auth.login",
+        action=f"auth.login.{payload.auth_method}",
         target="session",
         outcome="success",
         client_ip=client_ip,
@@ -62,6 +98,73 @@ async def login(
         expires_in=max_age,
         user=UserProfile(username=user.username, role=user.role, display_name=user.display_name),
     )
+
+
+@router.get("/keycloak/login")
+async def keycloak_login(
+    request: Request,
+    store: AuthStore = Depends(get_auth_store),
+) -> RedirectResponse:
+    """Initiate Keycloak OIDC Authorization Code + PKCE S256 login flow."""
+    base_url = str(request.base_url).rstrip("/")
+    auth_url = await store.keycloak.build_authorization_url(base_url)
+    return RedirectResponse(url=auth_url, status_code=302)
+
+
+@router.get("/keycloak/callback")
+async def keycloak_callback(
+    request: Request,
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+    error_description: str | None = Query(default=None),
+    store: AuthStore = Depends(get_auth_store),
+) -> RedirectResponse:
+    """Complete Keycloak OIDC callback, verify JWKS signature, set HttpOnly cookie and redirect."""
+    client_ip = extract_client_ip(request)
+    if error:
+        msg = error_description or error
+        record_audit_event(
+            actor="keycloak",
+            role="unknown",
+            action="auth.login.keycloak",
+            target="session",
+            outcome="failure",
+            client_ip=client_ip,
+            details={"error": msg},
+        )
+        return RedirectResponse(url=f"/?auth_error={quote(msg[:140])}", status_code=302)
+
+    if not code or not state:
+        return RedirectResponse(url="/?auth_error=Parametres+OIDC+manquants", status_code=302)
+
+    try:
+        username, role, display_name = await store.keycloak.exchange_code(code, state)
+    except HTTPException as exc:
+        record_audit_event(
+            actor="keycloak",
+            role="unknown",
+            action="auth.login.keycloak",
+            target="session",
+            outcome="failure",
+            client_ip=client_ip,
+            details={"detail": str(exc.detail)},
+        )
+        return RedirectResponse(url=f"/?auth_error={quote(str(exc.detail)[:160])}", status_code=302)
+
+    user = AuthenticatedUser(username=username, role=role, display_name=display_name)  # type: ignore[arg-type]
+    token = store.create_access_token(user)
+    redirect = RedirectResponse(url="/", status_code=302)
+    _set_session_cookie(redirect, store, token)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="auth.login.keycloak",
+        target="session",
+        outcome="success",
+        client_ip=client_ip,
+    )
+    return redirect
 
 
 @router.post("/logout")

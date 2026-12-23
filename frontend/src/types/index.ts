@@ -3,6 +3,17 @@ export type SmartStatus = "PASSED" | "FAILED" | "UNKNOWN";
 export type AlertLevel = "ok" | "warning" | "critical";
 export type RoleType = "admin" | "operator" | "viewer";
 
+export type AuthMethod = "local" | "linux";
+
+export interface AuthProviders {
+  local_enabled: boolean;
+  linux_enabled: boolean;
+  keycloak_enabled: boolean;
+  keycloak_display_name: string;
+  default_method: AuthMethod;
+  mock_mode: boolean;
+}
+
 export interface UserProfile {
   username: string;
   role: RoleType;
@@ -49,6 +60,33 @@ export interface NetworkSnapshot {
   total_tx_bytes_per_sec: number;
   total_history: NetworkSample[];
   interfaces: NetworkInterfaceStats[];
+}
+
+export type NetworkWindow = "live" | "1h" | "6h" | "24h";
+
+export interface NetworkHistoryPoint {
+  timestamp: string;
+  rx_bytes_per_sec: number;
+  tx_bytes_per_sec: number;
+  rx_peak_bytes_per_sec: number;
+  tx_peak_bytes_per_sec: number;
+}
+
+export interface NetworkHistorySummary {
+  avg_rx_bytes_per_sec: number;
+  avg_tx_bytes_per_sec: number;
+  peak_rx_bytes_per_sec: number;
+  peak_tx_bytes_per_sec: number;
+  total_rx_bytes: number;
+  total_tx_bytes: number;
+}
+
+export interface NetworkHistoryResponse {
+  window: NetworkWindow;
+  interface: string;
+  granularity_seconds: number;
+  points: NetworkHistoryPoint[];
+  summary: NetworkHistorySummary;
 }
 
 export interface ResourceCounters {
@@ -107,6 +145,87 @@ export interface SmartResponse {
   collected_at: string;
   message?: string | null;
   disks: SmartDiskInfo[];
+}
+
+export type SmartTestType = "health_scan" | "short" | "long";
+export type SmartFrequency = "hourly" | "daily" | "weekly" | "custom";
+
+export interface SmartSchedule {
+  id: string;
+  name: string;
+  device: string;
+  test_type: SmartTestType;
+  frequency: SmartFrequency;
+  interval_minutes?: number | null;
+  run_hour: number;
+  run_minute: number;
+  day_of_week?: number | null;
+  enabled: boolean;
+  created_at: string;
+  last_run_at?: string | null;
+  last_status: "never" | "success" | "warning" | "error";
+  last_summary?: string | null;
+  next_run_at?: string | null;
+}
+
+export interface SmartScheduleCreate {
+  name: string;
+  device: string;
+  test_type: SmartTestType;
+  frequency: SmartFrequency;
+  interval_minutes?: number | null;
+  run_hour: number;
+  run_minute: number;
+  day_of_week?: number | null;
+  enabled: boolean;
+}
+
+export interface SmartRunRecord {
+  id: string;
+  schedule_id?: string | null;
+  schedule_name: string;
+  device: string;
+  test_type: SmartTestType;
+  started_at: string;
+  finished_at: string;
+  status: "success" | "warning" | "error";
+  summary: string;
+  triggered_by: string;
+}
+
+export interface SmartScheduleListResponse {
+  schedules: SmartSchedule[];
+  recent_runs: SmartRunRecord[];
+}
+
+export interface TmpfsMountInfo {
+  name: string;
+  mountpoint: string;
+  size_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+  percent: number;
+  options: string;
+  managed: boolean;
+}
+
+export interface TmpfsCreateRequest {
+  name: string;
+  size_mb: number;
+  mode: "1777" | "0755" | "0750" | "0700";
+  noexec: boolean;
+  nosuid: boolean;
+  nodev: boolean;
+}
+
+export interface TmpfsListResponse {
+  available: boolean;
+  base_dir: string;
+  host_ram_total_bytes: number;
+  host_ram_available_bytes: number;
+  max_recommended_mb: number;
+  message?: string | null;
+  items: TmpfsMountInfo[];
 }
 
 export interface VmConsoleCapabilities {

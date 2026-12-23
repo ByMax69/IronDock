@@ -156,22 +156,34 @@ cockpit/
 Préfixe global : `/api/v1`  
 Format : `application/json` (UTF-8)
 
-### 3.1. Authentification
+### 3.1. Authentification Multi-Fournisseurs (Local, Linux OS, Keycloak OIDC)
 | Méthode | Endpoint | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/auth/login` | Public | Authentifie `{username, password}`, retourne `{access_token, token_type, user}` et pose le cookie `irondock_session`. |
+| `GET` | `/auth/providers` | Public | Retourne les modes d'authentification actifs (`local_enabled`, `linux_enabled`, `keycloak_enabled`, libellé SSO). |
+| `POST` | `/auth/login` | Public | Authentifie `{username, password, auth_method: "local" \| "linux"}`, retourne `{access_token, token_type, user}` et pose le cookie `HttpOnly` `irondock_session`. |
+| `GET` | `/auth/keycloak/login` | Public | Démarre le flux OIDC Authorization Code + PKCE (`S256`) + `state` + `nonce` vers Keycloak. |
+| `GET` | `/auth/keycloak/callback` | Public | Vérifie `state`/`nonce`/signature JWKS (RS256/ES256), mappe les rôles Keycloak → RBAC, pose le cookie `HttpOnly` et redirige vers `/`. |
 | `POST` | `/auth/logout` | Authentifié | Supprime le cookie de session. |
 | `GET` | `/auth/me` | Authentifié | Retourne le profil courant `{username, role, display_name}`. |
-| `POST` | `/auth/ws-ticket` | Authentifié | Génère un ticket WebSocket à usage unique `{ticket, expires_in: 30}`. |
+| `POST` | `/auth/ws-ticket` | Authentifié | Génère un ticket WebSocket/SSE à usage unique `{ticket, expires_in: 30}` (rejeté sur les routes REST standard). |
 
-### 3.2. Santé & Hôte
+### 3.2. Santé, Hôte, Bande passante 24h, Planification SMART & Disques RAM (`tmpfs`)
 | Méthode | Endpoint | Rôle | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Public | Santé du service et état des connecteurs (`docker`, `libvirt`, `smart`, `mock_mode`). |
-| `GET` | `/host/summary` | `viewer+` | Snapshot complet hôte (CPU, RAM, disques, réseau courant + historique, compteurs VMs/Docker). |
-| `GET` | `/host/network` | `viewer+` | Débits temps réel et historique glissant par interface (`?interface=all`). |
+| `GET` | `/host/summary` | `viewer+` | Snapshot complet hôte (CPU, RAM, disques, compteurs VMs/Docker). |
+| `GET` | `/host/network` | `viewer+` | Débits temps réel et historique live par interface. |
+| `GET` | `/host/network/history` | `viewer+` | Historique bande passante (`?window=live\|1h\|6h\|24h&interface=all\|<nic>`) + synthèse (moyenne, pic, volume transféré). |
 | `GET` | `/host/smart` | `viewer+` | État SMART de tous les disques détectés + alertes. |
 | `POST` | `/host/smart/refresh` | `operator+` | Invalide le cache SMART et force une relecture immédiate. |
+| `GET` | `/host/smart/schedules` | `viewer+` | Liste les vérifications SMART planifiées et les 30 dernières exécutions. |
+| `POST` | `/host/smart/schedules` | `operator+` | Crée une planification SMART (`health_scan`, `short`, `long` ; `hourly`, `daily`, `weekly`, `custom`). |
+| `PATCH` | `/host/smart/schedules/{id}` | `operator+` | Met à jour ou active/met en pause une planification. |
+| `DELETE` | `/host/smart/schedules/{id}` | `operator+` | Supprime une planification SMART. |
+| `POST` | `/host/smart/schedules/{id}/run` | `operator+` | Déclenche immédiatement la vérification SMART planifiée. |
+| `GET` | `/host/tmpfs` | `viewer+` | Liste les volumes RAM `tmpfs` (gérés + système visibles) et le plafond RAM recommandé. |
+| `POST` | `/host/tmpfs` | `admin` | Monte un nouveau `tmpfs` RAM sous `TMPFS_BASE_DIR` (`name`, `size_mb`, `mode`, `noexec`, `nosuid`, `nodev`). |
+| `DELETE` | `/host/tmpfs/{name}` | `admin` | Démonte proprement un `tmpfs` géré sous `TMPFS_BASE_DIR`. |
 
 **Exemple de payload `GET /api/v1/host/smart`** :
 ```json
@@ -287,15 +299,16 @@ Format d'erreur standardisé :
 
 ---
 
-## 6. Mappings Docker, Volumes et Capabilities
+## 6. Mappings Docker, Volumes, Persistance et Capabilities
 
 | Ressource hôte | Montage conteneur | Mode | Nécessité & Alternative sécurisée |
 | :--- | :--- | :--- | :--- |
-| `/var/run/docker.sock` | `/var/run/docker.sock` | `rw` | Pilotage des conteneurs. *Alternative* : `tecnativa/docker-socket-proxy` avec `CONTAINERS=1, POST=1`. |
-| `/var/run/libvirt/libvirt-sock` | `/var/run/libvirt/libvirt-sock` | `rw` | Pilotage libvirt/KVM. *Alternative* : `LIBVIRT_URI=qemu+tls://...`. |
-| `/proc` | `/host/proc` | `ro` | Métriques CPU/RAM/Réseau réelles de l'hôte Linux. |
-| `/sys` | `/host/sys` | `ro` | Topologie matérielle et interfaces réseau. |
-| `/dev` (ou périphériques explicites) | `/dev` (ou `devices:`) | `ro` / ciblé | Requis par `smartctl` pour les ioctl ATA/NVMe, combiné à `cap_add: [SYS_RAWIO]`. |
+| Volume nommé `irondock-data` | `/data` | `rw` | Persistance automatique de `.jwt_secret`, `smart_schedules.json` et `bandwidth_24h.json`. |
+| `/var/run/docker.sock` | `/var/run/docker.sock` | `rw` | Pilotage des conteneurs. *Alternative* : `deploy/docker-compose.hardened.yml` (`docker-socket-proxy`). |
+| `/var/run/libvirt` | `/var/run/libvirt` | `rw` | Pilotage libvirt/KVM (survit aux redémarrages de `libvirtd`). |
+| `/proc` & `/sys` | `/host/proc` & `/host/sys` | `ro` | Métriques CPU/RAM/Réseau réelles de l'hôte Linux. |
+| `/mnt/irondock-tmpfs` | `/mnt/irondock-tmpfs` | `rshared` | Répertoire confiné pour les disques RAM `tmpfs` créés depuis l'UI (requiert `CAP_SYS_ADMIN`). |
+| `/dev/sd*`, `/dev/nvme*` | `devices:` ciblés | `ro` | Requis par `smartctl` pour les ioctl ATA/NVMe, combiné à `CAP_SYS_RAWIO`. |
 
 ---
 
