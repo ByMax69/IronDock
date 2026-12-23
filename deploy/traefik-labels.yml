@@ -1,0 +1,17 @@
+# Exemple de labels Traefik v3 pour exposer IronDock en HTTPS + WSS
+# À fusionner dans le service `irondock` de docker-compose.yml (mode bridge)
+
+services:
+  irondock:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.irondock.rule=Host(`irondock.example.local`)"
+      - "traefik.http.routers.irondock.entrypoints=websecure"
+      - "traefik.http.routers.irondock.tls=true"
+      - "traefik.http.routers.irondock.tls.certresolver=letsencrypt"
+      - "traefik.http.services.irondock.loadbalancer.server.port=8000"
+      - "traefik.http.middlewares.irondock-headers.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.irondock-headers.headers.contentTypeNosniff=true"
+      - "traefik.http.middlewares.irondock-headers.headers.frameDeny=false"
+      - "traefik.http.middlewares.irondock-headers.headers.customFrameOptionsValue=SAMEORIGIN"
+      - "traefik.http.routers.irondock.middlewares=irondock-headers"

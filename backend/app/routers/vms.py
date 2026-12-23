@@ -1,0 +1,101 @@
+"""Virtual Machines (libvirt / KVM) REST endpoints."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.core.audit import record_audit_event
+from app.core.security import AuthenticatedUser, extract_client_ip, require_role
+from app.models.schemas import (
+    VmActionRequest,
+    VmActionResponse,
+    VmConsoleInfoResponse,
+    VmInfo,
+    VmListResponse,
+)
+from app.services.container import ServiceContainer, get_services
+
+router = APIRouter(prefix="/api/v1/vms", tags=["vms"])
+
+
+@router.get("", response_model=VmListResponse)
+async def list_vms(
+    q: str = Query(default="", description="Filtre texte sur nom, UUID, IP ou tags"),
+    status_filter: str = Query(default="ALL", alias="status", description="ALL, UP ou DOWN"),
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> VmListResponse:
+    res = await services.libvirt_service.list_vms()
+    items = res.items
+    if status_filter.upper() in {"UP", "DOWN", "PAUSED"}:
+        target = status_filter.upper()
+        items = [v for v in items if v.status == target]
+    if q.strip():
+        needle = q.strip().lower()
+        items = [
+            v
+            for v in items
+            if needle in v.name.lower()
+            or needle in v.id.lower()
+            or any(needle in ip.lower() for ip in v.ip_addresses)
+            or any(needle in t.lower() for t in v.tags)
+            or needle == v.status.lower()
+        ]
+    return VmListResponse(
+        available=res.available,
+        libvirt_uri=res.libvirt_uri,
+        message=res.message,
+        items=items,
+    )
+
+
+@router.get("/{vm_id}", response_model=VmInfo)
+async def get_vm(
+    vm_id: str,
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> VmInfo:
+    return await services.libvirt_service.get_vm(vm_id)
+
+
+@router.post("/{vm_id}/action", response_model=VmActionResponse)
+async def vm_action(
+    vm_id: str,
+    body: VmActionRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> VmActionResponse:
+    vm = await services.libvirt_service.perform_action(vm_id, body.action)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action=f"vm.{body.action}",
+        target=f"{vm.name} ({vm.id})",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    await services.telemetry_hub.broadcast_now(force_inventory=True)
+    return VmActionResponse(
+        status="ok",
+        action=body.action,
+        vm=vm,
+        message=f"Action '{body.action}' appliquée à la VM {vm.name}.",
+    )
+
+
+@router.get("/{vm_id}/console-info", response_model=VmConsoleInfoResponse)
+async def vm_console_info(
+    vm_id: str,
+    _user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> VmConsoleInfoResponse:
+    vm = await services.libvirt_service.get_vm(vm_id)
+    return VmConsoleInfoResponse(
+        vm_id=vm.id,
+        vm_name=vm.name,
+        vm_status=vm.status,
+        console=vm.console,
+        vnc_ws_path=f"/ws/vms/{vm.id}/vnc",
+        serial_ws_path=f"/ws/vms/{vm.id}/serial",
+    )

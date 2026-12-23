@@ -1,0 +1,326 @@
+# Low-Level Design (LLD) — IronDock
+
+**Version :** 1.0.0  
+**Références :** [CdC](./cdc.md) | [HLD](./hld.md)
+
+---
+
+## 1. Architecture des Modules
+
+```text
+cockpit/
+├── backend/
+│   ├── app/
+│   │   ├── main.py                  # Point d'entrée FastAPI, lifespan, middleware, static SPA
+│   │   ├── core/
+│   │   │   ├── config.py            # Settings (Pydantic BaseSettings)
+│   │   │   ├── security.py          # PBKDF2-SHA256, JWT HS256, tickets WS, RBAC, rate limiter
+│   │   │   └── audit.py             # Journalisation d'audit JSON structurée
+│   │   ├── models/
+│   │   │   └── schemas.py           # Modèles Pydantic v2 (Host, Smart, VM, Docker, Auth, Search)
+│   │   ├── services/
+│   │   │   ├── host_service.py      # CPU, RAM, disques montés, bande passante RX/TX glissante
+│   │   │   ├── smart_service.py     # Collecteur smartctl --json + cache TTL + alertes
+│   │   │   ├── libvirt_service.py   # Wrapper libvirt-python asynchrone (cycle de vie + XML)
+│   │   │   ├── docker_service.py    # Wrapper docker-py asynchrone (stats + actions + logs)
+│   │   │   ├── console_proxy.py     # Proxy WS <-> VNC TCP/Unix & WS <-> Console Série
+│   │   │   ├── mock_provider.py     # Simulateur réaliste (MOCK_MODE=true)
+│   │   │   └── telemetry_hub.py     # Orchestrateur temps réel & broadcast WebSocket
+│   │   └── routers/
+│   │       ├── auth.py              # /api/v1/auth/*
+│   │       ├── host.py              # /api/v1/host/* & /api/v1/health
+│   │       ├── vms.py               # /api/v1/vms/*
+│   │       ├── containers.py        # /api/v1/containers/*
+│   │       ├── search.py            # /api/v1/search
+│   │       └── ws.py                # /ws/metrics, /ws/vms/{id}/vnc, /ws/vms/{id}/serial
+│   ├── tests/                       # Suite pytest (auth, RBAC, host, SMART, VMs, Docker, WS)
+│   └── requirements.txt
+├── frontend/
+│   ├── src/
+│   │   ├── api/client.ts            # Client HTTP typé, gestion token/cookie, URL WS
+│   │   ├── types/index.ts           # Contrats TypeScript alignés avec schemas.py
+│   │   ├── context/                 # AuthContext, RealtimeContext, ThemeContext
+│   │   ├── components/              # Layout OpenShift, Graphiques, Cartes SMART, Consoles, Modales
+│   │   └── pages/                   # Login, Dashboard, VMs, Containers, StorageSmart
+│   ├── package.json
+│   └── vite.config.ts
+├── deploy/
+│   ├── nginx.conf                   # Exemple reverse-proxy HTTPS + WSS
+│   └── traefik-labels.yml           # Exemple labels Traefik TLS
+├── docs/                            # cdc.md, hld.md, lld.md, operations.md
+├── Dockerfile                       # Multi-stage amd64/arm64
+├── docker-compose.yml               # Déploiement commenté
+└── .env.example                     # Variables d'environnement
+```
+
+---
+
+## 2. Spécifications Détaillées des Modules Backend
+
+### 2.1. Sécurité, Auth & RBAC (`core/security.py`)
+- **Hachage mot de passe** : `PBKDF2-HMAC-SHA256` avec sel aléatoire de 16 octets et `260_000` itérations (`pbkdf2_sha256$<iterations>$<salt_b64>$<hash_b64>`). Comparaison en temps constant via `hmac.compare_digest`.
+- **Tokens JWT** : Signés `HS256` avec `JWT_SECRET_KEY`. Claims :
+  ```json
+  {
+    "sub": "admin",
+    "role": "admin",
+    "type": "access",
+    "iat": 1735000000,
+    "exp": 1735028800
+  }
+  ```
+- **Tickets WebSocket éphémères** : Avant d'ouvrir une console VM ou un flux WS, le frontend peut demander `POST /api/v1/auth/ws-ticket` (retourne un jeton aléatoire de 32 octets stocké en mémoire avec TTL de 30 s, consommé à usage unique lors du handshake WS). Le cookie `HttpOnly` `irondock_session` est également accepté directement sur le handshake WS.
+- **Matrice RBAC** :
+  | Rôle | Lecture métriques / inventaire | Logs Docker | Actions Start/Stop/Restart | Consoles VM (VNC/Série) |
+  | :--- | :---: | :---: | :---: | :---: |
+  | `viewer` | ✅ | ✅ | ❌ (`403`) | ❌ (`403`) |
+  | `operator` | ✅ | ✅ | ✅ | ✅ |
+  | `admin` | ✅ | ✅ | ✅ | ✅ |
+- **Rate Limiting** : Fenêtre glissante en mémoire sur `/api/v1/auth/login` : max `10` tentatives échouées par IP sur `300 s`, retour `HTTP 429 Too Many Requests`.
+
+### 2.2. Collecteur Métriques Hôte & Réseau (`services/host_service.py`)
+- **CPU** : Lecture via `psutil.cpu_percent(interval=None)`, `psutil.cpu_count(logical=True)`, `os.getloadavg()`. Si `HOST_PROC` est configuré, lecture de `/host/proc/stat` et `/host/proc/loadavg` pour refléter l'hôte réel.
+- **RAM & Stockage** : `mem_total_bytes`, `mem_used_bytes`, `mem_available_bytes`, `mem_percent`, partitions montées (filtrage des pseudo-FS `tmpfs`, `squashfs`, `overlay`).
+- **Réseau temps réel (RX/TX)** :
+  - Lecture de `{HOST_PROC}/net/dev` (ou `psutil.net_io_counters(pernic=True)`).
+  - Exclusion de l'interface loopback `lo` dans l'agrégat global (conservée sélectionnable si besoin).
+  - Calcul des débits :
+    $$\text{rx\_bps} = \max\left(0, \frac{\text{rx\_bytes}_t - \text{rx\_bytes}_{t-1}}{\Delta t}\right), \quad \text{tx\_bps} = \max\left(0, \frac{\text{tx\_bytes}_t - \text{tx\_bytes}_{t-1}}{\Delta t}\right)$$
+  - Conservation d'un `collections.deque(maxlen=60)` par interface et pour l'agrégat `all`.
+
+### 2.3. Collecteur Santé Disques SMART (`services/smart_service.py`)
+- **Découverte** : `smartctl --scan-open -j` (timeout `10 s`).
+- **Collecte par disque** : `smartctl -a -j <device>` (timeout `10 s`).
+- **Extraction normalisée** (compatible SATA/SAS et NVMe) :
+  - `smart_status`: `PASSED` si `smart_status.passed == true`, `FAILED` si `false`, sinon `UNKNOWN`.
+  - `temperature_c`: `temperature.current` ou attribut ATA ID `194`/`190` ou `nvme_smart_health_information_log.temperature`.
+  - `power_on_hours`: `power_on_time.hours` ou attribut ATA ID `9` ou `nvme_smart_health_information_log.power_on_hours`.
+  - `wear_level_pct`: pour NVMe `percentage_used` (0 = neuf, 100 = fin de vie) ; pour SSD SATA attributs `Media_Wearout_Indicator` / `Wear_Leveling_Count` (`100 - value` si inversé) ou `Percent_Lifetime_Remain`.
+  - `reallocated_sectors`: attribut ATA ID `5` ou `nvme_smart_health_information_log.media_errors`.
+- **Règles d'alertes** :
+  - `critical` : `smart_status == FAILED`, `temperature_c >= 65`, `wear_level_pct >= 90`.
+  - `warning` : `temperature_c >= 50`, `wear_level_pct >= 75`, `reallocated_sectors > 0`.
+- **Cache** : TTL configurable (`SMART_CACHE_TTL_SECONDS=60`), avec rafraîchissement manuel forcé via `POST /api/v1/host/smart/refresh`.
+
+### 2.4. Service Libvirt / KVM (`services/libvirt_service.py`)
+- **Connexion** : `libvirt.open(settings.libvirt_uri)` maintenue avec reconnexion automatique (`conn.isAlive()`).
+- **Normalisation des états libvirt** :
+  | État libvirt (`VIR_DOMAIN_*`) | État unifié (`status`) | Détail (`raw_state`) |
+  | :--- | :--- | :--- |
+  | `RUNNING` (1) | `UP` | `running` |
+  | `PAUSED` (3) | `PAUSED` | `paused` |
+  | `SHUTDOWN` (4), `SHUTOFF` (5), `PMSUSPENDED` (7) | `DOWN` | `shutoff` / `shutdown` |
+  | `CRASHED` (6) | `DOWN` | `crashed` |
+  | `NOSTATE` (0) | `UNKNOWN` | `nostate` |
+- **Résolution des adresses IP** :
+  1. `domain.interfaceAddresses(VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_AGENT)` (si `qemu-guest-agent` actif).
+  2. Fallback `VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_LEASE` (baux DHCP libvirt).
+  3. Fallback `VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_ARP`.
+- **Extraction Console (XML)** : Parsing sécurisé (`xml.etree.ElementTree`) de `domain.XMLDesc(0)` :
+  - Recherche `<graphics type="vnc" port="..." listen="..." socket="..."/>`.
+  - Recherche `<graphics type="spice" .../>`.
+  - Recherche `<serial type="pty"><source path="/dev/pts/..."/></serial>` ou `<console type="pty">`.
+- **Actions** :
+  - `start` → `dom.create()`
+  - `shutdown` → `dom.shutdown()` (ACPI gracieux)
+  - `destroy` → `dom.destroy()` (arrêt brutal équivalent coupure électrique)
+  - `reboot` → `dom.reboot(0)` (ACPI)
+  - `reset` → `dom.reset(0)` (reset matériel)
+
+### 2.5. Service Docker (`services/docker_service.py`)
+- **Connexion** : `docker.DockerClient(base_url=settings.docker_host, timeout=10)`.
+- **Normalisation d'état** : `running` → `UP` ; `exited`, `created`, `dead`, `paused`, `restarting` → `DOWN` (avec `raw_state` conservé pour le détail).
+- **Calcul CPU / RAM** (identique à `docker stats`) :
+  - `cpu_delta = cpu_stats.cpu_usage.total_usage - precpu_stats.cpu_usage.total_usage`
+  - `sys_delta = cpu_stats.system_cpu_usage - precpu_stats.system_cpu_usage`
+  - `cpu_percent = (cpu_delta / sys_delta) * online_cpus * 100.0`
+  - `mem_used = memory_stats.usage - memory_stats.stats.get("cache", 0)`
+- **Actions** : `start()`, `stop(timeout=10)`, `restart(timeout=10)`.
+- **Logs** : `container.logs(tail=tail, timestamps=True, stream=follow)` encapsulé en flux asynchrone SSE (`text/event-stream`).
+
+### 2.6. Moteur Proxy Console (`services/console_proxy.py`)
+1. **Proxy VNC (`WS /ws/vms/{vm_id}/vnc`)** :
+   - Vérifie le JWT/ticket + rôle `operator`/`admin`.
+   - Récupère la cible VNC directement depuis `libvirt_service.get_console_target(vm_id)` (empêche tout SSRF).
+   - Ouvre `asyncio.open_connection(host, port)` ou `asyncio.open_unix_connection(socket_path)`.
+   - Lance deux coroutines `ws_to_vnc` et `vnc_to_ws` avec `asyncio.wait(..., return_when=FIRST_COMPLETED)` et fermeture propre garantie dans le bloc `finally`.
+   - Supporte le sous-protocole WebSocket `binary` requis par `noVNC`.
+2. **Proxy Série (`WS /ws/vms/{vm_id}/serial`)** :
+   - En mode réel : ouvre un flux libvirt `conn.newStream(VIR_STREAM_NONBLOCK)` + `dom.openConsole(None, stream, VIR_DOMAIN_CONSOLE_FORCE)` (ou ouverture du PTY si accessible) et relaye UTF-8/bytes bidirectionnellement avec `xterm.js`.
+   - En mode `MOCK_MODE=true` : fournit un mini-shell Linux simulé interactif (commandes `help`, `uname -a`, `uptime`, `ip a`, `free -h`, `top`, `clear`) ainsi qu'un serveur RFB/VNC minimal en mémoire pour valider la chaîne bout-en-bout !
+
+---
+
+## 3. Contrats d'API REST
+
+Préfixe global : `/api/v1`  
+Format : `application/json` (UTF-8)
+
+### 3.1. Authentification
+| Méthode | Endpoint | Rôle | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/auth/login` | Public | Authentifie `{username, password}`, retourne `{access_token, token_type, user}` et pose le cookie `irondock_session`. |
+| `POST` | `/auth/logout` | Authentifié | Supprime le cookie de session. |
+| `GET` | `/auth/me` | Authentifié | Retourne le profil courant `{username, role, display_name}`. |
+| `POST` | `/auth/ws-ticket` | Authentifié | Génère un ticket WebSocket à usage unique `{ticket, expires_in: 30}`. |
+
+### 3.2. Santé & Hôte
+| Méthode | Endpoint | Rôle | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/health` | Public | Santé du service et état des connecteurs (`docker`, `libvirt`, `smart`, `mock_mode`). |
+| `GET` | `/host/summary` | `viewer+` | Snapshot complet hôte (CPU, RAM, disques, réseau courant + historique, compteurs VMs/Docker). |
+| `GET` | `/host/network` | `viewer+` | Débits temps réel et historique glissant par interface (`?interface=all`). |
+| `GET` | `/host/smart` | `viewer+` | État SMART de tous les disques détectés + alertes. |
+| `POST` | `/host/smart/refresh` | `operator+` | Invalide le cache SMART et force une relecture immédiate. |
+
+**Exemple de payload `GET /api/v1/host/smart`** :
+```json
+{
+  "available": true,
+  "collected_at": "2026-12-23T16:20:00Z",
+  "disks": [
+    {
+      "device": "/dev/nvme0n1",
+      "model": "Samsung SSD 990 PRO 2TB",
+      "serial": "S73WNJ0W123456",
+      "protocol": "NVMe",
+      "capacity_bytes": 2000398934016,
+      "smart_status": "PASSED",
+      "temperature_c": 41,
+      "wear_level_pct": 4,
+      "power_on_hours": 3412,
+      "reallocated_sectors": 0,
+      "alert_level": "ok",
+      "alerts": []
+    }
+  ]
+}
+```
+
+### 3.3. Machines Virtuelles (libvirt / KVM)
+| Méthode | Endpoint | Rôle | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/vms` | `viewer+` | Liste des VMs (filtres `?q=&status=UP\|DOWN`). |
+| `GET` | `/vms/{vm_id}` | `viewer+` | Détail d'une VM (ressources, IPs, consoles disponibles). |
+| `POST` | `/vms/{vm_id}/action` | `operator+` | Corps `{"action": "start" \| "shutdown" \| "destroy" \| "reboot" \| "reset"}`. |
+| `GET` | `/vms/{vm_id}/console-info` | `operator+` | Retourne les protocoles disponibles (`vnc`, `serial`, `spice`) et URLs WS. |
+
+**Exemple de payload `GET /api/v1/vms`** :
+```json
+{
+  "available": true,
+  "libvirt_uri": "qemu:///system",
+  "items": [
+    {
+      "id": "a4f8c2d0-1b3e-4e9a-9c71-001122334455",
+      "name": "rhel9-prod-app01",
+      "status": "UP",
+      "raw_state": "running",
+      "vcpus": 4,
+      "memory_mb": 8192,
+      "memory_used_mb": 5420,
+      "cpu_percent": 18.4,
+      "ip_addresses": ["192.168.122.41"],
+      "autostart": true,
+      "os_variant": "Red Hat Enterprise Linux 9",
+      "tags": ["prod", "web"],
+      "console": {
+        "vnc_available": true,
+        "spice_available": false,
+        "serial_available": true,
+        "vnc_port": 5901
+      }
+    }
+  ]
+}
+```
+
+### 3.4. Conteneurs Docker
+| Méthode | Endpoint | Rôle | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/containers` | `viewer+` | Liste des conteneurs (filtres `?q=&status=UP\|DOWN`). |
+| `GET` | `/containers/{container_id}` | `viewer+` | Détail d'un conteneur. |
+| `POST` | `/containers/{container_id}/action` | `operator+` | Corps `{"action": "start" \| "stop" \| "restart"}`. |
+| `GET` | `/containers/{container_id}/logs` | `viewer+` | Logs récents (`?tail=200`). |
+| `GET` | `/containers/{container_id}/logs/stream` | `viewer+` | Flux SSE (`text/event-stream`) des logs en direct. |
+
+### 3.5. Recherche Unifiée
+| Méthode | Endpoint | Rôle | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/search` | `viewer+` | Recherche multi-ressources `?q=<terme>&status=ALL\|UP\|DOWN&type=ALL\|vm\|container`. |
+
+---
+
+## 4. Contrats WebSocket & Temps Réel
+
+| Endpoint | Direction | Protocole | Usage |
+| :--- | :--- | :--- | :--- |
+| `WS /ws/metrics?ticket=<t>` | Serveur → Client (JSON) | Text JSON | Diffuse toutes les 2 s `{type: "telemetry", host, network, smart, vms, containers, alerts}`. |
+| `WS /ws/vms/{vm_id}/vnc?ticket=<t>` | Bidirectionnel | Binary (`binary`) | Flux RFB brut proxifié pour `noVNC`. |
+| `WS /ws/vms/{vm_id}/serial?ticket=<t>` | Bidirectionnel | Text / Binary | Flux TTY série VM pour `xterm.js` + messages de contrôle JSON `{"type":"resize","cols":120,"rows":35}`. |
+
+---
+
+## 5. Gestion des Erreurs et Timeouts
+
+Format d'erreur standardisé :
+```json
+{
+  "error": {
+    "code": "LIBVIRT_ACTION_FAILED",
+    "message": "Impossible d'arrêter la VM : domaine déjà éteint.",
+    "details": { "vm_id": "..." }
+  }
+}
+```
+
+| Code HTTP | Cas d'usage |
+| :--- | :--- |
+| `400 Bad Request` | Action invalide, transition d'état impossible (ex. démarrer une VM déjà `UP`). |
+| `401 Unauthorized` | Token JWT absent, expiré ou invalide. |
+| `403 Forbidden` | Rôle RBAC insuffisant (ex. `viewer` tentant une action ou une console). |
+| `404 Not Found` | VM, conteneur ou périphérique inexistant. |
+| `409 Conflict` | Conflit d'état lors d'une action simultanée. |
+| `429 Too Many Requests` | Rate limit atteint sur l'authentification. |
+| `503 Service Unavailable` | Socket Docker ou libvirt indisponible. |
+| `504 Gateway Timeout` | Timeout dépassé sur un appel système (`smartctl` > 10 s, Docker > 15 s, libvirt > 15 s). |
+
+---
+
+## 6. Mappings Docker, Volumes et Capabilities
+
+| Ressource hôte | Montage conteneur | Mode | Nécessité & Alternative sécurisée |
+| :--- | :--- | :--- | :--- |
+| `/var/run/docker.sock` | `/var/run/docker.sock` | `rw` | Pilotage des conteneurs. *Alternative* : `tecnativa/docker-socket-proxy` avec `CONTAINERS=1, POST=1`. |
+| `/var/run/libvirt/libvirt-sock` | `/var/run/libvirt/libvirt-sock` | `rw` | Pilotage libvirt/KVM. *Alternative* : `LIBVIRT_URI=qemu+tls://...`. |
+| `/proc` | `/host/proc` | `ro` | Métriques CPU/RAM/Réseau réelles de l'hôte Linux. |
+| `/sys` | `/host/sys` | `ro` | Topologie matérielle et interfaces réseau. |
+| `/dev` (ou périphériques explicites) | `/dev` (ou `devices:`) | `ro` / ciblé | Requis par `smartctl` pour les ioctl ATA/NVMe, combiné à `cap_add: [SYS_RAWIO]`. |
+
+---
+
+## 7. Séquences Clés
+
+### 7.1. Séquence d'action VM (Arrêt propre vs Arrêt forcé)
+```mermaid
+sequenceDiagram
+    participant U as Opérateur (UI)
+    participant API as FastAPI /vms/{id}/action
+    participant RBAC as Security & Audit
+    participant LV as LibvirtService
+    participant Hub as TelemetryHub
+
+    U->>API: POST {action: "shutdown"} + JWT
+    API->>RBAC: Vérifie JWT + rôle in (admin, operator)
+    RBAC-->>API: OK
+    API->>LV: perform_action(vm_id, "shutdown")
+    LV-->>API: Accepted (ACPI signal envoyé)
+    API->>RBAC: audit_log(user, "vm.shutdown", vm_id, "ok")
+    API->>Hub: trigger_inventory_refresh()
+    API-->>U: 200 OK {status: "accepted", vm}
+    Hub-->>U: WS telemetry update (état VM -> DOWN)
+```
+
+### 7.2. Séquence Recherche Unifiée
+1. L'utilisateur tape `Ctrl+K` dans le navigateur ou saisit dans la barre globale.
+2. Filtrage instantané côté client sur le dernier snapshot WebSocket (latence < 5 ms) couvrant `name`, `id`, `image`, `tags`/`labels`, `ip_addresses` et `status` (`UP`/`DOWN`), doublé d'un endpoint serveur `GET /api/v1/search` pour les intégrations API et grands parcs.

@@ -1,0 +1,25 @@
+# ==============================================================================
+# IronDock — Surcharge Mode Démonstration (Zéro privilège hôte requis)
+# Usage :
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build
+# Comptes démo :
+#   - admin / admin123!       (rôle admin)
+#   - operator / operator123! (rôle operator)
+#   - viewer / viewer123!     (rôle viewer - lecture seule)
+# ==============================================================================
+
+services:
+  irondock:
+    network_mode: !reset null
+    ports:
+      - "8000:8000"
+    cap_add: !reset []
+    volumes: !reset []
+    env_file: !reset []
+    environment:
+      IRONDOCK_ENV: development
+      MOCK_MODE: "true"
+      COOKIE_SECURE: "false"
+      JWT_SECRET_KEY: "demo-secret-key-do-not-use-in-production-32chars"
+      IRONDOCK_ADMIN_USER: admin
+      IRONDOCK_ADMIN_PASSWORD: admin123!

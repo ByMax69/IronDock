@@ -1,0 +1,127 @@
+# Cahier des Charges (CdC) — IronDock
+
+**Projet :** IronDock — Console unifiée d'administration Linux (Hôte, KVM/libvirt & Docker)  
+**Version :** 1.0.0  
+**Statut :** Consolidé et versionné  
+**Inspiration UX :** Red Hat OpenShift Console / PatternFly 5 & Cockpit
+
+---
+
+## 1. Contexte et Objectifs du Produit
+
+Les administrateurs système et équipes DevOps exploitant des serveurs Linux hybrides (machines virtuelles KVM/QEMU via `libvirt` + conteneurs via `Docker`) doivent habituellement jongler entre plusieurs outils disparates : Cockpit ou `virt-manager` pour les VMs, Portainer ou la CLI pour Docker, `smartctl` / `htop` / `nload` pour la santé matérielle et le réseau.
+
+**IronDock** répond à ce besoin en fournissant une **interface web unifiée, moderne, réactive et portable**, packagée en conteneur Docker, permettant de superviser et piloter depuis un point unique :
+1. **L'état global de l'hôte Linux** : CPU, RAM, stockage, bande passante réseau temps réel et santé matérielle SMART des disques.
+2. **Les machines virtuelles (libvirt / QEMU / KVM)** : inventaire, cycle de vie et **console interactive intégrée** (VNC graphique via noVNC et console série via xterm.js) sans quitter l'application.
+3. **Les conteneurs Docker** : inventaire, consommation de ressources, cycle de vie et consultation des logs en direct.
+
+---
+
+## 2. Périmètre Fonctionnel
+
+### 2.1. Tableau de bord principal (Dashboard)
+
+| ID | Exigence | Description détaillée | Priorité |
+| :--- | :--- | :--- | :--- |
+| **F-DASH-01** | Synthèse des ressources globales | Affichage en temps réel de l'utilisation CPU (pourcentage global, nombre de cœurs, load average 1/5/15 min), mémoire vive (utilisée, totale, cache/disponible), stockage système (taux d'occupation des montages) et compteurs rapides (VMs UP/DOWN, conteneurs UP/DOWN). | Must |
+| **F-DASH-02** | Santé matérielle & SMART | Découverte et affichage de l'état SMART de tous les disques HDD, SSD SATA/SAS et NVMe : périphérique (`/dev/sda`, `/dev/nvme0n1`), modèle, numéro de série, statut (`PASSED` / `FAILED` / `UNKNOWN`), température (°C), pourcentage d'usure (`wear_level_pct`), heures de fonctionnement (`power_on_hours`), secteurs réalloués/erreurs média et alertes proactives (seuil température / usure / statut FAILED). | Must |
+| **F-DASH-03** | Réseau & bande passante temps réel | Mesure et affichage des débits instantanés d'upload (TX) et de download (RX) en octets/s et Mbps, avec historique glissant configurable (60 points minimum) filtrable par interface réseau physique/bridge ou agrégé en vue globale. | Must |
+| **F-DASH-04** | Alertes et synthèse de santé | Bandeau ou carte synthétisant les alertes actives (disque SMART en échec, température > seuil, CPU/RAM critiques, services hôtes déconnectés). | Should |
+
+### 2.2. Gestion des Machines Virtuelles (libvirt / QEMU / KVM)
+
+| ID | Exigence | Description détaillée | Priorité |
+| :--- | :--- | :--- | :--- |
+| **F-VM-01** | Inventaire temps réel des VMs | Liste complète des domaines libvirt avec nom, UUID, état normalisé (`UP`, `DOWN`, `PAUSED`, `CRASHED`, `UNKNOWN`), état natif libvirt, vCPU alloués, RAM allouée/utilisée, adresses IP détectées (via guest-agent, baux DHCP ou ARP) et type de console configuré (VNC, SPICE, Série). | Must |
+| **F-VM-02** | Actions de cycle de vie | Actions unitaires accessibles par ligne et dans la vue détail : **Démarrer** (`start`), **Arrêter proprement** (`shutdown` via signal ACPI), **Forcer l'arrêt** (`destroy` avec confirmation explicite), **Redémarrer** (`reboot` ACPI ou `reset` forcé). | Must |
+| **F-VM-03** | Console interactive intégrée | Ouverture de la console d'une VM active directement dans l'application (vue dédiée ou tiroir/onglet) sans client externe : support **VNC** via WebSocket (`noVNC`) et **console série** via WebSocket (`xterm.js`), avec barre d'outils (Ctrl+Alt+Del, plein écran, statut de connexion, reconnexion). | Must |
+| **F-VM-04** | Diagnostic & métadonnées VM | Affichage de l'hyperviseur, de l'autostart, des disques/interfaces attachés et de l'état de la connexion libvirt. | Should |
+
+### 2.3. Gestion des Conteneurs Docker
+
+| ID | Exigence | Description détaillée | Priorité |
+| :--- | :--- | :--- | :--- |
+| **F-DKR-01** | Inventaire des conteneurs | Liste de tous les conteneurs (actifs et arrêtés) avec nom, ID court, état normalisé (`UP` / `DOWN`), statut Docker détaillé, image et tag, ports exposés/publiés, consommation CPU (%) et RAM (Mo / limite), labels et date de création. | Must |
+| **F-DKR-02** | Actions de cycle de vie | Actions unitaires avec retour visuel immédiat : **Démarrer** (`start`), **Arrêter** (`stop` avec timeout gracieux), **Redémarrer** (`restart`). | Must |
+| **F-DKR-03** | Consultation des logs | Ouverture rapide d'un tiroir de logs affichant les dernières lignes (ex. 200 lignes configurables) avec suivi temps réel (streaming SSE/WebSocket), recherche textuelle dans les logs et bouton de téléchargement/copie. | Should |
+
+### 2.4. Recherche & Filtrage Unifiés
+
+| ID | Exigence | Description détaillée | Priorité |
+| :--- | :--- | :--- | :--- |
+| **F-SRC-01** | Recherche globale unifiée | Barre de recherche omniprésente dans l'en-tête (raccourci clavier `Ctrl+K` ou `/`) permettant de filtrer instantanément VMs et conteneurs par **nom**, **ID/UUID**, **image**, **tag/label** ou **état** (`UP` / `DOWN`). | Must |
+| **F-SRC-02** | Filtrage contextuel par vue | Filtres rapides par statut (`Tous`, `UP`, `DOWN`) et champ de recherche dédié dans les onglets VMs et Conteneurs. | Must |
+
+### 2.5. Authentification & Contrôle d'Accès (RBAC)
+
+| ID | Exigence | Description détaillée | Priorité |
+| :--- | :--- | :--- | :--- |
+| **F-SEC-01** | Authentification | Connexion par identifiant/mot de passe générant un JWT signé (HS256), transmis via cookie `HttpOnly` ou en-tête `Authorization: Bearer`. Protection contre le brute-force (rate limiting). | Must |
+| **F-SEC-02** | Gestion des rôles (RBAC) | Trois profils : `admin` (accès complet), `operator` (consultation, actions start/stop/restart, consoles, logs), `viewer` (lecture seule strictement, sans actions d'état ni console interactive). | Should |
+| **F-SEC-03** | Journalisation d'audit | Trace structurée (JSON) de chaque connexion, échec d'authentification, action sur VM/conteneur et ouverture/fermeture de session console. | Should |
+
+---
+
+## 3. Exigences Non Fonctionnelles (NFR)
+
+| Catégorie | Exigence | Cible / Critère mesurable |
+| :--- | :--- | :--- |
+| **Temps réel & Latence** | Mise à jour des métriques hôte, réseau, VMs et conteneurs via WebSocket (avec fallback polling). | Rafraîchissement métriques CPU/RAM/Réseau toutes les **2 s** ; inventaire VMs/Docker toutes les **5 s** ; données SMART toutes les **60 s** (cache pour éviter le réveil disque). |
+| **Performance UI** | Fluidité de l'interface inspirée d'OpenShift. | Temps de chargement initial < 1,5 s sur LAN ; filtrage recherche unifiée < 50 ms pour 500 ressources. |
+| **Portabilité** | Packaging conteneurisé standardisé. | Image Docker multi-architecture (`linux/amd64`, `linux/arm64`), déployable via un seul `docker compose up -d`. |
+| **Résilience** | Dégradation gracieuse si un sous-système est indisponible. | Si `libvirt` ou `smartctl` est absent/inaccessible, l'application reste fonctionnelle pour les autres modules et affiche un statut explicite par connecteur. |
+| **Ergonomie / UX** | Design inspiré d'OpenShift Console (PatternFly). | Navigation latérale fixe et rétractable, badges de statut à fort contraste (`UP` vert, `DOWN` gris/rouge), design responsive desktop/tablette, mode clair & sombre. |
+| **Maintenabilité** | Code typé, modulaire et testé. | Typage strict TypeScript (frontend) et Pydantic v2 (backend), couverture de tests automatisés sur les API, l'authentification et les services. |
+| **Mode Démonstration** | Exécution autonome sans hyperviseur local. | Un mode `MOCK_MODE=true` permet d'évaluer l'interface complète (y compris consoles simulées, SMART et flux réseau) sur n'importe quel poste. |
+
+---
+
+## 4. Contraintes de Sécurité et Intégration Hôte
+
+1. **Minimisation des privilèges** :
+   - Éviter `privileged: true` par défaut dans le `docker-compose.yml` de référence ; privilégier le montage ciblé des sockets (`/var/run/docker.sock`, `/var/run/libvirt/libvirt-sock`), l'ajout minimal de capacités Linux (`SYS_RAWIO` pour SMART) et la documentation explicite des alternatives (proxy Docker socket en lecture/filtrage, `libvirt` via SSH/TLS, exportateur SMART dédié).
+2. **Sécurisation des consoles VMs** :
+   - Aucune exposition directe des ports VNC (5900+) sur le réseau public : le backend agit en proxy WebSocket authentifié (`JWT` validé avant upgrade WebSocket) vers `127.0.0.1` ou socket UNIX de QEMU.
+3. **Transport chiffré** :
+   - Prise en charge native derrière reverse-proxy HTTPS/TLS (Nginx, Traefik, Caddy) avec prise en compte des en-têtes `X-Forwarded-For`, `X-Forwarded-Proto` et support `WSS`.
+4. **Validation des entrées** :
+   - Validation stricte des identifiants de VM, conteneurs et périphériques (protection contre l'injection de commandes lors des appels `smartctl` et contre le SSRF dans le proxy console).
+
+---
+
+## 5. Critères d'Acceptation
+
+| # | Critère | Méthode de vérification |
+| :--- | :--- | :--- |
+| **CA-01** | L'utilisateur s'authentifie et accède au Dashboard affichant CPU, RAM, stockage, compteurs VMs/Conteneurs, cartes SMART et graphique réseau RX/TX temps réel. | Test fonctionnel E2E + vérification flux WebSocket `/ws/metrics`. |
+| **CA-02** | Les disques SMART affichent modèle, température, statut `PASSED`/`FAILED`, usure (%) et heures de fonctionnement ; un disque en défaut remonte une alerte visuelle claire. | Test unitaire du parseur `smartctl --json` + vérification UI. |
+| **CA-03** | Une VM KVM peut être démarrée, arrêtée proprement (ACPI), arrêtée de force et redémarrée ; son badge passe dynamiquement de `DOWN` à `UP`. | Test API `/api/v1/vms/{id}/action` + vérification d'état libvirt. |
+| **CA-04** | La console VNC (noVNC) et la console série (xterm.js) s'ouvrent dans la page sans quitter IronDock et relayent les flux bidirectionnels via WebSocket authentifié. | Test intégration proxy WebSocket RFB/PTY + test visuel navigateur. |
+| **CA-05** | Un conteneur Docker peut être démarré, arrêté, redémarré et ses logs peuvent être consultés en direct dans l'interface. | Test API `/api/v1/containers/{id}/action` & `/logs`. |
+| **CA-06** | La recherche globale (`Ctrl+K`) filtre instantanément VMs et conteneurs par nom, ID, image, tag ou état (`UP`/`DOWN`). | Test unitaire filtre + test UI. |
+| **CA-07** | Un utilisateur `viewer` reçoit `HTTP 403 Forbidden` sur toute tentative d'action de cycle de vie ou d'ouverture de console. | Test automatisé RBAC (`pytest`). |
+| **CA-08** | L'application démarre via `docker compose up -d` avec le `Dockerfile` fourni (build multi-stage sans intervention manuelle). | Build Docker + contrôle `/api/v1/health`. |
+
+---
+
+## 6. Périmètre Hors-Scope (v1.0)
+
+Les fonctionnalités suivantes sont explicitement exclues de la v1.0 (envisageables en v2) :
+- **Provisionnement avancé** : création/édition complète de XML libvirt, déploiement de stacks Docker Compose ou orchestration multi-nœuds (Kubernetes/Swarm).
+- **Gestion du stockage bas niveau** : création/formatage de pools LVM, ZFS, RAID logiciel ou partitionnement disque.
+- **Administration réseau hôte** : création/modification de bridges, VLANs ou règles pare-feu (`nftables`/`firewalld`).
+- **Multi-hôtes natif** : agrégation de plusieurs hyperviseurs dans une seule instance (v1 cible un hôte Linux unique, bien que l'architecture par connecteurs prépare l'extension multi-nœuds).
+- **Gestion complète des utilisateurs en base de données** : la v1 utilise des comptes configurés via fichier/variables d'environnement (hachés) afin de rester stateless et zéro-BDD.
+
+---
+
+## 7. Matrice de Traçabilité
+
+| Exigence | Document HLD | Document LLD | Implémentation |
+| :--- | :--- | :--- | :--- |
+| F-DASH-01..04 | §3.1, §4.1, §4.4 | §2.2, §2.3, §3.2, §4.1 | `backend/app/services/host_service.py`, `smart_service.py`, `DashboardPage.tsx` |
+| F-VM-01..04 | §3.1, §4.2, §4.5 | §2.4, §2.6, §3.3, §4.2 | `backend/app/services/libvirt_service.py`, `console_proxy.py`, `VmsPage.tsx`, `VmConsoleDrawer.tsx` |
+| F-DKR-01..03 | §3.1, §4.3 | §2.5, §3.4, §4.3 | `backend/app/services/docker_service.py`, `ContainersPage.tsx`, `ContainerLogsDrawer.tsx` |
+| F-SRC-01..02 | §3.2 | §3.5, §7.2 | `backend/app/routers/search.py`, `GlobalSearchModal.tsx` |
+| F-SEC-01..03 | §6 | §2.1, §3.1, §6 | `backend/app/core/security.py`, `routers/auth.py` |

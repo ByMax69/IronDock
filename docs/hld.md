@@ -1,0 +1,190 @@
+# High-Level Design (HLD) — IronDock
+
+**Version :** 1.0.0  
+**Audience :** Architectes, développeurs, administrateurs système, équipes sécurité  
+**Référence :** [Cahier des Charges (cdc.md)](./cdc.md)
+
+---
+
+## 1. Vue d'Ensemble du Système
+
+**IronDock** adopte une architecture **monolithique modulaire conteneurisée** (« Single Deployable Container ») optimisée pour l'administration d'un hôte Linux unique. Un seul conteneur embarque :
+- Un **serveur applicatif asynchrone** (FastAPI + Uvicorn) exposant les API REST, les flux temps réel WebSocket/SSE et le proxy de consoles VM.
+- Les **actifs statiques compilés** de l'interface React/TypeScript (servis par FastAPI ou par un reverse-proxy frontal).
+- Un ensemble d'**adaptateurs d'infrastructure découplés** communicant avec l'hôte Linux via sockets UNIX, pseudo-systèmes de fichiers (`/proc`, `/sys`) et outils système (`smartctl`).
+
+```mermaid
+flowchart TB
+    subgraph Client["Navigateur Utilisateur"]
+        UI["Frontend SPA React / TypeScript\n(Design OpenShift / PatternFly)"]
+        NoVNC["Client VNC intégré\n(noVNC / RFB)"]
+        XTerm["Terminal intégré\n(xterm.js : Série VM & Logs Docker)"]
+    end
+
+    subgraph Edge["Reverse Proxy Optionnel (TLS/HTTPS)"]
+        RP["Nginx / Traefik / Caddy\nHTTPS (443) + WSS Upgrade"]
+    end
+
+    subgraph Container["Conteneur IronDock (amd64 / arm64)"]
+        API["FastAPI Core\nAuth JWT + RBAC + Audit"]
+        WS["Hub Temps Réel\nWS Métriques & SSE Logs"]
+        Proxy["Console Proxy Engine\nWS ↔ VNC TCP/Unix & Libvirt Stream"]
+        
+        subgraph Adapters["Couche Adaptateurs"]
+            HostAdp["HostMetricsService\n(psutil / /proc / /sys)"]
+            SmartAdp["SmartService\n(smartctl --json + cache)"]
+            LibvirtAdp["LibvirtService\n(libvirt-python)"]
+            DockerAdp["DockerService\n(docker-py)"]
+        end
+    end
+
+    subgraph Host["Hôte Linux (KVM + Docker)"]
+        ProcSys["/proc & /sys (ro)"]
+        Devs["/dev/sd*, /dev/nvme*"]
+        LibvirtD["libvirtd / virtqemud\n(/var/run/libvirt/libvirt-sock)"]
+        QEMU["Processus QEMU/KVM\n(VNC 127.0.0.1:59xx / PTY)"]
+        DockerD["dockerd\n(/var/run/docker.sock)"]
+    end
+
+    UI & NoVNC & XTerm -->|HTTPS / WSS| RP
+    RP -->|HTTP / WS :8000| API
+    RP -->|WS Upgrade| WS
+    RP -->|WS Upgrade| Proxy
+
+    API --> HostAdp & SmartAdp & LibvirtAdp & DockerAdp
+    WS --> HostAdp & SmartAdp & LibvirtAdp & DockerAdp
+    Proxy --> LibvirtAdp
+    Proxy -.->|TCP/Unix RFB| QEMU
+
+    HostAdp -->|ro| ProcSys
+    SmartAdp -->|CAP_SYS_RAWIO| Devs
+    LibvirtAdp -->|UNIX Socket| LibvirtD
+    LibvirtD --> QEMU
+    DockerAdp -->|UNIX Socket| DockerD
+```
+
+---
+
+## 2. Choix Technologiques et Justification
+
+| Couche | Technologie choisie | Justification |
+| :--- | :--- | :--- |
+| **Backend** | Python 3.12 + FastAPI + Uvicorn | Asynchrone natif (`asyncio`) idéal pour les WebSockets, SSE et proxies binaires ; bindings officiels et matures pour `libvirt-python` et `docker` ; validation Pydantic v2 ; écosystème léger et lisible. |
+| **Frontend** | React 18 + TypeScript + Vite + Tailwind CSS | Écosystème standard, performances SPA, typage bout-en-bout, facile à styler fidèlement selon les guidelines OpenShift / PatternFly 5. |
+| **Console Graphique** | `@novnc/novnc` (protocole RFB sur WebSocket) | Standard éprouvé (utilisé par Cockpit, OpenStack, Proxmox) ; fonctionne sans plugin navigateur. |
+| **Console Série & Logs** | `@xterm/xterm` | Émulateur de terminal VT100/ANSI fidèle pour les consoles série VM et l'affichage fluide de logs ANSI. |
+| **Visualisation** | Composants SVG/Canvas réactifs (Recharts / SVG) | Rendu temps réel fluide des courbes upload/download et jauges de ressources sans surcharge mémoire. |
+| **Packaging** | Docker multi-stage (`node:22-alpine` → `python:3.12-slim`) | Build reproductible, image finale optimisée, support natif `linux/amd64` et `linux/arm64`. |
+
+---
+
+## 3. Découpage des Composants
+
+### 3.1. Composants Backend (`backend/app/`)
+- **`core/`** : Configuration centralisée (Pydantic Settings), authentification JWT, hachage sécurisé des mots de passe, politique RBAC, journal d'audit structuré et limiteur de débit (rate limiter).
+- **`services/host_service.py`** : Collecte CPU, RAM, swap, systèmes de fichiers et compteurs réseau par interface (`RX/TX` en octets/s avec historique glissant circulaire en mémoire).
+- **`services/smart_service.py`** : Inventaire des périphériques bloc (`smartctl --scan-open -j`) et interrogation SMART (`smartctl -a -j`), mise en cache TTL (60 s) et calcul des alertes santé/usure/température.
+- **`services/libvirt_service.py`** : Abstraction du cycle de vie KVM (`list`, `start`, `shutdown`, `destroy`, `reboot`, `reset`), extraction XML des endpoints graphiques (VNC/SPICE) et résolution IP multi-sources.
+- **`services/docker_service.py`** : Inventaire conteneurs, agrégation stats CPU/RAM, actions `start`/`stop`/`restart` et générateur asynchrone de logs.
+- **`services/console_proxy.py`** : Pont bidirectionnel asynchrone `WebSocket ↔ TCP/UNIX VNC` (compatible noVNC) et `WebSocket ↔ Console série libvirt/PTY` (compatible xterm.js).
+- **`services/mock_provider.py`** : Fournisseur de données réalistes et interactives lorsque `MOCK_MODE=true` (permet la démonstration, le développement macOS/Windows et les tests CI sans hyperviseur KVM).
+- **`routers/`** : Contrôleurs REST (`/api/v1/*`) et endpoints temps réel (`/ws/metrics`, `/ws/vms/{id}/vnc`, `/ws/vms/{id}/serial`).
+
+### 3.2. Composants Frontend (`frontend/src/`)
+- **Layout OpenShift** : Barre supérieure (`Masthead`) avec recherche globale (`Ctrl+K`), sélecteur de thème, statut temps réel WebSocket et profil utilisateur ; barre latérale gauche (`NavSidebar`) avec navigation : *Vue d'ensemble (Dashboard)*, *Machines Virtuelles*, *Conteneurs Docker*, *Disques & SMART*.
+- **Store Temps Réel (`RealtimeContext`)** : Maintient une unique connexion WebSocket `/ws/metrics` avec reconnexion exponentielle, alimentant toutes les vues sans dupliquer les requêtes.
+- **Composants métiers** :
+  - `NetworkChart` : Courbes RX/TX temps réel avec sélecteur d'interface (Global / `eth0` / `br0` / etc.).
+  - `SmartHealthGrid` : Cartes détaillées par disque avec jauge température, barre d'usure, statut `PASSED`/`FAILED` et alertes.
+  - `VmConsoleDrawer` : Tiroir/vue plein écran intégrant les onglets **VNC (noVNC)** et **Console Série (xterm.js)**.
+  - `ContainerLogsDrawer` : Tiroir de logs temps réel avec filtrage, pause et copie.
+  - `GlobalSearchModal` : Palette de recherche unifiée multi-critères (nom, ID, image, tag, état `UP`/`DOWN`).
+
+---
+
+## 4. Flux de Données Principaux
+
+### 4.1. Flux Métriques Temps Réel (Hôte + Réseau + Inventaire)
+Un collecteur d'arrière-plan (`TelemetryHub`) échantillonne périodiquement les métriques et diffuse un snapshot JSON consolidé à tous les clients WebSocket authentifiés :
+- **Toutes les 2 secondes** : CPU, RAM, bande passante RX/TX (calculée par différentiel $\Delta \text{bytes} / \Delta t$) et mise à jour du buffer glissant (60 échantillons = 2 minutes par défaut).
+- **Toutes les 5 secondes** : rafraîchissement des listes VMs et conteneurs pour maintenir les badges `UP`/`DOWN` à jour même si une action est exécutée hors de IronDock (ex. en CLI).
+- **Toutes les 60 secondes** (ou sur demande manuelle) : rafraîchissement SMART afin d'éviter toute sollicitation excessive des contrôleurs NVMe/SATA.
+
+### 4.2. Flux Libvirt / KVM
+- Connexion via `LIBVIRT_URI` (par défaut `qemu:///system` sur le socket UNIX `/var/run/libvirt/libvirt-sock`, ou distant `qemu+ssh://` / `qemu+tls://`).
+- Les appels bloquants de `libvirt-python` sont isolés dans un `ThreadPoolExecutor` (`asyncio.to_thread`) avec timeouts stricts pour ne jamais bloquer la boucle événementielle FastAPI.
+
+### 4.3. Flux Docker
+- Connexion via `DOCKER_HOST` (par défaut `unix:///var/run/docker.sock`, compatible avec un `docker-socket-proxy` HTTP interne).
+- Les statistiques conteneurs sont collectées en parallèle avec borne de concurrence (`asyncio.Semaphore`) pour garantir un temps de réponse constant même avec des dizaines de conteneurs.
+
+### 4.4. Flux SMART
+- Exécution non-shell (`asyncio.create_subprocess_exec`, sans `/bin/sh`) de `smartctl --scan-open -j` puis `smartctl -a -j <device>` uniquement sur des chemins validés par expression régulière stricte (`^/dev/(sd[a-z]+|nvme\d+n\d+|hd[a-z]+|vd[a-z]+)$`).
+
+### 4.5. Flux Console VM (noVNC & Série)
+
+```mermaid
+sequenceDiagram
+    participant Browser as Navigateur (noVNC / xterm.js)
+    participant Proxy as Reverse Proxy (HTTPS/WSS)
+    participant Backend as IronDock ConsoleProxy
+    participant Libvirt as libvirtd
+    participant QEMU as QEMU VNC / PTY
+
+    Browser->>Proxy: WSS /ws/vms/{vm_id}/vnc (Cookie JWT ou ticket court)
+    Proxy->>Backend: WS Upgrade + Validation JWT & RBAC (operator/admin)
+    Backend->>Libvirt: Inspecte XML domaine -> host/port VNC ou unix socket
+    Libvirt-->>Backend: 127.0.0.1:5901 (ou /var/run/libvirt/qemu/vm.vnc)
+    Backend->>QEMU: Ouvre connexion TCP/UNIX locale
+    Backend-->>Browser: WebSocket Accepted (subprotocol: binary)
+    par Flux bidirectionnel temps réel
+        Browser->>Backend: Trames binaires RFB (clavier/souris)
+        Backend->>QEMU: Forwarding brut TCP/UNIX
+    and
+        QEMU->>Backend: Trames framebuffer RFB
+        Backend->>Browser: Forwarding binaire WebSocket
+    end
+```
+
+---
+
+## 5. Stratégie Réseau & Reverse-Proxy
+
+IronDock est conçu pour être exposé **exclusivement derrière un reverse-proxy TLS** (Nginx, Traefik ou Caddy) en production :
+- Le conteneur IronDock écoute sur le port interne `8000` (HTTP/WS).
+- Pour accéder aux ports VNC locaux (`127.0.0.1:5900+`) des VMs QEMU, deux topologies sont supportées et documentées :
+  1. **Mode Bridge avec sockets UNIX / VNC bindé sur bridge** (recommandé en sécurité stricte) : QEMU écoute sur un socket UNIX monté dans le conteneur (ou sur l'IP du bridge Docker `172.17.0.1`), permettant au conteneur de rester dans son propre namespace réseau.
+  2. **Mode `network_mode: host`** (le plus simple pour les hôtes KVM existants où QEMU écoute sur `127.0.0.1:59xx` et pour lire toutes les interfaces réseau hôte via `psutil`) : IronDock bind alors sur `127.0.0.1:8000` et le reverse-proxy (Nginx/Caddy sur l'hôte) termine TLS sur `:443`.
+
+---
+
+## 6. Modèle de Sécurité & Analyse des Menaces (STRIDE)
+
+| Menace | Vecteur potentiel | Mesure d'atténuation dans IronDock |
+| :--- | :--- | :--- |
+| **Spoofing** | Usurpation de session ou accès non authentifié aux WebSockets | Authentification JWT obligatoire (HTTP + WS), cookies `HttpOnly; SameSite=Lax; Secure`, rate-limiting sur `/auth/login`, tickets WebSocket à usage unique (TTL 30 s) évitant l'exposition du JWT dans les logs d'URL. |
+| **Tampering** | Injection de commandes via nom de disque/VM ou détournement du proxy VNC (SSRF) | Aucune invocation shell (`exec` direct), validation stricte par regex des devices, le proxy VNC résout la cible uniquement depuis le XML libvirt autorisé (jamais fournie par le client). |
+| **Repudiation** | Action destructive non tracée (arrêt forcé VM) | Audit log JSON horodaté incluant utilisateur, rôle, IP source, ressource cible, action et résultat. |
+| **Information Disclosure** | Exposition des ports VNC en clair ou fuite d'informations hôte | Consoles uniquement proxifiées via WSS authentifié ; en-têtes `X-Content-Type-Options`, `X-Frame-Options`, `CSP` ; pas de stack traces exposées en production. |
+| **Denial of Service** | Saturation par polling SMART ou ouverture massive de consoles | Cache SMART (60 s), limite de connexions WebSocket concurrentes, timeouts stricts sur Docker/libvirt. |
+| **Elevation of Privilege** | Escalade via `docker.sock` ou `CAP_SYS_RAWIO` | Principe du moindre privilège documenté : possibilité de `docker-socket-proxy`, accès `/proc` et `/sys` en `:ro`, utilisateurs RBAC `viewer` bloqués côté serveur avant tout appel adaptateur. |
+
+---
+
+## 7. Scalabilité, Portabilité et Compromis d'Architecture (ADR)
+
+### ADR-01 : Monolithe modulaire (Backend + Frontend servis par un seul conteneur) vs Microservices
+- **Décision** : Un seul conteneur par défaut.
+- **Compromis** : Déploiement trivial (`docker compose up -d`), latence nulle entre proxy et API, consommation RAM minimale (~80-150 Mo). Le découplage interne par adaptateurs permet néanmoins d'extraire ultérieurement les agents de collecte pour un mode multi-hôtes.
+
+### ADR-02 : Authentification Stateless (JWT + comptes configurés) vs Base de données externe
+- **Décision** : Zéro base de données externe en v1 (comptes hachés PBKDF2-SHA256 via configuration sécurisée / fichier monté).
+- **Compromis** : Aucune dépendance Postgres/Redis à administrer sur l'hyperviseur ; en contrepartie, la gestion dynamique d'utilisateurs et le SSO OIDC/LDAP sont reportés en v2.
+
+### ADR-03 : Accès métriques réseau hôte (`network_mode: host` vs `/proc/net/dev` monté)
+- **Décision** : Lecture prioritaire depuis `HOST_PROC` (`/host/proc/net/dev`) si monté, avec repli sur `/proc/net/dev`.
+- **Compromis** : Permet de lire le trafic réel des interfaces de l'hôte même lorsque le conteneur fonctionne en mode bridge isolé. En revanche, pour les VMs dont VNC écoute sur `127.0.0.1` de l'hôte, `network_mode: host` ou un socket UNIX VNC reste nécessaire.
+
+### ADR-04 : VNC/noVNC + Série/xterm.js vs SPICE HTML5
+- **Décision** : Implémentation complète et robuste de **noVNC** (RFB) et **xterm.js** (console série), avec détection et signalement des domaines configurés uniquement en SPICE.
+- **Compromis** : `noVNC` offre une compatibilité navigateur supérieure et une maintenance active comparée à `spice-html5`. La documentation d'exploitation détaille comment activer VNC ou une console série sur les VMs SPICE existantes.
