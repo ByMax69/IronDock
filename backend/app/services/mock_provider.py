@@ -33,12 +33,26 @@ class MockInfrastructureState:
         self._history_points = history_points
         self._net_history: dict[str, deque[NetworkSample]] = {
             "all": deque(maxlen=history_points),
+            "br0": deque(maxlen=history_points),
             "eno1": deque(maxlen=history_points),
             "virbr0": deque(maxlen=history_points),
             "docker0": deque(maxlen=history_points),
+            "containers": deque(maxlen=history_points),
         }
-        self._rx_totals = {"eno1": 892_412_340_120, "virbr0": 148_219_500_000, "docker0": 64_120_880_000}
-        self._tx_totals = {"eno1": 541_982_110_400, "virbr0": 95_402_100_000, "docker0": 42_910_320_000}
+        self._rx_totals = {
+            "br0": 912_412_340_120,
+            "eno1": 892_412_340_120,
+            "virbr0": 148_219_500_000,
+            "docker0": 64_120_880_000,
+            "containers": 88_450_120_000,
+        }
+        self._tx_totals = {
+            "br0": 561_982_110_400,
+            "eno1": 541_982_110_400,
+            "virbr0": 95_402_100_000,
+            "docker0": 42_910_320_000,
+            "containers": 61_300_440_000,
+        }
 
         self.vms: dict[str, VmInfo] = {
             "a4f8c2d0-1b3e-4e9a-9c71-001122334401": VmInfo(
@@ -227,23 +241,29 @@ class MockInfrastructureState:
         t = step if step is not None else self._tick
         eno1_rx = max(250_000.0, 14_500_000 + 6_200_000 * math.sin(t / 4.2) + random.uniform(-1_200_000, 1_800_000))
         eno1_tx = max(120_000.0, 8_200_000 + 3_900_000 * math.cos(t / 3.5) + random.uniform(-900_000, 1_100_000))
+        br0_rx = max(280_000.0, eno1_rx * 1.04)
+        br0_tx = max(140_000.0, eno1_tx * 1.04)
         virbr_rx = max(50_000.0, 4_100_000 + 1_600_000 * math.sin(t / 2.8) + random.uniform(-400_000, 500_000))
         virbr_tx = max(50_000.0, 3_200_000 + 1_400_000 * math.cos(t / 3.1) + random.uniform(-300_000, 450_000))
         docker_rx = max(20_000.0, 1_900_000 + 800_000 * math.sin(t / 5.0) + random.uniform(-200_000, 300_000))
         docker_tx = max(20_000.0, 1_450_000 + 650_000 * math.cos(t / 4.6) + random.uniform(-180_000, 260_000))
+        containers_rx = round(docker_rx * 1.45, 1)
+        containers_tx = round(docker_tx * 1.42, 1)
 
         per_nic = {
+            "br0": (round(br0_rx, 1), round(br0_tx, 1)),
             "eno1": (round(eno1_rx, 1), round(eno1_tx, 1)),
             "virbr0": (round(virbr_rx, 1), round(virbr_tx, 1)),
             "docker0": (round(docker_rx, 1), round(docker_tx, 1)),
+            "containers": (containers_rx, containers_tx),
         }
         for name, (rx, tx) in per_nic.items():
             self._rx_totals[name] += int(rx * 2)
             self._tx_totals[name] += int(tx * 2)
             self._net_history[name].append(NetworkSample(timestamp=ts, rx_bytes_per_sec=rx, tx_bytes_per_sec=tx))
 
-        total_rx = round(eno1_rx + virbr_rx + docker_rx, 1)
-        total_tx = round(eno1_tx + virbr_tx + docker_tx, 1)
+        total_rx = round(br0_rx + virbr_rx + containers_rx, 1)
+        total_tx = round(br0_tx + virbr_tx + containers_tx, 1)
         self._net_history["all"].append(NetworkSample(timestamp=ts, rx_bytes_per_sec=total_rx, tx_bytes_per_sec=total_tx))
         return total_rx, total_tx, per_nic
 
@@ -251,10 +271,14 @@ class MockInfrastructureState:
         self._tick += 1
         now_iso = datetime.now(timezone.utc).isoformat()
         total_rx, total_tx, per_nic = self._append_network_sample(now_iso)
-        speeds = {"eno1": 10000, "virbr0": 10000, "docker0": 10000}
+        speeds = {"br0": 10000, "eno1": 10000, "virbr0": 10000, "docker0": 10000, "containers": None}
+        kinds = {"br0": "bridge", "eno1": "physical", "virbr0": "kvm", "docker0": "docker", "containers": "containers"}
+        masters = {"br0": None, "eno1": "br0", "virbr0": None, "docker0": None, "containers": None}
         interfaces = [
             NetworkInterfaceStats(
                 name=name,
+                kind=kinds[name],  # type: ignore[arg-type]
+                master=masters[name],
                 is_up=True,
                 speed_mbps=speeds[name],
                 rx_bytes_per_sec=rx,
@@ -265,10 +289,13 @@ class MockInfrastructureState:
             )
             for name, (rx, tx) in per_nic.items()
         ]
+        c_rx, c_tx = per_nic["containers"]
         return NetworkSnapshot(
             collected_at=now_iso,
             total_rx_bytes_per_sec=total_rx,
             total_tx_bytes_per_sec=total_tx,
+            containers_rx_bytes_per_sec=c_rx,
+            containers_tx_bytes_per_sec=c_tx,
             total_history=list(self._net_history["all"]),
             interfaces=interfaces,
         )

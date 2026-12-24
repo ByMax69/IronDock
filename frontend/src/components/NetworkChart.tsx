@@ -166,12 +166,20 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
             aria-label="Sélectionner une interface réseau"
             className="rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 focus:border-pf-blue focus:outline-none"
           >
-            <option value="all">Global (toutes interfaces)</option>
-            {(network?.interfaces || []).map((iface) => (
-              <option key={iface.name} value={iface.name}>
-                {iface.name} {iface.speed_mbps ? `(${iface.speed_mbps} Mbps)` : ""}
-              </option>
-            ))}
+            <option value="all">Global (Hôte + Bridges + Conteneurs)</option>
+            {(network?.interfaces || []).map((iface) => {
+              const label =
+                iface.name === "containers"
+                  ? "Conteneurs Docker (Total veth + bridges)"
+                  : `${iface.name}${iface.kind && iface.kind !== "other" ? ` [${iface.kind}]` : ""}${
+                      iface.master ? ` → ${iface.master}` : ""
+                    }${iface.speed_mbps ? ` (${iface.speed_mbps} Mbps)` : ""}`;
+              return (
+                <option key={iface.name} value={iface.name}>
+                  {label}
+                </option>
+              );
+            })}
           </select>
         </div>
       </div>
@@ -240,6 +248,30 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
           </div>
         </div>
       </div>
+
+      {/* Live Container Traffic Sub-bar when viewing Global */}
+      {selectedIface === "all" &&
+        network &&
+        ((network.containers_rx_bytes_per_sec || 0) > 0 || (network.containers_tx_bytes_per_sec || 0) > 0) && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 px-3 py-1.5 text-[11px]">
+            <span className="text-slate-600 dark:text-slate-300">
+              Dont trafic <strong>Conteneurs Docker</strong> (veth + bridges) :{" "}
+              <span className="font-mono text-blue-600 dark:text-blue-400">
+                ↓ {formatBitrate(network.containers_rx_bytes_per_sec || 0)}
+              </span>{" "}
+              /{" "}
+              <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                ↑ {formatBitrate(network.containers_tx_bytes_per_sec || 0)}
+              </span>
+            </span>
+            <button
+              onClick={() => setSelectedIface("containers")}
+              className="font-semibold text-pf-blue dark:text-pf-blue-light hover:underline"
+            >
+              Isoler les conteneurs →
+            </button>
+          </div>
+        )}
 
       {/* SVG Rolling Time Series with Interactive Hover */}
       <div className="mt-3 relative">

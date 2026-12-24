@@ -120,6 +120,8 @@ export interface NetworkSample {
 
 export interface NetworkInterfaceStats {
   name: string;
+  kind?: "physical" | "bridge" | "docker" | "kvm" | "containers" | "other";
+  master?: string | null;
   is_up: boolean;
   speed_mbps: number | null;
   rx_bytes_per_sec: number;
@@ -133,6 +135,8 @@ export interface NetworkSnapshot {
   collected_at: string;
   total_rx_bytes_per_sec: number;
   total_tx_bytes_per_sec: number;
+  containers_rx_bytes_per_sec?: number;
+  containers_tx_bytes_per_sec?: number;
   total_history: NetworkSample[];
   interfaces: NetworkInterfaceStats[];
 }

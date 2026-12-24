@@ -8,6 +8,7 @@ import math
 import os
 import platform
 import random
+import re
 import socket
 import time
 from collections import deque
@@ -115,7 +116,7 @@ class HostMetricsService:
         """Pre-populate 24 hours of realistic day/night bandwidth curves for demo mode."""
         now_min = int(time.time() // 60)
         total_mins = min(1440, self.settings.network_24h_minutes)
-        ifaces = ("eno1", "virbr0", "docker0")
+        ifaces = ("br0", "eno1", "virbr0", "docker0", "containers")
         for key in ("all", *ifaces):
             self._history_24h[key] = deque(maxlen=total_mins)
 
@@ -129,15 +130,21 @@ class HostMetricsService:
 
             eno1_rx = max(200_000.0, (12_000_000 * diurnal * burst) + random.uniform(-1_000_000, 1_500_000))
             eno1_tx = max(120_000.0, (7_500_000 * diurnal * burst) + random.uniform(-600_000, 900_000))
+            br0_rx = eno1_rx * 1.04
+            br0_tx = eno1_tx * 1.04
             virbr_rx = max(80_000.0, (3_800_000 * diurnal) + random.uniform(-300_000, 400_000))
             virbr_tx = max(60_000.0, (2_900_000 * diurnal) + random.uniform(-250_000, 350_000))
             docker_rx = max(40_000.0, (1_800_000 * diurnal) + random.uniform(-150_000, 220_000))
             docker_tx = max(30_000.0, (1_300_000 * diurnal) + random.uniform(-120_000, 180_000))
+            containers_rx = docker_rx * 1.45
+            containers_tx = docker_tx * 1.42
 
             per_nic = {
+                "br0": (br0_rx, br0_tx),
                 "eno1": (eno1_rx, eno1_tx),
                 "virbr0": (virbr_rx, virbr_tx),
                 "docker0": (docker_rx, docker_tx),
+                "containers": (containers_rx, containers_tx),
             }
             for nic, (rx, tx) in per_nic.items():
                 self._history_24h[nic].append(
@@ -149,8 +156,8 @@ class HostMetricsService:
                         tx_peak_bytes_per_sec=round(tx * 1.25, 1),
                     )
                 )
-            tot_rx = eno1_rx + virbr_rx + docker_rx
-            tot_tx = eno1_tx + virbr_tx + docker_tx
+            tot_rx = br0_rx + virbr_rx + containers_rx
+            tot_tx = br0_tx + virbr_tx + containers_tx
             self._history_24h["all"].append(
                 NetworkHistoryPoint(
                     timestamp=ts,
@@ -319,7 +326,16 @@ class HostMetricsService:
         return None
 
     def _read_proc_net_dev(self) -> dict[str, tuple[int, int]] | None:
-        path = self._proc_path("net/dev")
+        # IMPORTANT on Linux inside Docker:
+        # `/host/proc/net/dev` is a symlink to `/proc/self/net/dev` (container namespace!),
+        # whereas `/host/proc/1/net/dev` always reflects the HOST network namespace (br0, docker0, br-*, veth*, eno*).
+        candidates = [
+            Path(self.settings.host_proc) / "1/net/dev",
+            Path(self.settings.host_proc) / "net/dev",
+            Path("/proc/1/net/dev"),
+            Path("/proc/net/dev"),
+        ]
+        path = next((p for p in candidates if p.exists()), None)
         if not path:
             return None
         counters: dict[str, tuple[int, int]] = {}
@@ -339,26 +355,58 @@ class HostMetricsService:
         except OSError:
             return None
 
-    def _read_iface_state(self, iface: str) -> tuple[bool, int | None]:
+    def _read_iface_meta(
+        self, iface: str
+    ) -> tuple[bool, int | None, Literal["physical", "bridge", "docker", "kvm", "containers", "other"], str | None]:
+        """Inspect /host/sys/class/net/<iface> for state, speed, master bridge, and interface kind."""
+        is_up = True
+        speed_mbps: int | None = None
+        master: str | None = None
+        is_bridge = False
+        has_device = False
+
         for root in (Path(self.settings.host_sys), Path("/sys")):
-            oper = root / "class/net" / iface / "operstate"
-            if oper.exists():
-                try:
+            iface_dir = root / "class/net" / iface
+            if not iface_dir.exists():
+                continue
+            try:
+                oper = iface_dir / "operstate"
+                if oper.exists():
                     state = oper.read_text(encoding="utf-8").strip().lower()
                     is_up = state in {"up", "unknown"}
-                    speed_file = root / "class/net" / iface / "speed"
-                    speed_mbps: int | None = None
-                    if speed_file.exists():
-                        try:
-                            val = int(speed_file.read_text(encoding="utf-8").strip())
-                            if val > 0:
-                                speed_mbps = val
-                        except (OSError, ValueError):
-                            pass
-                    return is_up, speed_mbps
-                except OSError:
-                    pass
-        return True, None
+                speed_file = iface_dir / "speed"
+                if speed_file.exists():
+                    try:
+                        val = int(speed_file.read_text(encoding="utf-8").strip())
+                        if val > 0:
+                            speed_mbps = val
+                    except (OSError, ValueError):
+                        pass
+                master_link = iface_dir / "master"
+                if master_link.exists() or master_link.is_symlink():
+                    try:
+                        master = Path(os.readlink(master_link)).name
+                    except OSError:
+                        pass
+                is_bridge = (iface_dir / "bridge").is_dir()
+                has_device = (iface_dir / "device").exists()
+            except OSError:
+                pass
+            break
+
+        # Classify interface cleanly
+        if iface == "docker0" or re.match(r"^br-[0-9a-f]{8,}$", iface) or iface.startswith("veth"):
+            kind: Literal["physical", "bridge", "docker", "kvm", "containers", "other"] = "docker"
+        elif iface.startswith(("virbr", "vnet", "tap")):
+            kind = "kvm"
+        elif is_bridge or re.match(r"^(vm)?br\d+$", iface):
+            kind = "bridge"
+        elif has_device or iface.startswith(("en", "eth", "wl", "bond")):
+            kind = "physical"
+        else:
+            kind = "other"
+
+        return is_up, speed_mbps, kind, master
 
     def collect_network(self) -> NetworkSnapshot:
         if self.settings.mock_mode and self.mock_state:
@@ -377,11 +425,29 @@ class HostMetricsService:
 
         dt = (now - self._last_net_ts) if self._last_net_ts is not None else 0.0
         interfaces: list[NetworkInterfaceStats] = []
-        total_rx_bps = 0.0
-        total_tx_bps = 0.0
+
+        # Track veth* (exact Docker container traffic, including inter-container L2 traffic)
+        # Note: on the host end of a veth pair, veth RX == container TX and veth TX == container RX!
+        veth_container_rx_bps = 0.0
+        veth_container_tx_bps = 0.0
+        veth_container_rx_total = 0
+        veth_container_tx_total = 0
+        veth_count = 0
+
+        docker_bridge_rx_bps = 0.0
+        docker_bridge_tx_bps = 0.0
+        docker_bridge_rx_total = 0
+        docker_bridge_tx_total = 0
+
+        host_rx_bps = 0.0
+        host_tx_bps = 0.0
+
+        # Pre-compute metadata & per-interface rates
+        parsed_meta: dict[str, tuple[bool, int | None, Literal["physical", "bridge", "docker", "kvm", "containers", "other"], str | None, float, float, int, int]] = {}
+        bridge_slaves_rates: dict[str, list[tuple[float, float]]] = {}
 
         for name, (rx_total, tx_total) in sorted(raw.items()):
-            if name == "lo" or name.startswith("veth"):
+            if name == "lo":
                 continue
             prev = self._last_net_counters.get(name)
             if prev is not None and dt > 0.05:
@@ -391,31 +457,125 @@ class HostMetricsService:
                 rx_bps = 0.0
                 tx_bps = 0.0
 
+            is_up, speed_mbps, kind, master = self._read_iface_meta(name)
+            parsed_meta[name] = (is_up, speed_mbps, kind, master, rx_bps, tx_bps, rx_total, tx_total)
+
+            if name.startswith("veth"):
+                veth_count += 1
+                # Invert direction from host veth -> container perspective
+                veth_container_rx_bps += tx_bps
+                veth_container_tx_bps += rx_bps
+                veth_container_rx_total += tx_total
+                veth_container_tx_total += rx_total
+                continue
+
+            if master and kind == "physical":
+                bridge_slaves_rates.setdefault(master, []).append((rx_bps, tx_bps))
+
+        for name, (is_up, speed_mbps, kind, master, rx_bps, tx_bps, rx_total, tx_total) in parsed_meta.items():
+            if name.startswith("veth") or name.startswith("vnet"):
+                continue
+
+            # If this is a Linux host bridge (like br0) with physical slave(s) (like enp1s0),
+            # report effective bridge throughput as max(br0 self, sum(physical slaves)) so L2-forwarded
+            # VM/container traffic crossing br0 is accurately reflected on br0!
+            eff_rx_bps = rx_bps
+            eff_tx_bps = tx_bps
+            if kind == "bridge" and name in bridge_slaves_rates:
+                slaves_rx = sum(r for r, _ in bridge_slaves_rates[name])
+                slaves_tx = sum(t for _, t in bridge_slaves_rates[name])
+                eff_rx_bps = max(rx_bps, slaves_rx)
+                eff_tx_bps = max(tx_bps, slaves_tx)
+
             if name not in self._history:
                 self._history[name] = deque(maxlen=self.settings.network_history_points)
             self._history[name].append(
                 NetworkSample(
                     timestamp=now_iso,
-                    rx_bytes_per_sec=round(rx_bps, 1),
-                    tx_bytes_per_sec=round(tx_bps, 1),
+                    rx_bytes_per_sec=round(eff_rx_bps, 1),
+                    tx_bytes_per_sec=round(eff_tx_bps, 1),
                 )
             )
-            self._record_24h_sample(name, rx_bps, tx_bps)
-            total_rx_bps += rx_bps
-            total_tx_bps += tx_bps
-            is_up, speed_mbps = self._read_iface_state(name)
+            self._record_24h_sample(name, eff_rx_bps, eff_tx_bps)
+
+            if kind == "docker":
+                docker_bridge_rx_bps += eff_rx_bps
+                docker_bridge_tx_bps += eff_tx_bps
+                docker_bridge_rx_total += rx_total
+                docker_bridge_tx_total += tx_total
+            elif kind == "bridge":
+                host_rx_bps += eff_rx_bps
+                host_tx_bps += eff_tx_bps
+            elif kind == "physical":
+                # Avoid double-counting a physical NIC already rolled into its master bridge (e.g. br0)
+                if not master or master not in parsed_meta:
+                    host_rx_bps += eff_rx_bps
+                    host_tx_bps += eff_tx_bps
+            elif kind == "kvm":
+                host_rx_bps += eff_rx_bps
+                host_tx_bps += eff_tx_bps
+
             interfaces.append(
                 NetworkInterfaceStats(
                     name=name,
+                    kind=kind,
+                    master=master,
                     is_up=is_up,
                     speed_mbps=speed_mbps,
-                    rx_bytes_per_sec=round(rx_bps, 1),
-                    tx_bytes_per_sec=round(tx_bps, 1),
+                    rx_bytes_per_sec=round(eff_rx_bps, 1),
+                    tx_bytes_per_sec=round(eff_tx_bps, 1),
                     rx_total_bytes=rx_total,
                     tx_total_bytes=tx_total,
                     history=list(self._history[name]),
                 )
             )
+
+        # Aggregate Docker container network traffic (prefer veth* which captures ALL container + inter-container traffic)
+        if veth_count > 0:
+            containers_rx_bps = max(veth_container_rx_bps, docker_bridge_rx_bps)
+            containers_tx_bps = max(veth_container_tx_bps, docker_bridge_tx_bps)
+            containers_rx_total = max(veth_container_rx_total, docker_bridge_rx_total)
+            containers_tx_total = max(veth_container_tx_total, docker_bridge_tx_total)
+        else:
+            containers_rx_bps = docker_bridge_rx_bps
+            containers_tx_bps = docker_bridge_tx_bps
+            containers_rx_total = docker_bridge_rx_total
+            containers_tx_total = docker_bridge_tx_total
+
+        if "containers" not in self._history:
+            self._history["containers"] = deque(maxlen=self.settings.network_history_points)
+        self._history["containers"].append(
+            NetworkSample(
+                timestamp=now_iso,
+                rx_bytes_per_sec=round(containers_rx_bps, 1),
+                tx_bytes_per_sec=round(containers_tx_bps, 1),
+            )
+        )
+        self._record_24h_sample("containers", containers_rx_bps, containers_tx_bps)
+
+        if veth_count > 0 or docker_bridge_rx_total > 0 or docker_bridge_tx_total > 0:
+            interfaces.append(
+                NetworkInterfaceStats(
+                    name="containers",
+                    kind="containers",
+                    master=None,
+                    is_up=True,
+                    speed_mbps=None,
+                    rx_bytes_per_sec=round(containers_rx_bps, 1),
+                    tx_bytes_per_sec=round(containers_tx_bps, 1),
+                    rx_total_bytes=containers_rx_total,
+                    tx_total_bytes=containers_tx_total,
+                    history=list(self._history["containers"]),
+                )
+            )
+
+        # Total bandwidth = Host/Bridges (br0, physical NICs, KVM) + Docker Containers traffic
+        total_rx_bps = host_rx_bps + containers_rx_bps
+        total_tx_bps = host_tx_bps + containers_tx_bps
+
+        # Sort interfaces cleanly: bridges (br0) & physical first, then containers, docker, kvm
+        order = {"bridge": 0, "physical": 1, "containers": 2, "docker": 3, "kvm": 4, "other": 5}
+        interfaces.sort(key=lambda x: (order.get(x.kind, 9), x.name))
 
         self._last_net_ts = now
         self._last_net_counters = raw
@@ -433,6 +593,8 @@ class HostMetricsService:
             collected_at=now_iso,
             total_rx_bytes_per_sec=round(total_rx_bps, 1),
             total_tx_bytes_per_sec=round(total_tx_bps, 1),
+            containers_rx_bytes_per_sec=round(containers_rx_bps, 1),
+            containers_tx_bytes_per_sec=round(containers_tx_bps, 1),
             total_history=list(self._history["all"]),
             interfaces=interfaces,
         )

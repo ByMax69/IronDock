@@ -144,6 +144,8 @@ class NetworkSample(BaseModel):
 
 class NetworkInterfaceStats(BaseModel):
     name: str
+    kind: Literal["physical", "bridge", "docker", "kvm", "containers", "other"] = "other"
+    master: str | None = None
     is_up: bool
     speed_mbps: int | None = None
     rx_bytes_per_sec: float
@@ -157,6 +159,8 @@ class NetworkSnapshot(BaseModel):
     collected_at: str
     total_rx_bytes_per_sec: float
     total_tx_bytes_per_sec: float
+    containers_rx_bytes_per_sec: float = 0.0
+    containers_tx_bytes_per_sec: float = 0.0
     total_history: list[NetworkSample] = Field(default_factory=list)
     interfaces: list[NetworkInterfaceStats] = Field(default_factory=list)
 

@@ -58,7 +58,9 @@ services:
         bind:
           create_host_path: true
           propagation: rshared
-      # Pour activer l'authentification par comptes Linux natifs (AUTH_LINUX_ENABLED=true) :
+      # OBLIGATOIRE uniquement si vous activez l'authentification Linux OS (AUTH_METHODS=linux ou local,linux) :
+      # Montés en lecture seule (:ro) dans /host/etc/* (n'écrase pas le /etc du conteneur).
+      # Décommentez les 3 lignes ci-dessous pour autoriser la connexion avec vos comptes Linux hôte :
       # - /etc/passwd:/host/etc/passwd:ro
       # - /etc/group:/host/etc/group:ro
       # - /etc/shadow:/host/etc/shadow:ro

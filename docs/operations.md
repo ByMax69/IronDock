@@ -92,12 +92,13 @@ Vous pouvez activer **un ou plusieurs fournisseurs** simultanément et **désact
 Un garde-fou anti-lockout empêche de désactiver simultanément les 3 fournisseurs.
 
 #### Activer les utilisateurs natifs de l'hôte Linux
-1. Décommentez les 3 montages en lecture seule (`:ro`) dans [docker-compose.yml](../docker-compose.yml) :
+1. **Obligatoire dans `docker-compose.yml` (ou `docker-compose.simple.yml`)** : décommentez les 3 montages en **lecture seule (`:ro`)** vers `/host/etc/*` (le fichier `/etc/shadow` de l'hôte est nécessaire pour vérifier les hashes de mots de passe Linux via `libcrypt`, sans jamais écraser le `/etc` interne du conteneur) :
    ```yaml
    - /etc/passwd:/host/etc/passwd:ro
    - /etc/group:/host/etc/group:ro
    - /etc/shadow:/host/etc/shadow:ro
    ```
+   *(La capacité `DAC_OVERRIDE`, déjà présente dans `docker-compose.yml` et `docker-compose.simple.yml`, permet la lecture seule de `/host/etc/shadow`.)*
 2. Définissez `AUTH_METHODS=linux` (ou `local,linux`) ou activez **Utilisateurs natifs Linux (OS)** depuis la page *Authentification* de l'UI.
 3. Par sécurité, `root`, les UID < 1000, les comptes verrouillés/expirés et les shells `nologin` sont bloqués par défaut.
 
