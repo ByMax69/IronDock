@@ -47,6 +47,13 @@ services:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /etc/os-release:/host/etc/os-release:ro
+      - /etc/fstab:/host/etc/fstab:ro
+      - type: bind
+        source: /
+        target: /host/root
+        read_only: true
+        bind:
+          propagation: rslave
       - type: bind
         source: /mnt/irondock-tmpfs
         target: /mnt/irondock-tmpfs

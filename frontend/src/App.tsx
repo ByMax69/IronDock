@@ -121,8 +121,12 @@ const Shell: React.FC = () => {
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-pf-surface dark:bg-pf-surface-dark">
-      {/* OpenShift-style Responsive Masthead */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-4 bg-pf-masthead px-3 sm:px-4 text-white border-b border-slate-800">
+      {/* OpenShift-style Responsive Masthead (iOS safe-area aware) */}
+      <header
+        className="shrink-0 bg-pf-masthead text-white border-b border-slate-800"
+        style={{ paddingTop: "env(safe-area-inset-top)" }}
+      >
+        <div className="flex h-14 items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             onClick={() => {
@@ -216,6 +220,7 @@ const Shell: React.FC = () => {
             <LogOut className="h-4 w-4" />
           </button>
         </div>
+        </div>
       </header>
 
       {/* Body: Desktop Sidebar + Mobile Slide-over Drawer + Main Workspace */}
@@ -265,7 +270,7 @@ const Shell: React.FC = () => {
           <div className="fixed inset-0 z-40 flex lg:hidden">
             <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setMobileMenuOpen(false)} />
             <aside className="relative z-10 flex w-72 max-w-[82vw] flex-col justify-between bg-pf-sidebar text-slate-200 shadow-2xl">
-              <div>
+              <div style={{ paddingTop: "env(safe-area-inset-top)" }}>
                 <div className="flex h-14 items-center justify-between border-b border-slate-800 px-4">
                   <div className="flex items-center gap-2 font-bold text-white text-sm">
                     <Server className="h-4 w-4 text-pf-blue-light" />

@@ -92,7 +92,10 @@ export const ContainerLogsDrawer: React.FC<ContainerLogsDrawerProps> = ({ contai
         className="flex h-full w-full max-w-4xl flex-col bg-[#15181c] text-slate-100 border-l border-slate-700 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 bg-pf-masthead px-4 py-3">
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 bg-pf-masthead px-4 pb-3"
+          style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <Terminal className="h-5 w-5 text-sky-400 shrink-0" />
             <div className="min-w-0">

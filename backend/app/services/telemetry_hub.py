@@ -12,6 +12,7 @@ from fastapi import WebSocket
 from app.core.config import Settings
 from app.models.schemas import (
     ContainerListResponse,
+    FstabMountsResponse,
     HostAlert,
     HostSummary,
     NetworkSnapshot,
@@ -20,6 +21,7 @@ from app.models.schemas import (
     VmListResponse,
 )
 from app.services.docker_service import DockerService
+from app.services.fstab_service import FstabMountService
 from app.services.host_service import HostMetricsService
 from app.services.libvirt_service import LibvirtService
 from app.services.smart_service import SmartService
@@ -28,19 +30,21 @@ logger = logging.getLogger("irondock.hub")
 
 
 class TelemetryHub:
-    """Periodically collects host/network/SMART/VMs/Docker state and pushes to WS clients."""
+    """Periodically collects host/network/SMART/mounts/VMs/Docker state and pushes to WS clients."""
 
     def __init__(
         self,
         *,
         settings: Settings,
         host_service: HostMetricsService,
+        fstab_service: FstabMountService,
         smart_service: SmartService,
         libvirt_service: LibvirtService,
         docker_service: DockerService,
     ) -> None:
         self.settings = settings
         self.host_service = host_service
+        self.fstab_service = fstab_service
         self.smart_service = smart_service
         self.libvirt_service = libvirt_service
         self.docker_service = docker_service
@@ -51,6 +55,7 @@ class TelemetryHub:
         self._latest_vms: VmListResponse | None = None
         self._latest_containers: ContainerListResponse | None = None
         self._latest_smart: SmartResponse | None = None
+        self._latest_mounts: FstabMountsResponse | None = None
         self._latest_network: NetworkSnapshot | None = None
         self._latest_host: HostSummary | None = None
 
@@ -92,6 +97,18 @@ class TelemetryHub:
                             source="smart",
                             title=f"Disque {disk.device} ({disk.model})",
                             message="; ".join(disk.alerts) or f"Statut SMART {disk.smart_status}",
+                        )
+                    )
+        if self._latest_mounts:
+            for m in self._latest_mounts.items:
+                if m.status in {"UNMOUNTED", "CRITICAL", "WARNING"}:
+                    alerts.append(
+                        HostAlert(
+                            id=f"mount-{m.mountpoint}",
+                            severity="critical" if m.status in {"UNMOUNTED", "CRITICAL"} else "warning",
+                            source="host",
+                            title=f"Montage {m.mountpoint} ({m.device})",
+                            message="; ".join(m.alerts) or f"Statut montage {m.status}",
                         )
                     )
         if self._latest_host:
@@ -146,14 +163,16 @@ class TelemetryHub:
             or (now - self._last_inventory_ts) >= self.settings.inventory_refresh_interval_seconds
         )
         if need_inventory:
-            vms, containers, smart = await asyncio.gather(
+            vms, containers, smart, mounts = await asyncio.gather(
                 self.libvirt_service.list_vms(),
                 self.docker_service.list_containers(include_stats=True),
                 self.smart_service.get_smart_data(force_refresh=False),
+                asyncio.to_thread(self.fstab_service.collect_mounts),
             )
             self._latest_vms = vms
             self._latest_containers = containers
             self._latest_smart = smart
+            self._latest_mounts = mounts
             self._last_inventory_ts = now
 
         counters = ResourceCounters(
@@ -179,6 +198,7 @@ class TelemetryHub:
             "host": self._latest_host.model_dump(),
             "network": self._latest_network.model_dump(),
             "smart": self._latest_smart.model_dump() if self._latest_smart else None,
+            "mounts": self._latest_mounts.model_dump() if self._latest_mounts else None,
             "vms": self._latest_vms.model_dump() if self._latest_vms else None,
             "containers": self._latest_containers.model_dump() if self._latest_containers else None,
             "alerts": [a.model_dump() for a in self._compute_alerts()],

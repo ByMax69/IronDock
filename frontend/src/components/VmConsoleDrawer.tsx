@@ -189,22 +189,38 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
 
         vncContainerRef.current.innerHTML = "";
         const wsUrl = buildWsUrl(`/ws/vms/${encodeURIComponent(vm.id)}/vnc`, ticket);
-        const rfb = new RFB(vncContainerRef.current, wsUrl, {
-          wsProtocols: ["binary"],
-        });
+        const isTouchOrIos =
+          /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+          (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) ||
+          window.matchMedia?.("(pointer: coarse)").matches;
+
+        // Avoid forcing wsProtocols on iOS WebKit and disable remote resizeSession on touch devices
+        const rfb = new RFB(vncContainerRef.current, wsUrl);
         rfb.scaleViewport = true;
-        rfb.resizeSession = true;
-        rfb.qualityLevel = 7;
+        rfb.clipViewport = false;
+        rfb.resizeSession = !isTouchOrIos;
+        rfb.qualityLevel = isTouchOrIos ? 5 : 7;
         rfb.compressionLevel = 2;
         rfb.background = "#111418";
+
+        const triggerCanvasLayout = () => {
+          window.requestAnimationFrame(() => {
+            window.dispatchEvent(new Event("resize"));
+          });
+        };
 
         rfb.addEventListener("connect", () => {
           if (!cancelled) {
             setConnStatus("connected");
             setAutoReconnectCount(0);
             setStatusMsg("Session VNC active");
-            rfb.focus?.();
+            triggerCanvasLayout();
+            if (!isTouchOrIos) rfb.focus?.();
           }
+        });
+
+        rfb.addEventListener("desktopname", () => {
+          if (!cancelled) triggerCanvasLayout();
         });
 
         rfb.addEventListener("clipboard", (ev: any) => {
@@ -395,8 +411,11 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
           fullscreen ? "w-full" : "w-full max-w-5xl"
         }`}
       >
-        {/* Top Console Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-pf-masthead px-4 py-3">
+        {/* Top Console Toolbar (iOS safe-area aware) */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-pf-masthead px-4 pb-3"
+          style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <Monitor className="h-5 w-5 text-pf-blue-light shrink-0" />
             <div className="min-w-0">
@@ -584,8 +603,11 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
           </div>
         )}
 
-        {/* Console Viewport */}
-        <div className="relative flex-1 overflow-hidden bg-[#111418]">
+        {/* Console Viewport (explicit min-h-0 + absolute canvas mount fixes iOS Safari 0px black screen) */}
+        <div
+          className="relative flex-1 min-h-0 overflow-hidden bg-[#111418]"
+          style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+        >
           {vm.status !== "UP" ? (
             <div className="flex h-full flex-col items-center justify-center p-8 text-center">
               <Monitor className="h-12 w-12 text-slate-600 mb-3" />
@@ -595,13 +617,15 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
               </p>
             </div>
           ) : tab === "vnc" ? (
-            <div className="h-full w-full flex flex-col">
+            <div className="h-full w-full flex flex-col min-h-0">
               {vm.console.spice_available && !vm.console.vnc_available && (
-                <div className="bg-amber-950/70 border-b border-amber-700 px-4 py-2 text-xs text-amber-200">
+                <div className="shrink-0 bg-amber-950/70 border-b border-amber-700 px-4 py-2 text-xs text-amber-200">
                   Cette VM utilise uniquement SPICE. Activez un périphérique VNC dans libvirt ou basculez sur l&apos;onglet Série (xterm.js).
                 </div>
               )}
-              <div ref={vncContainerRef} className="flex-1 w-full h-full" />
+              <div className="relative flex-1 min-h-[260px] w-full overflow-hidden">
+                <div ref={vncContainerRef} className="irondock-vnc-viewport" />
+              </div>
             </div>
           ) : (
             <div ref={serialContainerRef} className="h-full w-full p-2" />

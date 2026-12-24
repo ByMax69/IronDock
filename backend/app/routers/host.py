@@ -11,6 +11,7 @@ from app.core.audit import record_audit_event
 from app.core.security import AuthenticatedUser, extract_client_ip, require_role
 from app.models.schemas import (
     ConnectorHealth,
+    FstabMountsResponse,
     HealthResponse,
     HostSummary,
     NetworkHistoryResponse,
@@ -86,6 +87,14 @@ async def get_host_network_history(
     services: ServiceContainer = Depends(get_services),
 ) -> NetworkHistoryResponse:
     return await asyncio.to_thread(services.host_service.get_network_history, window, interface)
+
+
+@router.get("/host/mounts", response_model=FstabMountsResponse)
+async def get_host_mounts(
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> FstabMountsResponse:
+    return await asyncio.to_thread(services.fstab_service.collect_mounts)
 
 
 @router.get("/host/smart", response_model=SmartResponse)

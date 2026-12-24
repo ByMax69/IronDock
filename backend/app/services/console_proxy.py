@@ -76,9 +76,13 @@ class ConsoleProxyService:
         async def ws_to_tcp() -> None:
             try:
                 while True:
-                    data = await websocket.receive_bytes()
-                    writer.write(data)
-                    await writer.drain()
+                    event = await websocket.receive()
+                    if event.get("type") == "websocket.disconnect":
+                        break
+                    data = event.get("bytes")
+                    if data:
+                        writer.write(data)
+                        await writer.drain()
             except (WebSocketDisconnect, RuntimeError, ConnectionError):
                 pass
 
@@ -155,23 +159,65 @@ class ConsoleProxyService:
             initial_update = struct.pack("!BBH", 0, 0, 8) + frame_rects
 
             sent_initial = False
+            buf = bytearray()
             while True:
-                msg = await websocket.receive_bytes()
-                if not msg:
+                event = await websocket.receive()
+                if event.get("type") == "websocket.disconnect":
                     break
-                msg_type = msg[0]
-                # FramebufferUpdateRequest (type 3)
-                if msg_type == 3:
-                    if not sent_initial or (len(msg) > 1 and msg[1] == 0):
-                        await websocket.send_bytes(initial_update)
-                        sent_initial = True
+                chunk = event.get("bytes")
+                if not chunk:
+                    continue
+                buf.extend(chunk)
+
+                # Properly parse coalesced RFB client-to-server messages (crucial on iOS Safari/WebKit)
+                while buf:
+                    msg_type = buf[0]
+                    if msg_type == 0:  # SetPixelFormat (20 bytes)
+                        if len(buf) < 20:
+                            break
+                        del buf[:20]
+                    elif msg_type == 2:  # SetEncodings (4 + 4*num bytes)
+                        if len(buf) < 4:
+                            break
+                        num_enc = struct.unpack("!H", buf[2:4])[0]
+                        total = 4 + num_enc * 4
+                        if len(buf) < total:
+                            break
+                        del buf[:total]
+                    elif msg_type == 3:  # FramebufferUpdateRequest (10 bytes)
+                        if len(buf) < 10:
+                            break
+                        incremental = buf[1]
+                        del buf[:10]
+                        if not sent_initial or incremental == 0:
+                            await websocket.send_bytes(initial_update)
+                            sent_initial = True
+                        else:
+                            await asyncio.sleep(0.4)
+                            cursor_on = int(datetime.now(timezone.utc).timestamp()) % 2 == 0
+                            c = (43, 154, 243) if cursor_on else (28, 34, 42)
+                            blink = struct.pack("!BBH", 0, 0, 1) + make_rect(44, 212, 16, 18, *c)
+                            await websocket.send_bytes(blink)
+                    elif msg_type == 4:  # KeyEvent (8 bytes)
+                        if len(buf) < 8:
+                            break
+                        del buf[:8]
+                    elif msg_type == 5:  # PointerEvent (6 bytes)
+                        if len(buf) < 6:
+                            break
+                        del buf[:6]
+                    elif msg_type == 6:  # ClientCutText (8 + len bytes)
+                        if len(buf) < 8:
+                            break
+                        txt_len = struct.unpack("!I", buf[4:8])[0]
+                        total = 8 + txt_len
+                        if len(buf) < total:
+                            break
+                        del buf[:total]
                     else:
-                        # Blinking cursor update
-                        await asyncio.sleep(0.5)
-                        cursor_on = int(datetime.now(timezone.utc).timestamp()) % 2 == 0
-                        c = (43, 154, 243) if cursor_on else (28, 34, 42)
-                        blink = struct.pack("!BBH", 0, 0, 1) + make_rect(44, 212, 16, 18, *c)
-                        await websocket.send_bytes(blink)
+                        # Unknown extension message: discard remainder safely
+                        buf.clear()
+                        break
         except (WebSocketDisconnect, RuntimeError, ConnectionError):
             pass
 

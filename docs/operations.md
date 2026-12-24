@@ -114,7 +114,11 @@ Ou en définissant `MOCK_MODE=true` dans `.env`.
 
 #### Installer la WebApp (PWA) sur Smartphone
 - **Android (Chrome / Edge)** : ouvrir IronDock en HTTPS → cliquer sur **« Installer l'app »** dans la barre supérieure (ou menu navigateur → *Installer l'application*).
-- **iOS (Safari)** : ouvrir IronDock → bouton *Partager* → *Sur l'écran d'accueil*.
+- **iOS (Safari)** : ouvrir IronDock → bouton *Partager* → *Sur l'écran d'accueil*. La barre d'état iOS est configurée en mode solide (`black`) avec marge `safe-area-inset-top` pour préserver l'accès complet à la barre supérieure et aux contrôles de console VNC.
+
+#### Surveillance des points de montage (`/etc/fstab` & `/dev/sd*`, `nvme*`)
+- [docker-compose.yml](../docker-compose.yml) monte `/etc/fstab` en lecture seule sur `/host/etc/fstab:ro` ainsi que `/` sur `/host/root:ro` (`rslave`).
+- IronDock croise `/host/etc/fstab` et `/host/proc/mounts` pour remonter l'occupation réelle et alerter immédiatement si un montage `fstab` (`/`, `/dev/sda1`, `/dev/sdb1`, etc.) est **non monté**, basculé en **lecture seule (`ro`)** ou à ≥ 80% / ≥ 90% d'occupation.
 
 ### 2.5. Build Multi-Architecture (`amd64` / `arm64`)
 ```bash

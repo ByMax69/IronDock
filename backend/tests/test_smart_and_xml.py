@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.core.security import hash_password, verify_password
+from app.services.fstab_service import parse_fstab_text, parse_proc_mounts_text
 from app.services.libvirt_service import parse_domain_console_xml
 from app.services.smart_service import parse_smartctl_payload
 
@@ -81,3 +82,24 @@ def test_parse_domain_console_xml_vnc_and_serial() -> None:
     assert caps.vnc_host == "127.0.0.1"
     assert caps.serial_available is True
     assert caps.spice_available is False
+
+
+def test_parse_fstab_and_proc_mounts() -> None:
+    fstab = """
+    # /etc/fstab
+    UUID=1111-2222 / ext4 errors=remount-ro 0 1
+    /dev/sda1 /mnt/data ext4 defaults 0 2
+    /dev/sdb1 /mnt/backup xfs defaults 0 2
+    none swap sw 0 0
+    """
+    entries = parse_fstab_text(fstab)
+    assert [e["mountpoint"] for e in entries] == ["/", "/mnt/data", "/mnt/backup"]
+
+    proc_mounts = """
+    /dev/nvme0n1p2 / ext4 rw,relatime 0 0
+    /dev/sda1 /mnt/data ext4 ro,relatime 0 0
+    """
+    active = parse_proc_mounts_text(proc_mounts)
+    assert active["/"]["device"] == "/dev/nvme0n1p2"
+    assert active["/mnt/data"]["options"].startswith("ro")
+    assert "/mnt/backup" not in active

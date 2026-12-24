@@ -171,3 +171,45 @@ def test_network_24h_history_smart_scheduler_and_tmpfs(client: TestClient) -> No
 
     del_tmpfs = client.delete("/api/v1/host/tmpfs/testram", headers=admin_headers)
     assert del_tmpfs.status_code == 200
+
+
+def test_fstab_mounts_endpoint_and_coalesced_rfb_vnc(client: TestClient) -> None:
+    headers = _auth_headers(client, "admin", "admin123!")
+
+    # 1. fstab & HDD mount monitoring endpoint
+    mounts_res = client.get("/api/v1/host/mounts", headers=headers)
+    assert mounts_res.status_code == 200
+    body = mounts_res.json()
+    assert body["fstab_available"] is True
+    assert body["total"] >= 4
+    devices = {item["device"] for item in body["items"]}
+    mountpoints = {item["mountpoint"] for item in body["items"]}
+    assert "/" in mountpoints
+    assert "/dev/sda1" in devices and "/dev/sdb1" in devices
+
+    # 2. VNC RFB session with coalesced SetPixelFormat + SetEncodings + FramebufferUpdateRequest (iOS WebKit behavior)
+    vms = client.get("/api/v1/vms", headers=headers).json()["items"]
+    up_vm = next(v for v in vms if v["status"] == "UP")
+    ticket = client.post("/api/v1/auth/ws-ticket", headers=headers).json()["ticket"]
+
+    with client.websocket_connect(f"/ws/vms/{up_vm['id']}/vnc?ticket={ticket}") as ws:
+        ver = ws.receive_bytes()
+        assert ver.startswith(b"RFB 003.008")
+        ws.send_bytes(b"RFB 003.008\n")
+        sec_types = ws.receive_bytes()
+        assert sec_types == b"\x01\x01"
+        ws.send_bytes(b"\x01")
+        sec_res = ws.receive_bytes()
+        assert sec_res == b"\x00\x00\x00\x00"
+        ws.send_bytes(b"\x01")  # ClientInit shared=1
+        server_init = ws.receive_bytes()
+        assert len(server_init) >= 24
+
+        # Coalesced SetPixelFormat (20B) + SetEncodings (8B, 1 encoding) + FramebufferUpdateRequest (10B)
+        set_pf = b"\x00" + b"\x00" * 19
+        set_enc = b"\x02\x00\x00\x01\x00\x00\x00\x00"
+        fb_req = b"\x03\x00\x00\x00\x00\x00\x02\x80\x01\x68"
+        ws.send_bytes(set_pf + set_enc + fb_req)
+        fb_update = ws.receive_bytes()
+        assert fb_update[0] == 0  # RFB FramebufferUpdate message type
+        assert len(fb_update) > 1000

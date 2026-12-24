@@ -60,6 +60,38 @@ class FilesystemUsage(BaseModel):
     percent: float
 
 
+MountHealthStatus = Literal["OK", "WARNING", "CRITICAL", "UNMOUNTED"]
+
+
+class FstabMountInfo(BaseModel):
+    mountpoint: str
+    fstab_spec: str
+    device: str
+    fstype: str
+    fstab_options: str = ""
+    mount_options: str = ""
+    in_fstab: bool = True
+    is_mounted: bool = False
+    read_only: bool = False
+    status: MountHealthStatus = "OK"
+    total_bytes: int | None = None
+    used_bytes: int | None = None
+    free_bytes: int | None = None
+    percent: float | None = None
+    alerts: list[str] = Field(default_factory=list)
+
+
+class FstabMountsResponse(BaseModel):
+    collected_at: str
+    fstab_path: str
+    fstab_available: bool
+    total: int = 0
+    mounted: int = 0
+    unmounted: int = 0
+    alerts_count: int = 0
+    items: list[FstabMountInfo] = Field(default_factory=list)
+
+
 class NetworkSample(BaseModel):
     timestamp: str
     rx_bytes_per_sec: float

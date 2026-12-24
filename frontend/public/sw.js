@@ -1,7 +1,7 @@
 /* IronDock PWA Service Worker — caches ONLY public static app shell assets.
  * Security rule: NEVER cache /api/*, /ws/*, or authenticated responses. */
 
-const CACHE_NAME = "irondock-shell-v1";
+const CACHE_NAME = "irondock-shell-v2";
 const STATIC_ASSETS = [
   "/",
   "/manifest.webmanifest",

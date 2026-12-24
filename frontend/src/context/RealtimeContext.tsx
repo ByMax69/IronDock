@@ -3,6 +3,7 @@ import { api, buildWsUrl } from "../api/client";
 import { useAuth } from "./AuthContext";
 import type {
   ContainerListResponse,
+  FstabMountsResponse,
   HostAlert,
   HostSummary,
   NetworkSnapshot,
@@ -16,6 +17,7 @@ interface RealtimeContextValue {
   host: HostSummary | null;
   network: NetworkSnapshot | null;
   smart: SmartResponse | null;
+  mounts: FstabMountsResponse | null;
   vms: VmListResponse | null;
   containers: ContainerListResponse | null;
   alerts: HostAlert[];
@@ -31,6 +33,7 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [host, setHost] = useState<HostSummary | null>(null);
   const [network, setNetwork] = useState<NetworkSnapshot | null>(null);
   const [smart, setSmart] = useState<SmartResponse | null>(null);
+  const [mounts, setMounts] = useState<FstabMountsResponse | null>(null);
   const [vms, setVms] = useState<VmListResponse | null>(null);
   const [containers, setContainers] = useState<ContainerListResponse | null>(null);
   const [alerts, setAlerts] = useState<HostAlert[]>([]);
@@ -41,16 +44,18 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const loadSnapshotFallback = useCallback(async () => {
     try {
-      const [h, n, s, v, c] = await Promise.all([
+      const [h, n, s, m, v, c] = await Promise.all([
         api.getHostSummary(),
         api.getNetwork(),
         api.getSmart(),
+        api.getHostMounts(),
         api.listVms(),
         api.listContainers(),
       ]);
       setHost(h);
       setNetwork(n);
       setSmart(s);
+      setMounts(m);
       setVms(v);
       setContainers(c);
       setLastUpdated(new Date().toISOString());
@@ -91,6 +96,7 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               setHost(data.host);
               setNetwork(data.network);
               if (data.smart) setSmart(data.smart);
+              if (data.mounts) setMounts(data.mounts);
               if (data.vms) setVms(data.vms);
               if (data.containers) setContainers(data.containers);
               setAlerts(data.alerts || []);
@@ -151,6 +157,7 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         host,
         network,
         smart,
+        mounts,
         vms,
         containers,
         alerts,

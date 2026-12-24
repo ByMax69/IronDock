@@ -5,7 +5,8 @@
 ## Fonctionnalités Clés
 
 - **Supervision Hôte & Réseau 24h** : CPU, RAM, partitions, **bande passante réseau temps réel (RX/TX)** et **historique persistant sur 24 heures** (`Temps réel`, `1h`, `6h`, `24h`) avec statistiques moyenne/pic/volume et survol horodaté.
-- **Stockage, Santé SMART, Planification & Disques RAM (`tmpfs`)** :
+- **Stockage, Surveillance `fstab`, SMART, Planification & Disques RAM (`tmpfs`)** :
+  - **Surveillance des points de montage `/etc/fstab` & disques physiques** (`/`, `/dev/sda*`, `/dev/sdb*`, `/dev/nvme*`) : statut monté/non monté, détection lecture seule (`ro`), barres d'occupation et alertes automatiques.
   - État SMART des disques HDD/SSD/NVMe (température, `PASSED`/`FAILED`, usure SSD, heures, alertes).
   - **Planificateur de vérifications SMART** intégré (horaire, quotidien, hebdomadaire, intervalle personnalisé ; scan santé, self-test `short` ou `long`, déclenchement manuel et historique persisté).
   - **Création et gestion de disques RAM (`tmpfs`)** sécurisés sous `/mnt/irondock-tmpfs` avec garde-fou mémoire et choix des permissions/options (`noexec`, `nosuid`, `nodev`).

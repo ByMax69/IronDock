@@ -9,6 +9,7 @@ from fastapi import Request
 from app.core.config import Settings
 from app.services.console_proxy import ConsoleProxyService
 from app.services.docker_service import DockerService
+from app.services.fstab_service import FstabMountService
 from app.services.host_service import HostMetricsService
 from app.services.libvirt_service import LibvirtService
 from app.services.mock_provider import MockInfrastructureState
@@ -23,6 +24,7 @@ class ServiceContainer:
     settings: Settings
     mock_state: MockInfrastructureState | None
     host_service: HostMetricsService
+    fstab_service: FstabMountService
     smart_service: SmartService
     smart_scheduler: SmartSchedulerService
     tmpfs_service: TmpfsService
@@ -35,6 +37,7 @@ class ServiceContainer:
 def build_services(settings: Settings) -> ServiceContainer:
     mock_state = MockInfrastructureState(history_points=settings.network_history_points) if settings.mock_mode else None
     host_service = HostMetricsService(settings, mock_state)
+    fstab_service = FstabMountService(settings)
     smart_service = SmartService(settings, mock_state)
     smart_scheduler = SmartSchedulerService(settings, smart_service)
     tmpfs_service = TmpfsService(settings)
@@ -44,6 +47,7 @@ def build_services(settings: Settings) -> ServiceContainer:
     telemetry_hub = TelemetryHub(
         settings=settings,
         host_service=host_service,
+        fstab_service=fstab_service,
         smart_service=smart_service,
         libvirt_service=libvirt_service,
         docker_service=docker_service,
@@ -52,6 +56,7 @@ def build_services(settings: Settings) -> ServiceContainer:
         settings=settings,
         mock_state=mock_state,
         host_service=host_service,
+        fstab_service=fstab_service,
         smart_service=smart_service,
         smart_scheduler=smart_scheduler,
         tmpfs_service=tmpfs_service,

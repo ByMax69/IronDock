@@ -3,6 +3,7 @@ import type {
   AuthProviders,
   ContainerInfo,
   ContainerListResponse,
+  FstabMountsResponse,
   HostSummary,
   LoginResponse,
   NetworkHistoryResponse,
@@ -94,6 +95,7 @@ export const api = {
   createWsTicket: () => request<{ ticket: string; expires_in: number }>("/api/v1/auth/ws-ticket", { method: "POST" }),
 
   getHostSummary: () => request<HostSummary>("/api/v1/host/summary"),
+  getHostMounts: () => request<FstabMountsResponse>("/api/v1/host/mounts"),
   getNetwork: () => request<NetworkSnapshot>("/api/v1/host/network"),
   getNetworkHistory: (window: NetworkWindow, iface: string) =>
     request<NetworkHistoryResponse>(

@@ -21,6 +21,13 @@ services:
       - /var/run/libvirt:/var/run/libvirt
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+      - /etc/fstab:/host/etc/fstab:ro
+      - type: bind
+        source: /
+        target: /host/root
+        read_only: true
+        bind:
+          propagation: rslave
 
 volumes:
   irondock-data:

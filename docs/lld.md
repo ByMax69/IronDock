@@ -174,6 +174,7 @@ Format : `application/json` (UTF-8)
 | `GET` | `/host/summary` | `viewer+` | Snapshot complet hôte (CPU, RAM, disques, compteurs VMs/Docker). |
 | `GET` | `/host/network` | `viewer+` | Débits temps réel et historique live par interface. |
 | `GET` | `/host/network/history` | `viewer+` | Historique bande passante (`?window=live\|1h\|6h\|24h&interface=all\|<nic>`) + synthèse (moyenne, pic, volume transféré). |
+| `GET` | `/host/mounts` | `viewer+` | Surveillance des points de montage `/etc/fstab` et des disques physiques `/dev/sd*`, `/dev/nvme*` (état `OK`/`WARNING`/`CRITICAL`/`UNMOUNTED`, lecture seule `ro`, occupation). |
 | `GET` | `/host/smart` | `viewer+` | État SMART de tous les disques détectés + alertes. |
 | `POST` | `/host/smart/refresh` | `operator+` | Invalide le cache SMART et force une relecture immédiate. |
 | `GET` | `/host/smart/schedules` | `viewer+` | Liste les vérifications SMART planifiées et les 30 dernières exécutions. |

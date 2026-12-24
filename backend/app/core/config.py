@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     libvirt_uri: str = "qemu:///system"
     host_proc: str = "/host/proc"
     host_sys: str = "/host/sys"
+    host_fstab: str = "/host/etc/fstab"
+    host_root_mount: str = "/host/root"
     smart_enabled: bool = True
     smart_cache_ttl_seconds: int = 60
     vnc_host_override: str = ""

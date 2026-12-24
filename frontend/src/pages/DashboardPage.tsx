@@ -22,7 +22,7 @@ interface DashboardPageProps {
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
-  const { host, network, smart, alerts, triggerRefresh } = useRealtime();
+  const { host, network, smart, mounts, alerts, triggerRefresh } = useRealtime();
   const { canOperate } = useAuth();
   const [refreshingSmart, setRefreshingSmart] = useState(false);
 
@@ -193,7 +193,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
             <div className="flex items-center gap-2">
               <HardDrive className="h-4 w-4 text-pf-blue dark:text-pf-blue-light" />
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Stockage monté</h3>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Points de montage (fstab & HDD)
+              </h3>
             </div>
             <button
               onClick={() => onNavigate("storage")}
@@ -204,29 +206,76 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           </div>
 
           <div className="mt-3 space-y-3.5 flex-1">
-            {host.filesystems.map((fs) => (
-              <div key={fs.mountpoint}>
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 truncate">
-                    {fs.mountpoint}
-                  </span>
-                  <span className="font-mono text-slate-500 dark:text-slate-400 shrink-0 ml-2">
-                    {formatBytes(fs.used_bytes, 0)} / {formatBytes(fs.total_bytes, 0)} ({fs.percent}%)
-                  </span>
+            {mounts && mounts.items.length > 0 ? (
+              mounts.items.slice(0, 6).map((m) => (
+                <div key={m.mountpoint}>
+                  <div className="flex items-center justify-between text-xs mb-1 gap-2">
+                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 truncate flex items-center gap-1.5">
+                      <span>{m.mountpoint}</span>
+                      {!m.is_mounted && (
+                        <span className="rounded bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-300 px-1.5 py-0.5 font-sans text-[10px] font-bold">
+                          NON MONTÉ
+                        </span>
+                      )}
+                      {m.read_only && (
+                        <span className="rounded bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 px-1.5 py-0.5 font-sans text-[10px] font-bold">
+                          RO
+                        </span>
+                      )}
+                    </span>
+                    <span className="font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                      {m.percent !== null && m.percent !== undefined && m.total_bytes
+                        ? `${formatBytes(m.used_bytes, 0)} / ${formatBytes(m.total_bytes, 0)} (${m.percent}%)`
+                        : m.is_mounted
+                        ? "Monté"
+                        : "Hors ligne"}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        !m.is_mounted || (m.percent ?? 0) >= 90
+                          ? "bg-pf-danger"
+                          : (m.percent ?? 0) >= 80
+                          ? "bg-pf-warning"
+                          : "bg-pf-blue"
+                      }`}
+                      style={{ width: `${m.is_mounted ? Math.min(100, m.percent ?? 0) : 100}%` }}
+                    />
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-mono text-slate-400 flex justify-between gap-2">
+                    <span className="truncate">
+                      {m.device} ({m.fstype})
+                    </span>
+                    {m.in_fstab && <span className="shrink-0 text-[10px] text-pf-blue-light">fstab</span>}
+                  </div>
                 </div>
-                <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      fs.percent >= 90 ? "bg-pf-danger" : fs.percent >= 75 ? "bg-pf-warning" : "bg-pf-blue"
-                    }`}
-                    style={{ width: `${Math.min(100, fs.percent)}%` }}
-                  />
+              ))
+            ) : (
+              host.filesystems.map((fs) => (
+                <div key={fs.mountpoint}>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 truncate">
+                      {fs.mountpoint}
+                    </span>
+                    <span className="font-mono text-slate-500 dark:text-slate-400 shrink-0 ml-2">
+                      {formatBytes(fs.used_bytes, 0)} / {formatBytes(fs.total_bytes, 0)} ({fs.percent}%)
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        fs.percent >= 90 ? "bg-pf-danger" : fs.percent >= 75 ? "bg-pf-warning" : "bg-pf-blue"
+                      }`}
+                      style={{ width: `${Math.min(100, fs.percent)}%` }}
+                    />
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-mono text-slate-400">
+                    {fs.device} ({fs.fstype})
+                  </div>
                 </div>
-                <div className="mt-0.5 text-[11px] font-mono text-slate-400">
-                  {fs.device} ({fs.fstype})
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>

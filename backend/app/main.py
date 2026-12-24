@@ -93,6 +93,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             "script-src 'self'; "
             "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: blob:; "
+            "media-src 'self' data: blob:; "
             "font-src 'self' data:; "
             "worker-src 'self' blob:; "
             "connect-src 'self' ws: wss:; "

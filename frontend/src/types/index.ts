@@ -37,6 +37,37 @@ export interface FilesystemUsage {
   percent: number;
 }
 
+export type MountHealthStatus = "OK" | "WARNING" | "CRITICAL" | "UNMOUNTED";
+
+export interface FstabMountInfo {
+  mountpoint: string;
+  fstab_spec: string;
+  device: string;
+  fstype: string;
+  fstab_options: string;
+  mount_options: string;
+  in_fstab: boolean;
+  is_mounted: boolean;
+  read_only: boolean;
+  status: MountHealthStatus;
+  total_bytes?: number | null;
+  used_bytes?: number | null;
+  free_bytes?: number | null;
+  percent?: number | null;
+  alerts: string[];
+}
+
+export interface FstabMountsResponse {
+  collected_at: string;
+  fstab_path: string;
+  fstab_available: boolean;
+  total: number;
+  mounted: number;
+  unmounted: number;
+  alerts_count: number;
+  items: FstabMountInfo[];
+}
+
 export interface NetworkSample {
   timestamp: string;
   rx_bytes_per_sec: number;
@@ -296,6 +327,7 @@ export interface TelemetryPayload {
   host: HostSummary;
   network: NetworkSnapshot;
   smart: SmartResponse | null;
+  mounts: FstabMountsResponse | null;
   vms: VmListResponse | null;
   containers: ContainerListResponse | null;
   alerts: HostAlert[];
