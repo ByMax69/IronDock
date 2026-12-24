@@ -103,9 +103,10 @@ Un garde-fou anti-lockout empêche de désactiver simultanément les 3 fournisse
 3. Par sécurité, `root`, les UID < 1000, les comptes verrouillés/expirés et les shells `nologin` sont bloqués par défaut.
 
 #### Activer Keycloak (OIDC + PKCE S256)
-1. Dans Keycloak, créez un client `irondock` (Standard Flow activé, PKCE `S256` recommandé) avec Valid Redirect URI : `https://votre-domaine/api/v1/auth/keycloak/callback`.
+1. Dans Keycloak, créez un client `irondock` (Standard Flow activé, PKCE `S256` recommandé) avec Valid Redirect URI **en HTTPS** : `https://votre-domaine/api/v1/auth/keycloak/callback`.
 2. Créez les rôles `irondock-admin`, `irondock-operator` et/ou `irondock-viewer` et assignez-les à vos utilisateurs.
 3. Configurez URL / Realm / Client ID dans la page **Authentification** de l'UI (ou dans `.env` avec `AUTH_METHODS=keycloak` / `linux,keycloak`).
+4. **Derrière un reverse-proxy HTTPS (Nginx, Traefik, Caddy, NPM)** : assurez-vous que le proxy transmet `X-Forwarded-Proto: https` et `X-Forwarded-Host`. IronDock accepte par défaut les en-têtes proxy depuis loopback et réseaux privés RFC 1918 (`127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1`) et génère automatiquement la `redirect_uri` en `https://`. Vous pouvez aussi forcer explicitement la `Redirect URI personnalisée` dans l'UI *Authentification* (ou via `KEYCLOAK_REDIRECT_URI`).
 
 #### Installer la WebApp (PWA) sur Smartphone
 - **Android (Chrome / Edge)** : ouvrir IronDock en HTTPS → cliquer sur **« Installer l'app »** dans la barre supérieure (ou menu navigateur → *Installer l'application*).

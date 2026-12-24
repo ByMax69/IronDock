@@ -27,6 +27,7 @@ export interface AuthSettings {
   keycloak_url: string;
   keycloak_realm: string;
   keycloak_client_id: string;
+  keycloak_redirect_uri?: string;
   keycloak_client_secret_set: boolean;
   keycloak_display_name: string;
   keycloak_admin_role: string;
@@ -48,6 +49,7 @@ export interface AuthSettingsUpdate {
   keycloak_url: string;
   keycloak_realm: string;
   keycloak_client_id: string;
+  keycloak_redirect_uri?: string;
   keycloak_client_secret?: string | null;
   clear_keycloak_secret?: boolean;
   keycloak_display_name: string;

@@ -247,3 +247,41 @@ def test_auth_methods_env_selector() -> None:
     assert s.resolved_auth_flags() == (False, True, True)
     s2 = Settings(auth_methods="local,linux,keycloak")
     assert s2.resolved_auth_flags() == (True, True, True)
+
+
+def test_keycloak_redirect_uri_honors_https_proxy_headers() -> None:
+    from urllib.parse import parse_qs, urlparse
+
+    settings = Settings(
+        irondock_env="test",
+        mock_mode=True,
+        auth_keycloak_enabled=True,
+        keycloak_url="https://auth.example.local",
+        keycloak_realm="infra",
+        keycloak_client_id="irondock",
+        jwt_secret_key="proxy-test-secret-key-at-least-thirty-two-bytes",
+        telemetry_interval_seconds=60.0,
+    )
+    app = create_app(settings_override=settings)
+    # Pre-seed discovery doc so no external HTTP call is made
+    app.state.auth_store.keycloak._discovery_cache = {
+        "authorization_endpoint": "https://auth.example.local/realms/infra/protocol/openid-connect/auth",
+        "token_endpoint": "https://auth.example.local/realms/infra/protocol/openid-connect/token",
+        "jwks_uri": "https://auth.example.local/realms/infra/protocol/openid-connect/certs",
+        "issuer": "https://auth.example.local/realms/infra",
+    }
+    app.state.auth_store.keycloak._discovery_ts = 10**12
+
+    with TestClient(app) as tc:
+        resp = tc.get(
+            "/api/v1/auth/keycloak/login",
+            headers={
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "irondock.example.local",
+            },
+            follow_redirects=False,
+        )
+        assert resp.status_code == 302
+        loc = resp.headers["location"]
+        qs = parse_qs(urlparse(loc).query)
+        assert qs["redirect_uri"] == ["https://irondock.example.local/api/v1/auth/keycloak/callback"]

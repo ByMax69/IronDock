@@ -103,13 +103,25 @@ async def login(
     )
 
 
+def _resolve_public_base_url(request: Request, store: AuthStore) -> str:
+    """Resolve external public base URL honoring X-Forwarded-Proto/Host behind TLS reverse proxies."""
+    fwd_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    scheme = fwd_proto if fwd_proto in {"http", "https"} else request.url.scheme
+    if store.settings.cookie_secure:
+        scheme = "https"
+
+    fwd_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    host = fwd_host or request.headers.get("host") or request.url.netloc
+    return f"{scheme}://{host}".rstrip("/")
+
+
 @router.get("/keycloak/login")
 async def keycloak_login(
     request: Request,
     store: AuthStore = Depends(get_auth_store),
 ) -> RedirectResponse:
     """Initiate Keycloak OIDC Authorization Code + PKCE S256 login flow."""
-    base_url = str(request.base_url).rstrip("/")
+    base_url = _resolve_public_base_url(request, store)
     auth_url = await store.keycloak.build_authorization_url(base_url)
     return RedirectResponse(url=auth_url, status_code=302)
 
@@ -218,6 +230,7 @@ def _build_auth_settings_response(store: AuthStore) -> AuthSettingsResponse:
         keycloak_url=s.keycloak_url,
         keycloak_realm=s.keycloak_realm,
         keycloak_client_id=s.keycloak_client_id,
+        keycloak_redirect_uri=s.keycloak_redirect_uri,
         keycloak_client_secret_set=bool(s.keycloak_client_secret.strip()),
         keycloak_display_name=s.keycloak_display_name,
         keycloak_admin_role=s.keycloak_admin_role,

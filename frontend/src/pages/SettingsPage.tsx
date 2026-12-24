@@ -56,6 +56,7 @@ export const SettingsPage: React.FC = () => {
         keycloak_url: settings.keycloak_url,
         keycloak_realm: settings.keycloak_realm,
         keycloak_client_id: settings.keycloak_client_id,
+        keycloak_redirect_uri: settings.keycloak_redirect_uri || "",
         keycloak_client_secret: newSecret.trim() ? newSecret.trim() : undefined,
         clear_keycloak_secret: clearSecret,
         keycloak_display_name: settings.keycloak_display_name,
@@ -347,6 +348,18 @@ export const SettingsPage: React.FC = () => {
                   value={settings.keycloak_display_name}
                   onChange={(e) => setSettings({ ...settings, keycloak_display_name: e.target.value })}
                   className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                  Redirect URI personnalisée (optionnel — par défaut déduite en HTTPS via `X-Forwarded-Proto`)
+                </label>
+                <input
+                  type="url"
+                  placeholder={callbackUrl}
+                  value={settings.keycloak_redirect_uri || ""}
+                  onChange={(e) => setSettings({ ...settings, keycloak_redirect_uri: e.target.value })}
+                  className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono"
                 />
               </div>
               <div>

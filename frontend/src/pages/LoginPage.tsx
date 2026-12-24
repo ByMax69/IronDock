@@ -15,7 +15,7 @@ export const LoginPage: React.FC = () => {
     mock_mode: false,
   });
   const [authMethod, setAuthMethod] = useState<AuthMethod>("local");
-  const [username, setUsername] = useState("admin");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -130,7 +130,7 @@ export const LoginPage: React.FC = () => {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder={authMethod === "linux" ? "ex: maximilien" : "admin"}
+                placeholder="login"
                 className="w-full rounded border border-slate-600 bg-[#15181c] px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-pf-blue-light focus:outline-none"
               />
             </div>

@@ -114,6 +114,7 @@ class AuthStore:
                 "keycloak_url": "keycloak_url",
                 "keycloak_realm": "keycloak_realm",
                 "keycloak_client_id": "keycloak_client_id",
+                "keycloak_redirect_uri": "keycloak_redirect_uri",
                 "keycloak_client_secret": "keycloak_client_secret",
                 "keycloak_display_name": "keycloak_display_name",
                 "keycloak_admin_role": "keycloak_admin_role",
@@ -161,6 +162,7 @@ class AuthStore:
         self.settings.keycloak_url = kc_url
         self.settings.keycloak_realm = kc_realm
         self.settings.keycloak_client_id = kc_client_id or "irondock"
+        self.settings.keycloak_redirect_uri = str(data.get("keycloak_redirect_uri", "")).strip()
         if data.get("clear_keycloak_secret"):
             self.settings.keycloak_client_secret = ""
         elif data.get("keycloak_client_secret"):
@@ -191,6 +193,7 @@ class AuthStore:
                     "keycloak_url": self.settings.keycloak_url,
                     "keycloak_realm": self.settings.keycloak_realm,
                     "keycloak_client_id": self.settings.keycloak_client_id,
+                    "keycloak_redirect_uri": self.settings.keycloak_redirect_uri,
                     "keycloak_client_secret": self.settings.keycloak_client_secret,
                     "keycloak_display_name": self.settings.keycloak_display_name,
                     "keycloak_admin_role": self.settings.keycloak_admin_role,

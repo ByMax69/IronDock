@@ -44,6 +44,7 @@ class AuthSettingsResponse(BaseModel):
     keycloak_url: str = ""
     keycloak_realm: str = ""
     keycloak_client_id: str = "irondock"
+    keycloak_redirect_uri: str = ""
     keycloak_client_secret_set: bool = False
     keycloak_display_name: str = "Keycloak SSO"
     keycloak_admin_role: str = "irondock-admin"
@@ -65,6 +66,7 @@ class AuthSettingsUpdateRequest(BaseModel):
     keycloak_url: str = ""
     keycloak_realm: str = ""
     keycloak_client_id: str = "irondock"
+    keycloak_redirect_uri: str = ""
     keycloak_client_secret: str | None = None
     clear_keycloak_secret: bool = False
     keycloak_display_name: str = "Keycloak SSO"
