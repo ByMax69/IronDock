@@ -46,6 +46,74 @@ function charToKeysym(ch: string): number | null {
   return 0x01000000 | cp;
 }
 
+const SPICE_SYMBOL_MAP: Record<string, { keyCode: number; shiftKey: boolean }> = {
+  " ": { keyCode: 32, shiftKey: false },
+  "!": { keyCode: 49, shiftKey: true },
+  "@": { keyCode: 50, shiftKey: true },
+  "#": { keyCode: 51, shiftKey: true },
+  "$": { keyCode: 52, shiftKey: true },
+  "%": { keyCode: 53, shiftKey: true },
+  "^": { keyCode: 54, shiftKey: true },
+  "&": { keyCode: 55, shiftKey: true },
+  "*": { keyCode: 56, shiftKey: true },
+  "(": { keyCode: 57, shiftKey: true },
+  ")": { keyCode: 48, shiftKey: true },
+  ";": { keyCode: 186, shiftKey: false },
+  ":": { keyCode: 186, shiftKey: true },
+  "=": { keyCode: 187, shiftKey: false },
+  "+": { keyCode: 187, shiftKey: true },
+  ",": { keyCode: 188, shiftKey: false },
+  "<": { keyCode: 188, shiftKey: true },
+  "-": { keyCode: 189, shiftKey: false },
+  "_": { keyCode: 189, shiftKey: true },
+  ".": { keyCode: 190, shiftKey: false },
+  ">": { keyCode: 190, shiftKey: true },
+  "/": { keyCode: 191, shiftKey: false },
+  "?": { keyCode: 191, shiftKey: true },
+  "`": { keyCode: 192, shiftKey: false },
+  "~": { keyCode: 192, shiftKey: true },
+  "[": { keyCode: 219, shiftKey: false },
+  "{": { keyCode: 219, shiftKey: true },
+  "\\": { keyCode: 220, shiftKey: false },
+  "|": { keyCode: 220, shiftKey: true },
+  "]": { keyCode: 221, shiftKey: false },
+  "}": { keyCode: 221, shiftKey: true },
+  "'": { keyCode: 222, shiftKey: false },
+  '"': { keyCode: 222, shiftKey: true },
+};
+
+function charToSpiceKeySpec(ch: string): { keyCode: number; shiftKey: boolean; key: string } | null {
+  if (ch === "\n" || ch === "\r") return { keyCode: 13, shiftKey: false, key: "Enter" };
+  if (ch === "\t") return { keyCode: 9, shiftKey: false, key: "Tab" };
+  if (ch >= "a" && ch <= "z") return { keyCode: ch.toUpperCase().charCodeAt(0), shiftKey: false, key: ch };
+  if (ch >= "A" && ch <= "Z") return { keyCode: ch.charCodeAt(0), shiftKey: true, key: ch };
+  if (ch >= "0" && ch <= "9") return { keyCode: ch.charCodeAt(0), shiftKey: false, key: ch };
+  const sym = SPICE_SYMBOL_MAP[ch];
+  if (sym) return { keyCode: sym.keyCode, shiftKey: sym.shiftKey, key: ch };
+  return null;
+}
+
+function createSyntheticKeyEvent(
+  type: "keydown" | "keyup",
+  spec: { keyCode: number; shiftKey: boolean; key: string }
+): KeyboardEvent {
+  const ev = new KeyboardEvent(type, {
+    key: spec.key,
+    keyCode: spec.keyCode,
+    which: spec.keyCode,
+    shiftKey: spec.shiftKey,
+    bubbles: true,
+    cancelable: true,
+  });
+  if (ev.keyCode !== spec.keyCode) {
+    Object.defineProperty(ev, "keyCode", { get: () => spec.keyCode });
+  }
+  if (ev.which !== spec.keyCode) {
+    Object.defineProperty(ev, "which", { get: () => spec.keyCode });
+  }
+  return ev;
+}
+
 export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose }) => {
   const [tab, setTab] = useState<ConsoleTab | null>(null);
   const [consoleInfo, setConsoleInfo] = useState<VmConsoleInfo | null>(null);
@@ -169,6 +237,32 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
     [showFeedback]
   );
 
+  const typeTextIntoSpice = useCallback(
+    async (text: string) => {
+      const container = spiceContainerRef.current;
+      if (!container || !text) return;
+      const target = (container.querySelector("canvas") as HTMLElement | null) || container;
+      setSendingKeys(true);
+      try {
+        target.focus?.();
+        const normalized = text.replace(/\r\n/g, "\n");
+        let sent = 0;
+        for (const ch of normalized) {
+          const spec = charToSpiceKeySpec(ch);
+          if (!spec) continue;
+          target.dispatchEvent(createSyntheticKeyEvent("keydown", spec));
+          target.dispatchEvent(createSyntheticKeyEvent("keyup", spec));
+          sent += 1;
+          await new Promise((r) => setTimeout(r, 12));
+        }
+        showFeedback(`${sent} caractère(s) collé(s) dans la VM SPICE`);
+      } finally {
+        setSendingKeys(false);
+      }
+    },
+    [showFeedback]
+  );
+
   const handleQuickPasteFromHost = useCallback(async () => {
     if (!clipboardAllowed) {
       showFeedback("Autorisez d'abord le copier-coller hôte.");
@@ -182,6 +276,8 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
       }
       if (tab === "vnc") {
         await typeTextIntoVnc(text);
+      } else if (tab === "spice") {
+        await typeTextIntoSpice(text);
       } else if (tab === "serial") {
         pasteTextIntoSerial(text);
       } else {
@@ -191,7 +287,7 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
       setClipboardPanelOpen(true);
       showFeedback("Utilisez le panneau Presse-papiers (Ctrl+V puis Envoyer) en mode HTTP.");
     }
-  }, [clipboardAllowed, tab, typeTextIntoVnc, pasteTextIntoSerial, showFeedback]);
+  }, [clipboardAllowed, tab, typeTextIntoVnc, typeTextIntoSpice, pasteTextIntoSerial, showFeedback]);
 
   const handleCopySerialSelection = useCallback(async () => {
     if (!clipboardAllowed) return;
@@ -404,6 +500,7 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
 
         spiceConnRef.current = sc;
         (window as any).spice_connection = sc;
+        (window as any).sc = sc;
       } catch (err: any) {
         if (!cancelled) {
           setConnStatus("error");
@@ -423,6 +520,9 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
       }
       if ((window as any).spice_connection === spiceConnRef.current) {
         (window as any).spice_connection = null;
+      }
+      if ((window as any).sc === spiceConnRef.current) {
+        (window as any).sc = null;
       }
       spiceConnRef.current = null;
     };
@@ -654,42 +754,38 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
               </button>
             </div>
 
-            {/* Host Clipboard Authorization Toggle */}
-            {tab !== "spice" && (
-              <>
-                <button
-                  onClick={() => setClipboardAllowed((v) => !v)}
-                  title="Autoriser ou bloquer le copier-coller entre l'hôte et la VM"
-                  className={`inline-flex items-center gap-1 rounded border px-2 py-1.5 text-xs font-medium transition ${
-                    clipboardAllowed
-                      ? "border-emerald-600/80 bg-emerald-950/60 text-emerald-300"
-                      : "border-slate-600 bg-slate-800 text-slate-400"
-                  }`}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Presse-papiers</span> {clipboardAllowed ? "ON" : "OFF"}
-                </button>
+            {/* Host Clipboard Authorization Toggle (VNC, SPICE & Série) */}
+            <button
+              onClick={() => setClipboardAllowed((v) => !v)}
+              title="Autoriser ou bloquer le copier-coller entre l'hôte et la VM"
+              className={`inline-flex items-center gap-1 rounded border px-2 py-1.5 text-xs font-medium transition ${
+                clipboardAllowed
+                  ? "border-emerald-600/80 bg-emerald-950/60 text-emerald-300"
+                  : "border-slate-600 bg-slate-800 text-slate-400"
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Presse-papiers</span> {clipboardAllowed ? "ON" : "OFF"}
+            </button>
 
-                <button
-                  onClick={handleQuickPasteFromHost}
-                  disabled={!clipboardAllowed || connStatus !== "connected" || sendingKeys}
-                  className="inline-flex items-center gap-1 rounded border border-pf-blue/70 bg-pf-blue/20 px-2 py-1.5 text-xs font-medium text-blue-200 hover:bg-pf-blue hover:text-white disabled:opacity-40 transition"
-                  title="Coller le contenu du presse-papiers hôte dans la VM"
-                >
-                  <ClipboardPaste className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Coller</span>
-                </button>
+            <button
+              onClick={handleQuickPasteFromHost}
+              disabled={!clipboardAllowed || connStatus !== "connected" || sendingKeys}
+              className="inline-flex items-center gap-1 rounded border border-pf-blue/70 bg-pf-blue/20 px-2 py-1.5 text-xs font-medium text-blue-200 hover:bg-pf-blue hover:text-white disabled:opacity-40 transition"
+              title="Coller le contenu du presse-papiers hôte dans la VM (VNC, SPICE ou Série)"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Coller</span>
+            </button>
 
-                <button
-                  onClick={() => setClipboardPanelOpen((v) => !v)}
-                  disabled={!clipboardAllowed}
-                  className="inline-flex items-center gap-1 rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
-                  title="Zone de collage manuel (HTTP / iOS)"
-                >
-                  <Keyboard className="h-3.5 w-3.5" />
-                </button>
-              </>
-            )}
+            <button
+              onClick={() => setClipboardPanelOpen((v) => !v)}
+              disabled={!clipboardAllowed}
+              className="inline-flex items-center gap-1 rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+              title="Zone de collage manuel (HTTP / iOS / SPICE)"
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+            </button>
 
             {tab === "serial" && (
               <button
@@ -759,14 +855,18 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
           </div>
         </div>
 
-        {/* Manual Clipboard / Host Paste Helper Bar */}
-        {clipboardPanelOpen && clipboardAllowed && tab !== "spice" && (
+        {/* Manual Clipboard / Host Paste Helper Bar (VNC, SPICE & Série) */}
+        {clipboardPanelOpen && clipboardAllowed && (
           <div className="border-b border-slate-700 bg-[#1b2028] px-4 py-2.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 text-xs">
             <textarea
               rows={2}
               value={pasteBuffer}
               onChange={(e) => setPasteBuffer(e.target.value)}
-              placeholder="Collez ici depuis l'hôte (Ctrl+V), puis cliquez sur Envoyer vers la VM..."
+              placeholder={
+                tab === "spice"
+                  ? "Collez ici depuis l'hôte (Ctrl+V), puis envoyez les frappes vers la console SPICE..."
+                  : "Collez ici depuis l'hôte (Ctrl+V), puis cliquez sur Envoyer vers la VM..."
+              }
               className="flex-1 rounded border border-slate-600 bg-[#111418] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-pf-blue-light focus:outline-none"
             />
             <div className="flex sm:flex-col gap-1.5 shrink-0">
@@ -775,6 +875,8 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({ vm, onClose })
                   if (!pasteBuffer) return;
                   if (tab === "vnc") {
                     await typeTextIntoVnc(pasteBuffer);
+                  } else if (tab === "spice") {
+                    await typeTextIntoSpice(pasteBuffer);
                   } else {
                     pasteTextIntoSerial(pasteBuffer);
                   }

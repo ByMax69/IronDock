@@ -21,6 +21,7 @@ from app.models.schemas import (
     SmartResponse,
     VmConsoleCapabilities,
     VmInfo,
+    VmSnapshotInfo,
 )
 
 
@@ -143,6 +144,37 @@ class MockInfrastructureState:
                     vnc_host="127.0.0.1",
                 ),
             ),
+        }
+
+        self.vm_snapshots: dict[str, list[VmSnapshotInfo]] = {
+            "a4f8c2d0-1b3e-4e9a-9c71-001122334401": [
+                VmSnapshotInfo(
+                    name="pre-upgrade-rhel94",
+                    description="Avant mise à jour noyau 5.14 et paquets sécurité",
+                    created_at="2026-12-18T09:15:00+00:00",
+                    state="running",
+                    parent=None,
+                    is_current=False,
+                ),
+                VmSnapshotInfo(
+                    name="post-upgrade-clean",
+                    description="État stable validé après redémarrage",
+                    created_at="2026-12-22T14:40:00+00:00",
+                    state="running",
+                    parent="pre-upgrade-rhel94",
+                    is_current=True,
+                ),
+            ],
+            "a4f8c2d0-1b3e-4e9a-9c71-001122334402": [
+                VmSnapshotInfo(
+                    name="pg16-baseline",
+                    description="Snapshot disque avant migration schéma PostgreSQL",
+                    created_at="2026-12-21T03:00:00+00:00",
+                    state="disk-snapshot",
+                    parent=None,
+                    is_current=True,
+                ),
+            ],
         }
 
         self.containers: dict[str, ContainerInfo] = {
@@ -426,6 +458,97 @@ class MockInfrastructureState:
                 ),
             ],
         )
+
+    def _find_vm(self, vm_id: str) -> VmInfo | None:
+        if vm_id in self.vms:
+            return self.vms[vm_id]
+        for candidate in self.vms.values():
+            if candidate.name == vm_id:
+                return candidate
+        return None
+
+    def list_vm_snapshots(self, vm_id: str) -> tuple[VmInfo, list[VmSnapshotInfo]]:
+        vm = self._find_vm(vm_id)
+        if not vm:
+            raise KeyError(vm_id)
+        return vm, list(self.vm_snapshots.get(vm.id, []))
+
+    def create_vm_snapshot(
+        self,
+        vm_id: str,
+        name: str,
+        description: str = "",
+        disk_only: bool = False,
+    ) -> tuple[VmInfo, VmSnapshotInfo]:
+        vm = self._find_vm(vm_id)
+        if not vm:
+            raise KeyError(vm_id)
+        snaps = self.vm_snapshots.setdefault(vm.id, [])
+        if any(s.name == name for s in snaps):
+            raise ValueError(f"Un snapshot nommé '{name}' existe déjà sur la VM {vm.name}.")
+        parent_name = next((s.name for s in snaps if s.is_current), snaps[-1].name if snaps else None)
+        for s in snaps:
+            s.is_current = False
+        snap = VmSnapshotInfo(
+            name=name,
+            description=description.strip(),
+            created_at=datetime.now(timezone.utc).isoformat(),
+            state="disk-snapshot" if disk_only else vm.raw_state,
+            parent=parent_name,
+            is_current=True,
+        )
+        snaps.append(snap)
+        return vm, snap
+
+    def revert_vm_snapshot(self, vm_id: str, snap_name: str) -> VmInfo:
+        vm = self._find_vm(vm_id)
+        if not vm:
+            raise KeyError(vm_id)
+        snaps = self.vm_snapshots.get(vm.id, [])
+        target = next((s for s in snaps if s.name == snap_name), None)
+        if target is None:
+            raise LookupError(snap_name)
+        for s in snaps:
+            s.is_current = s.name == snap_name
+        if target.state == "shutoff":
+            vm.status = "DOWN"
+            vm.raw_state = "shutoff"
+            vm.cpu_percent = 0.0
+            vm.memory_used_mb = 0
+        elif target.state == "running":
+            vm.status = "UP"
+            vm.raw_state = "running"
+            if vm.memory_used_mb == 0:
+                vm.memory_used_mb = int(vm.memory_mb * 0.45)
+        return vm
+
+    def delete_vm_snapshot(self, vm_id: str, snap_name: str, delete_children: bool = False) -> VmInfo:
+        vm = self._find_vm(vm_id)
+        if not vm:
+            raise KeyError(vm_id)
+        snaps = self.vm_snapshots.get(vm.id, [])
+        target = next((s for s in snaps if s.name == snap_name), None)
+        if target is None:
+            raise LookupError(snap_name)
+        to_remove = {snap_name}
+        if delete_children:
+            changed = True
+            while changed:
+                changed = False
+                for s in snaps:
+                    if s.parent in to_remove and s.name not in to_remove:
+                        to_remove.add(s.name)
+                        changed = True
+        else:
+            for s in snaps:
+                if s.parent == snap_name:
+                    s.parent = target.parent
+        remaining = [s for s in snaps if s.name not in to_remove]
+        if target.is_current and remaining:
+            fallback = next((s for s in remaining if s.name == target.parent), remaining[-1])
+            fallback.is_current = True
+        self.vm_snapshots[vm.id] = remaining
+        return vm
 
     def perform_vm_action(self, vm_id: str, action: str) -> VmInfo:
         vm = self.vms.get(vm_id)

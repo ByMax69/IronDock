@@ -66,13 +66,25 @@ PORT=8080 IRONDOCK_ADMIN_PASSWORD='MonMotDePasseFort!' docker compose up -d
    *(Conserver les guillemets simples `'...'` autour du hash dans `.env` afin que Docker Compose n'interprète pas les `$`.)*
 2. Pour un déploiement isolé avec proxy filtrant Docker (`docker-socket-proxy`), utiliser `deploy/docker-compose.hardened.yml`.
 
-### 2.3. Disques RAM (`tmpfs`) et Copier-coller Console VM
+### 2.3. Disques RAM (`tmpfs`), Copier-coller Console VM (VNC/SPICE/Série), Box UPnP & Mode RAM anti-usure
 - **Disques RAM (`tmpfs`)** : IronDock crée et démonte les volumes RAM exclusivement sous `/mnt/irondock-tmpfs` (propagation `rshared` pour que le montage soit visible sur l'hôte) et refuse toute taille dépassant 70% de la RAM disponible. Cette action est réservée au rôle **`admin`** et nécessite la capacité `CAP_SYS_ADMIN` (déjà incluse dans `docker-compose.yml`).
-- **Copier-coller Hôte ↔ VM** :
+- **Copier-coller Hôte ↔ VM (VNC, SPICE et Série)** :
   - Activable/désactivable directement dans la barre d'outils de la console (`Presse-papiers ON/OFF`).
-  - Sur **VNC**, le bouton **« Coller hôte »** utilise à la fois le presse-papiers RFB (`clipboardPasteFrom`) et la frappe clavier synthétique (fonctionne même sans `qemu-guest-agent` ou en console TTY/GRUB).
-  - En accès **HTTP local** (sans HTTPS), les navigateurs restreignent parfois `navigator.clipboard.readText()` : utilisez alors le bouton **« Zone collage »** (`Ctrl+V` dans le champ puis *Envoyer vers la VM*).
+  - Sur **VNC** et **SPICE**, le bouton **« Coller »** envoie le texte vers la VM par injection clavier synthétique (et synchronisation RFB sur VNC) : fonctionne même sans `qemu-guest-agent` ou sur console HAOS/TTY/GRUB.
+  - En accès **HTTP local** ou sur **iOS**, utilisez le bouton **« Zone collage »** (`Ctrl+V` dans le champ puis *Envoyer vers la VM*).
   - Sur **Console Série**, utilisez `Ctrl+Shift+C` / `Ctrl+Shift+V` ou les boutons Copier/Coller.
+- **Box Internet UPnP IGD & Comparaison de graphiques** :
+  - IronDock découvre automatiquement la box Internet sur le réseau local via SSDP (`InternetGatewayDevice:1/2` → `WANCommonInterfaceConfig:1`, comme Home Assistant) lorsque le conteneur tourne en `network_mode: host`.
+  - Si vous utilisez un réseau Docker bridge ou si la découverte multicast est filtrée, renseignez l'URL XML locale de la box dans **Paramètres → Télémétrie, RAM & UPnP** (ex. `http://192.168.1.1:49152/gatedesc.xml`). Seules les adresses LAN privées sont acceptées (protection anti-SSRF).
+  - La bande passante de la box est historisée au même titre que les interfaces hôte (`upnp_box`) et peut être superposée au trafic serveur via le bouton **« Comparer »** ou **« Comparer Box vs Serveur »** sur le Dashboard.
+- **Rétention configurable & Mode RAM anti-usure SSD** :
+  - Dans **Paramètres → Télémétrie, RAM & UPnP**, choisissez la période de rétention (`1h` à `7 jours` / `168h`) et la politique d'écriture disque :
+    - **Mode RAM uniquement** (`METRICS_FLUSH_INTERVAL_MINUTES=0`) : aucune écriture disque périodique (zéro usure SSD/SD).
+    - **Écriture différée** (`60` min, `6h`, `1 fois/jour`, etc.) : les points restent en RAM et ne sont écrits qu'à la cadence choisie (plus optionnellement à l'arrêt propre du conteneur).
+    - Bouton **« Sauvegarder sur disque maintenant »** pour un flush manuel immédiat.
+- **Snapshots VM (libvirt / QEMU / KVM)** :
+  - Depuis l'onglet **Machines Virtuelles**, cliquez sur **Snapshots** pour lister, créer, restaurer ou supprimer les snapshots d'une VM.
+  - Les snapshots internes complets (RAM + disque) requièrent des disques au format `qcow2`. Pour les VMs **UEFI/OVMF** (ex. Home Assistant OS) ou disques non-internes, cochez **« Disque uniquement (`--disk-only`) »**.
 
 ### 2.3. Démarrage en mode Démonstration (sans KVM/Docker/SMART)
 Idéal pour tester l'UX, les graphiques, les alertes SMART et les consoles interactives simulées sur n'importe quelle machine :
@@ -147,6 +159,11 @@ docker buildx build \
 | `SMART_ENABLED` | `true` | Active/désactive la collecte `smartctl`. |
 | `SMART_CACHE_TTL_SECONDS` | `60` | Durée du cache SMART en secondes. |
 | `TELEMETRY_INTERVAL_SECONDS` | `2` | Intervalle de rafraîchissement des métriques temps réel. |
+| `NETWORK_RETENTION_HOURS` | `24` | Durée de rétention de l'historique réseau (`1` à `168` heures). Modifiable à chaud dans l'UI *Paramètres*. |
+| `METRICS_FLUSH_INTERVAL_MINUTES` | `60` | Fréquence d'écriture RAM → disque (`0` = RAM uniquement, `60` = horaire, `1440` = 1 fois/jour). Modifiable dans l'UI. |
+| `METRICS_FLUSH_ON_SHUTDOWN` | `true` | Écrit l'historique RAM sur disque à l'arrêt propre (ignoré en mode RAM uniquement). |
+| `UPNP_ENABLED` | `true` | Active la collecte de bande passante WAN de la box Internet via UPnP IGD. |
+| `UPNP_LOCATION_URL` | *(vide)* | URL XML optionnelle du routeur UPnP (si la découverte SSDP automatique ne passe pas). |
 | `VNC_HOST_OVERRIDE` | *(vide)* | Permet de rediriger `127.0.0.1` des VMs VNC (ex. `host.docker.internal` ou IP du bridge hôte). |
 
 ---

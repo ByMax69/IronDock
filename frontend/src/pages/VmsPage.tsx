@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Camera,
   Monitor,
   Play,
   Power,
@@ -17,9 +18,10 @@ import type { VmInfo } from "../types";
 
 interface VmsPageProps {
   onOpenConsole: (vm: VmInfo) => void;
+  onOpenSnapshots: (vm: VmInfo) => void;
 }
 
-export const VmsPage: React.FC<VmsPageProps> = ({ onOpenConsole }) => {
+export const VmsPage: React.FC<VmsPageProps> = ({ onOpenConsole, onOpenSnapshots }) => {
   const { vms, triggerRefresh } = useRealtime();
   const { canOperate } = useAuth();
   const [query, setQuery] = useState("");
@@ -142,6 +144,13 @@ export const VmsPage: React.FC<VmsPageProps> = ({ onOpenConsole }) => {
                 >
                   <Terminal className="h-3.5 w-3.5" />
                   Console
+                </button>
+                <button
+                  onClick={() => onOpenSnapshots(vm)}
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-600 px-2.5 py-1.5 font-medium text-slate-700 dark:text-slate-200"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  Snapshots
                 </button>
                 {vm.status !== "UP" ? (
                   <button
@@ -266,6 +275,14 @@ export const VmsPage: React.FC<VmsPageProps> = ({ onOpenConsole }) => {
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        onClick={() => onOpenSnapshots(vm)}
+                        title="Gérer les snapshots de la VM (créer, restaurer, supprimer)"
+                        className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-600 px-2 py-1 font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        Snapshots
+                      </button>
                       {vm.status !== "UP" ? (
                         <button
                           onClick={() => runAction(vm, "start")}

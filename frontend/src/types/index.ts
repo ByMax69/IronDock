@@ -122,7 +122,8 @@ export interface NetworkSample {
 
 export interface NetworkInterfaceStats {
   name: string;
-  kind?: "physical" | "bridge" | "docker" | "kvm" | "containers" | "other";
+  display_name?: string | null;
+  kind?: "physical" | "bridge" | "docker" | "kvm" | "containers" | "wan" | "other";
   master?: string | null;
   is_up: boolean;
   speed_mbps: number | null;
@@ -133,17 +134,33 @@ export interface NetworkInterfaceStats {
   history: NetworkSample[];
 }
 
+export interface UpnpBoxStatus {
+  enabled: boolean;
+  available: boolean;
+  friendly_name?: string | null;
+  location_url?: string | null;
+  link_status?: string | null;
+  max_downstream_mbps?: number | null;
+  max_upstream_mbps?: number | null;
+  rx_bytes_per_sec: number;
+  tx_bytes_per_sec: number;
+  rx_total_bytes: number;
+  tx_total_bytes: number;
+  message?: string | null;
+}
+
 export interface NetworkSnapshot {
   collected_at: string;
   total_rx_bytes_per_sec: number;
   total_tx_bytes_per_sec: number;
   containers_rx_bytes_per_sec?: number;
   containers_tx_bytes_per_sec?: number;
+  upnp_box?: UpnpBoxStatus | null;
   total_history: NetworkSample[];
   interfaces: NetworkInterfaceStats[];
 }
 
-export type NetworkWindow = "live" | "1h" | "6h" | "24h";
+export type NetworkWindow = "live" | "1h" | "6h" | "24h" | "48h" | "7d";
 
 export interface NetworkHistoryPoint {
   timestamp: string;
@@ -166,8 +183,31 @@ export interface NetworkHistoryResponse {
   window: NetworkWindow;
   interface: string;
   granularity_seconds: number;
+  retention_hours?: number;
   points: NetworkHistoryPoint[];
   summary: NetworkHistorySummary;
+}
+
+export interface TelemetrySettings {
+  retention_hours: number;
+  ram_only: boolean;
+  flush_interval_minutes: number;
+  flush_on_shutdown: boolean;
+  upnp_enabled: boolean;
+  upnp_location_url: string;
+  last_disk_flush_at?: string | null;
+  ram_points_count: number;
+  dirty: boolean;
+  upnp_status?: UpnpBoxStatus | null;
+}
+
+export interface TelemetrySettingsUpdate {
+  retention_hours: number;
+  ram_only: boolean;
+  flush_interval_minutes: number;
+  flush_on_shutdown: boolean;
+  upnp_enabled: boolean;
+  upnp_location_url: string;
 }
 
 export interface ResourceCounters {
@@ -359,6 +399,34 @@ export interface VmListResponse {
   libvirt_uri: string;
   message?: string | null;
   items: VmInfo[];
+}
+
+export interface VmSnapshotInfo {
+  name: string;
+  description: string;
+  created_at: string;
+  state: string;
+  parent?: string | null;
+  is_current: boolean;
+}
+
+export interface VmSnapshotListResponse {
+  vm_id: string;
+  vm_name: string;
+  items: VmSnapshotInfo[];
+}
+
+export interface VmSnapshotCreateRequest {
+  name: string;
+  description: string;
+  disk_only: boolean;
+}
+
+export interface VmSnapshotActionResponse {
+  status: string;
+  vm_id: string;
+  snapshot_name: string;
+  message: string;
 }
 
 export interface ContainerPort {

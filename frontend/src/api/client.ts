@@ -16,13 +16,20 @@ import type {
   SmartSchedule,
   SmartScheduleCreate,
   SmartScheduleListResponse,
+  TelemetrySettings,
+  TelemetrySettingsUpdate,
   TmpfsCreateRequest,
   TmpfsListResponse,
   TmpfsMountInfo,
+  UpnpBoxStatus,
   UserProfile,
   VmConsoleInfo,
   VmInfo,
   VmListResponse,
+  VmSnapshotActionResponse,
+  VmSnapshotCreateRequest,
+  VmSnapshotInfo,
+  VmSnapshotListResponse,
 } from "../types";
 
 const TOKEN_STORAGE_KEY = "irondock_access_token";
@@ -110,6 +117,16 @@ export const api = {
     request<NetworkHistoryResponse>(
       `/api/v1/host/network/history?window=${encodeURIComponent(window)}&interface=${encodeURIComponent(iface)}`
     ),
+  getTelemetrySettings: () => request<TelemetrySettings>("/api/v1/host/telemetry/settings"),
+  updateTelemetrySettings: (payload: TelemetrySettingsUpdate) =>
+    request<TelemetrySettings>("/api/v1/host/telemetry/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  flushTelemetryNow: () =>
+    request<TelemetrySettings>("/api/v1/host/telemetry/flush", { method: "POST" }),
+  discoverUpnpBox: () =>
+    request<UpnpBoxStatus>("/api/v1/host/upnp/discover", { method: "POST" }),
   getSmart: () => request<SmartResponse>("/api/v1/host/smart"),
   refreshSmart: () => request<SmartResponse>("/api/v1/host/smart/refresh", { method: "POST" }),
 
@@ -152,6 +169,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ action }),
     }),
+  listVmSnapshots: (vmId: string) =>
+    request<VmSnapshotListResponse>(`/api/v1/vms/${encodeURIComponent(vmId)}/snapshots`),
+  createVmSnapshot: (vmId: string, payload: VmSnapshotCreateRequest) =>
+    request<VmSnapshotInfo>(`/api/v1/vms/${encodeURIComponent(vmId)}/snapshots`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  revertVmSnapshot: (vmId: string, snapName: string) =>
+    request<VmSnapshotActionResponse>(
+      `/api/v1/vms/${encodeURIComponent(vmId)}/snapshots/${encodeURIComponent(snapName)}/revert`,
+      { method: "POST" }
+    ),
+  deleteVmSnapshot: (vmId: string, snapName: string, deleteChildren = false) =>
+    request<VmSnapshotActionResponse>(
+      `/api/v1/vms/${encodeURIComponent(vmId)}/snapshots/${encodeURIComponent(snapName)}?delete_children=${deleteChildren ? "true" : "false"}`,
+      { method: "DELETE" }
+    ),
 
   listContainers: () => request<ContainerListResponse>("/api/v1/containers"),
   containerAction: (containerId: string, action: "start" | "stop" | "restart") =>

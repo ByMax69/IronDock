@@ -146,7 +146,8 @@ class NetworkSample(BaseModel):
 
 class NetworkInterfaceStats(BaseModel):
     name: str
-    kind: Literal["physical", "bridge", "docker", "kvm", "containers", "other"] = "other"
+    display_name: str | None = None
+    kind: Literal["physical", "bridge", "docker", "kvm", "containers", "wan", "other"] = "other"
     master: str | None = None
     is_up: bool
     speed_mbps: int | None = None
@@ -157,12 +158,28 @@ class NetworkInterfaceStats(BaseModel):
     history: list[NetworkSample] = Field(default_factory=list)
 
 
+class UpnpBoxStatus(BaseModel):
+    enabled: bool = True
+    available: bool = False
+    friendly_name: str | None = None
+    location_url: str | None = None
+    link_status: str | None = None
+    max_downstream_mbps: int | None = None
+    max_upstream_mbps: int | None = None
+    rx_bytes_per_sec: float = 0.0
+    tx_bytes_per_sec: float = 0.0
+    rx_total_bytes: int = 0
+    tx_total_bytes: int = 0
+    message: str | None = None
+
+
 class NetworkSnapshot(BaseModel):
     collected_at: str
     total_rx_bytes_per_sec: float
     total_tx_bytes_per_sec: float
     containers_rx_bytes_per_sec: float = 0.0
     containers_tx_bytes_per_sec: float = 0.0
+    upnp_box: UpnpBoxStatus | None = None
     total_history: list[NetworkSample] = Field(default_factory=list)
     interfaces: list[NetworkInterfaceStats] = Field(default_factory=list)
 
@@ -184,12 +201,38 @@ class NetworkHistorySummary(BaseModel):
     total_tx_bytes: int = 0
 
 
+NetworkHistoryWindow = Literal["live", "1h", "6h", "24h", "48h", "7d"]
+
+
 class NetworkHistoryResponse(BaseModel):
-    window: Literal["live", "1h", "6h", "24h"]
+    window: NetworkHistoryWindow
     interface: str
     granularity_seconds: int
+    retention_hours: int = 24
     points: list[NetworkHistoryPoint] = Field(default_factory=list)
     summary: NetworkHistorySummary = Field(default_factory=NetworkHistorySummary)
+
+
+class TelemetrySettingsResponse(BaseModel):
+    retention_hours: int = 24
+    ram_only: bool = False
+    flush_interval_minutes: int = 60
+    flush_on_shutdown: bool = True
+    upnp_enabled: bool = True
+    upnp_location_url: str = ""
+    last_disk_flush_at: str | None = None
+    ram_points_count: int = 0
+    dirty: bool = False
+    upnp_status: UpnpBoxStatus | None = None
+
+
+class TelemetrySettingsUpdate(BaseModel):
+    retention_hours: int = Field(default=24, ge=1, le=168)
+    ram_only: bool = False
+    flush_interval_minutes: int = Field(default=60, ge=0, le=10080)
+    flush_on_shutdown: bool = True
+    upnp_enabled: bool = True
+    upnp_location_url: str = ""
 
 
 class ResourceCounters(BaseModel):
@@ -408,6 +451,34 @@ class VmConsoleInfoResponse(BaseModel):
     vnc_ws_path: str
     spice_ws_path: str
     serial_ws_path: str
+
+
+class VmSnapshotInfo(BaseModel):
+    name: str
+    description: str = ""
+    created_at: str
+    state: str = "unknown"
+    parent: str | None = None
+    is_current: bool = False
+
+
+class VmSnapshotListResponse(BaseModel):
+    vm_id: str
+    vm_name: str
+    items: list[VmSnapshotInfo] = Field(default_factory=list)
+
+
+class VmSnapshotCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+    description: str = Field(default="", max_length=256)
+    disk_only: bool = False
+
+
+class VmSnapshotActionResponse(BaseModel):
+    status: str
+    vm_id: str
+    snapshot_name: str
+    message: str
 
 
 # --- Docker Containers ---

@@ -17,12 +17,14 @@ from app.services.smart_scheduler import SmartSchedulerService
 from app.services.smart_service import SmartService
 from app.services.telemetry_hub import TelemetryHub
 from app.services.tmpfs_service import TmpfsService
+from app.services.upnp_service import UpnpBoxService
 
 
 @dataclass
 class ServiceContainer:
     settings: Settings
     mock_state: MockInfrastructureState | None
+    upnp_service: UpnpBoxService
     host_service: HostMetricsService
     fstab_service: FstabMountService
     smart_service: SmartService
@@ -36,7 +38,8 @@ class ServiceContainer:
 
 def build_services(settings: Settings) -> ServiceContainer:
     mock_state = MockInfrastructureState(history_points=settings.network_history_points) if settings.mock_mode else None
-    host_service = HostMetricsService(settings, mock_state)
+    upnp_service = UpnpBoxService(settings)
+    host_service = HostMetricsService(settings, mock_state, upnp_service)
     fstab_service = FstabMountService(settings)
     smart_service = SmartService(settings, mock_state)
     smart_scheduler = SmartSchedulerService(settings, smart_service)
@@ -55,6 +58,7 @@ def build_services(settings: Settings) -> ServiceContainer:
     return ServiceContainer(
         settings=settings,
         mock_state=mock_state,
+        upnp_service=upnp_service,
         host_service=host_service,
         fstab_service=fstab_service,
         smart_service=smart_service,

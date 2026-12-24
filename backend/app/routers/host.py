@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Literal
-
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.core.audit import record_audit_event
 from app.core.security import AuthenticatedUser, extract_client_ip, require_role
@@ -15,6 +13,7 @@ from app.models.schemas import (
     HealthResponse,
     HostSummary,
     NetworkHistoryResponse,
+    NetworkHistoryWindow,
     NetworkSnapshot,
     ResourceCounters,
     SmartResponse,
@@ -23,9 +22,12 @@ from app.models.schemas import (
     SmartScheduleCreate,
     SmartScheduleListResponse,
     SmartScheduleUpdate,
+    TelemetrySettingsResponse,
+    TelemetrySettingsUpdate,
     TmpfsCreateRequest,
     TmpfsListResponse,
     TmpfsMountInfo,
+    UpnpBoxStatus,
 )
 from app.services.container import ServiceContainer, get_services
 
@@ -81,12 +83,79 @@ async def get_host_network(
 
 @router.get("/host/network/history", response_model=NetworkHistoryResponse)
 async def get_host_network_history(
-    window: Literal["live", "1h", "6h", "24h"] = Query(default="24h"),
+    window: NetworkHistoryWindow = Query(default="24h"),
     interface: str = Query(default="all"),
     _user: AuthenticatedUser = Depends(require_role("viewer")),
     services: ServiceContainer = Depends(get_services),
 ) -> NetworkHistoryResponse:
     return await asyncio.to_thread(services.host_service.get_network_history, window, interface)
+
+
+@router.get("/host/telemetry/settings", response_model=TelemetrySettingsResponse)
+async def get_telemetry_settings(
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> TelemetrySettingsResponse:
+    return services.host_service.get_telemetry_settings()
+
+
+@router.put("/host/telemetry/settings", response_model=TelemetrySettingsResponse)
+async def update_telemetry_settings(
+    body: TelemetrySettingsUpdate,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("admin")),
+    services: ServiceContainer = Depends(get_services),
+) -> TelemetrySettingsResponse:
+    try:
+        res = await asyncio.to_thread(services.host_service.update_telemetry_settings, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="telemetry.settings.update",
+        target=f"retention={res.retention_hours}h ram_only={res.ram_only} flush={res.flush_interval_minutes}m upnp={res.upnp_enabled}",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    return res
+
+
+@router.post("/host/telemetry/flush", response_model=TelemetrySettingsResponse)
+async def flush_telemetry_now(
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> TelemetrySettingsResponse:
+    res = await asyncio.to_thread(services.host_service.flush_history_now)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="telemetry.history.flush",
+        target="bandwidth_history",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    return res
+
+
+@router.post("/host/upnp/discover", response_model=UpnpBoxStatus)
+async def discover_upnp_box(
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> UpnpBoxStatus:
+    status = await asyncio.to_thread(services.upnp_service.discover_sync, True)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="upnp.discover",
+        target=status.friendly_name or status.location_url or "ssdp",
+        outcome="success" if status.available else "unavailable",
+        client_ip=extract_client_ip(request),
+    )
+    await services.telemetry_hub.broadcast_now(force_inventory=False)
+    return status
 
 
 @router.get("/host/mounts", response_model=FstabMountsResponse)

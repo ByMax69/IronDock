@@ -19,6 +19,7 @@ import {
 import { ContainerLogsDrawer } from "./components/ContainerLogsDrawer";
 import { GlobalSearchModal } from "./components/GlobalSearchModal";
 import { VmConsoleDrawer } from "./components/VmConsoleDrawer";
+import { VmSnapshotsDrawer } from "./components/VmSnapshotsDrawer";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { RealtimeProvider, useRealtime } from "./context/RealtimeContext";
 import { ContainersPage } from "./pages/ContainersPage";
@@ -46,6 +47,7 @@ const Shell: React.FC = () => {
   const [darkMode, setDarkMode] = useState<boolean>(() => localStorage.getItem("irondock_theme") === "dark");
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeConsoleVm, setActiveConsoleVm] = useState<VmInfo | null>(null);
+  const [activeSnapshotsVm, setActiveSnapshotsVm] = useState<VmInfo | null>(null);
   const [activeLogsContainer, setActiveLogsContainer] = useState<ContainerInfo | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
@@ -115,7 +117,7 @@ const Shell: React.FC = () => {
     },
     { id: "storage", label: "Stockage & SMART", shortLabel: "Disques", icon: <HardDrive className="h-4 w-4" /> },
     ...(user.role === "admin"
-      ? [{ id: "settings" as NavTab, label: "Authentification", shortLabel: "Auth", icon: <Settings className="h-4 w-4" /> }]
+      ? [{ id: "settings" as NavTab, label: "Paramètres", shortLabel: "Réglages", icon: <Settings className="h-4 w-4" /> }]
       : []),
   ];
 
@@ -326,7 +328,12 @@ const Shell: React.FC = () => {
 
         <main className="flex-1 overflow-y-auto p-3 sm:p-5 pb-20 lg:pb-5">
           {tab === "dashboard" && <DashboardPage onNavigate={selectTab} />}
-          {tab === "vms" && <VmsPage onOpenConsole={(vm) => setActiveConsoleVm(vm)} />}
+          {tab === "vms" && (
+            <VmsPage
+              onOpenConsole={(vm) => setActiveConsoleVm(vm)}
+              onOpenSnapshots={(vm) => setActiveSnapshotsVm(vm)}
+            />
+          )}
           {tab === "containers" && <ContainersPage onOpenLogs={(c) => setActiveLogsContainer(c)} />}
           {tab === "storage" && <StoragePage />}
           {tab === "settings" && user.role === "admin" && <SettingsPage />}
@@ -377,6 +384,7 @@ const Shell: React.FC = () => {
       />
 
       <VmConsoleDrawer vm={activeConsoleVm} onClose={() => setActiveConsoleVm(null)} />
+      <VmSnapshotsDrawer vm={activeSnapshotsVm} onClose={() => setActiveSnapshotsVm(null)} />
       <ContainerLogsDrawer container={activeLogsContainer} onClose={() => setActiveLogsContainer(null)} />
     </div>
   );

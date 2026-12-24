@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from app.core.security import hash_password, verify_password
 from app.services.fstab_service import parse_fstab_text, parse_proc_mounts_text
-from app.services.libvirt_service import parse_domain_console_xml
+from app.services.libvirt_service import build_snapshot_xml, parse_domain_console_xml, parse_snapshot_xml
 from app.services.smart_service import parse_smartctl_payload
+from app.services.upnp_service import is_safe_lan_url, parse_upnp_device_xml
 
 
 def test_password_hash_and_verify() -> None:
@@ -185,3 +186,94 @@ def test_network_collector_includes_br0_and_container_veth(tmp_path) -> None:
     # Total includes BOTH br0/host AND Docker containers without double-counting enp1s0!
     assert snap.total_rx_bytes_per_sec > 6_000_000
     assert snap.total_rx_bytes_per_sec < 8_000_000
+
+
+def test_upnp_device_xml_parser_and_ssrf_guard() -> None:
+    sample_xml = """<?xml version="1.0"?>
+    <root xmlns="urn:schemas-upnp-org:device-1-0">
+      <device>
+        <friendlyName>Freebox Server Ultra</friendlyName>
+        <deviceList>
+          <device>
+            <serviceList>
+              <service>
+                <serviceType>urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1</serviceType>
+                <controlURL>/upnp/control/WANCommonIFC1</controlURL>
+              </service>
+            </serviceList>
+          </device>
+        </deviceList>
+      </device>
+    </root>"""
+    ep = parse_upnp_device_xml("http://192.168.1.254:5678/desc.xml", sample_xml)
+    assert ep is not None
+    assert ep.friendly_name == "Freebox Server Ultra"
+    assert ep.control_url == "http://192.168.1.254:5678/upnp/control/WANCommonIFC1"
+
+    # Anti-SSRF guard: allow private LAN / local router hostnames, reject public IPs & cloud metadata
+    assert is_safe_lan_url("http://192.168.1.1:49152/gatedesc.xml") is True
+    assert is_safe_lan_url("http://mafreebox.freebox.fr/desc.xml") is True
+    assert is_safe_lan_url("http://8.8.8.8/desc.xml") is False
+    assert is_safe_lan_url("https://example.com/desc.xml") is False
+    assert is_safe_lan_url("file:///etc/shadow") is False
+
+
+def test_ram_only_and_delayed_disk_flush(tmp_path) -> None:
+    from app.core.config import Settings
+    from app.models.schemas import TelemetrySettingsUpdate
+    from app.services.host_service import HostMetricsService
+
+    settings = Settings(
+        mock_mode=False,
+        irondock_env="test",
+        data_dir=str(tmp_path / "data"),
+        metrics_flush_interval_minutes=0,  # RAM-only by default
+        upnp_enabled=False,
+    )
+    svc = HostMetricsService(settings)
+    svc._record_24h_sample("all", 1000.0, 500.0)
+    svc._dirty = True
+    # Automatic or shutdown persist MUST NOT write in RAM-only mode
+    assert svc._persist_24h_history(force=False) is False
+    assert svc._persist_24h_history(force=True) is False
+    assert not (tmp_path / "data" / "bandwidth_24h.json").exists()
+
+    # Manual flush writes explicitly on user demand
+    res = svc.flush_history_now()
+    assert res.last_disk_flush_at is not None
+    assert (tmp_path / "data" / "bandwidth_24h.json").exists()
+
+    # Switch to 48h retention & 120m delayed flush
+    updated = svc.update_telemetry_settings(
+        TelemetrySettingsUpdate(
+            retention_hours=48,
+            ram_only=False,
+            flush_interval_minutes=120,
+            flush_on_shutdown=True,
+            upnp_enabled=False,
+            upnp_location_url="",
+        )
+    )
+    assert updated.retention_hours == 48
+    assert updated.ram_only is False
+    assert updated.flush_interval_minutes == 120
+    assert svc._history_24h["all"].maxlen == 48 * 60
+
+
+def test_snapshot_xml_build_and_parse() -> None:
+    xml_doc = build_snapshot_xml("snap-before-update", "Test <tag> & notes")
+    assert "&lt;tag&gt;" in xml_doc and "&amp;" in xml_doc
+
+    libvirt_xml = """<domainsnapshot>
+      <name>snap-01</name>
+      <description>Avant upgrade Debian</description>
+      <state>running</state>
+      <creationTime>1734950400</creationTime>
+      <parent><name>snap-base</name></parent>
+    </domainsnapshot>"""
+    parsed = parse_snapshot_xml(libvirt_xml, is_current=True)
+    assert parsed.name == "snap-01"
+    assert parsed.description == "Avant upgrade Debian"
+    assert parsed.state == "running"
+    assert parsed.parent == "snap-base"
+    assert parsed.is_current is True

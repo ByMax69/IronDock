@@ -26,12 +26,17 @@ from app.models.schemas import (
     NetworkHistoryPoint,
     NetworkHistoryResponse,
     NetworkHistorySummary,
+    NetworkHistoryWindow,
     NetworkInterfaceStats,
     NetworkSample,
     NetworkSnapshot,
     ResourceCounters,
+    TelemetrySettingsResponse,
+    TelemetrySettingsUpdate,
+    UpnpBoxStatus,
 )
 from app.services.mock_provider import MockInfrastructureState
+from app.services.upnp_service import UpnpBoxService
 
 logger = logging.getLogger("irondock.host")
 
@@ -84,23 +89,45 @@ class _MinuteBucket:
 
 
 class HostMetricsService:
-    """Collects Linux host telemetry with 24h per-minute persisted bandwidth history."""
+    """Collects Linux host telemetry with configurable rolling bandwidth history, RAM-only / delayed flush, and UPnP box WAN."""
 
-    def __init__(self, settings: Settings, mock_state: MockInfrastructureState | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        mock_state: MockInfrastructureState | None = None,
+        upnp_service: UpnpBoxService | None = None,
+    ) -> None:
         self.settings = settings
         self.mock_state = mock_state
+        self.upnp_service = upnp_service or UpnpBoxService(settings)
         self._last_net_ts: float | None = None
         self._last_net_counters: dict[str, tuple[int, int]] = {}
         self._history: dict[str, deque[NetworkSample]] = {
             "all": deque(maxlen=settings.network_history_points)
         }
-        # 24h rolling per-minute history (up to 1440 points per interface)
+
+        # Runtime configurable telemetry retention & disk flush policy
+        self.retention_hours: int = max(1, min(168, settings.network_retention_hours))
+        self.flush_interval_minutes: int = max(0, min(10080, settings.metrics_flush_interval_minutes))
+        self.ram_only: bool = self.flush_interval_minutes == 0
+        self.flush_on_shutdown: bool = settings.metrics_flush_on_shutdown
+        self.upnp_enabled: bool = settings.upnp_enabled
+        self.upnp_location_url: str = settings.upnp_location_url.strip()
+
+        self._settings_file = Path(settings.data_dir) / "telemetry_settings.json"
+        self._history_file = Path(settings.data_dir) / "bandwidth_24h.json"
+        self._last_disk_flush_at: str | None = None
+        self._dirty: bool = False
+        self._last_persist_ts = time.monotonic()
+
+        self._load_telemetry_settings()
+        self._max_history_minutes = self.retention_hours * 60
+
+        # Rolling per-minute history (default 24h = 1440 points, up to 7d = 10080 points per interface)
         self._history_24h: dict[str, deque[NetworkHistoryPoint]] = {
-            "all": deque(maxlen=settings.network_24h_minutes)
+            "all": deque(maxlen=self._max_history_minutes)
         }
         self._current_buckets: dict[str, _MinuteBucket] = {}
-        self._history_file = Path(settings.data_dir) / "bandwidth_24h.json"
-        self._last_persist_ts = time.monotonic()
 
         if settings.mock_mode:
             self._seed_mock_24h_history()
@@ -112,13 +139,110 @@ class HostMetricsService:
         except Exception:
             pass
 
+    def _load_telemetry_settings(self) -> None:
+        if self.settings.irondock_env == "test" or not self._settings_file.exists():
+            return
+        try:
+            raw = json.loads(self._settings_file.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return
+            if isinstance(raw.get("retention_hours"), int):
+                self.retention_hours = max(1, min(168, raw["retention_hours"]))
+            if isinstance(raw.get("flush_interval_minutes"), int):
+                self.flush_interval_minutes = max(0, min(10080, raw["flush_interval_minutes"]))
+            if isinstance(raw.get("ram_only"), bool):
+                self.ram_only = raw["ram_only"]
+                if self.ram_only:
+                    self.flush_interval_minutes = 0
+            else:
+                self.ram_only = self.flush_interval_minutes == 0
+            if isinstance(raw.get("flush_on_shutdown"), bool):
+                self.flush_on_shutdown = raw["flush_on_shutdown"]
+            if isinstance(raw.get("upnp_enabled"), bool):
+                self.upnp_enabled = raw["upnp_enabled"]
+            if isinstance(raw.get("upnp_location_url"), str):
+                self.upnp_location_url = raw["upnp_location_url"].strip()
+            try:
+                self.upnp_service.configure(
+                    enabled=self.upnp_enabled,
+                    location_url=self.upnp_location_url,
+                )
+            except ValueError:
+                self.upnp_location_url = ""
+                self.upnp_service.configure(enabled=self.upnp_enabled, location_url="")
+        except Exception as exc:
+            logger.warning("Could not load telemetry settings: %s", exc)
+
+    def _save_telemetry_settings(self) -> None:
+        if self.settings.irondock_env == "test":
+            return
+        try:
+            self._settings_file.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "retention_hours": self.retention_hours,
+                "ram_only": self.ram_only,
+                "flush_interval_minutes": self.flush_interval_minutes,
+                "flush_on_shutdown": self.flush_on_shutdown,
+                "upnp_enabled": self.upnp_enabled,
+                "upnp_location_url": self.upnp_location_url,
+            }
+            tmp = self._settings_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            os.replace(tmp, self._settings_file)
+        except OSError as exc:
+            logger.debug("Skipping telemetry settings persistence: %s", exc)
+
+    def get_telemetry_settings(self) -> TelemetrySettingsResponse:
+        total_points = sum(len(dq) for dq in self._history_24h.values())
+        return TelemetrySettingsResponse(
+            retention_hours=self.retention_hours,
+            ram_only=self.ram_only,
+            flush_interval_minutes=self.flush_interval_minutes,
+            flush_on_shutdown=self.flush_on_shutdown,
+            upnp_enabled=self.upnp_enabled,
+            upnp_location_url=self.upnp_location_url,
+            last_disk_flush_at=self._last_disk_flush_at,
+            ram_points_count=total_points,
+            dirty=self._dirty,
+            upnp_status=self.upnp_service.last_status if self.upnp_service else None,
+        )
+
+    def update_telemetry_settings(self, req: TelemetrySettingsUpdate) -> TelemetrySettingsResponse:
+        clean_url = req.upnp_location_url.strip()
+        self.upnp_service.configure(enabled=req.upnp_enabled, location_url=clean_url)
+
+        self.retention_hours = max(1, min(168, req.retention_hours))
+        if req.ram_only or req.flush_interval_minutes == 0:
+            self.ram_only = True
+            self.flush_interval_minutes = 0
+        else:
+            self.ram_only = False
+            self.flush_interval_minutes = max(1, min(10080, req.flush_interval_minutes))
+        self.flush_on_shutdown = req.flush_on_shutdown
+        self.upnp_enabled = req.upnp_enabled
+        self.upnp_location_url = clean_url
+
+        # Dynamically resize existing in-memory history deques without losing collected points
+        new_max = self.retention_hours * 60
+        if new_max != self._max_history_minutes:
+            self._max_history_minutes = new_max
+            for iface, dq in list(self._history_24h.items()):
+                self._history_24h[iface] = deque(list(dq)[-new_max:], maxlen=new_max)
+
+        self._save_telemetry_settings()
+        return self.get_telemetry_settings()
+
+    def flush_history_now(self) -> TelemetrySettingsResponse:
+        self._persist_24h_history(force=True, manual=True)
+        return self.get_telemetry_settings()
+
     def _seed_mock_24h_history(self) -> None:
-        """Pre-populate 24 hours of realistic day/night bandwidth curves for demo mode."""
+        """Pre-populate realistic day/night bandwidth curves (including UPnP Box WAN) for demo mode."""
         now_min = int(time.time() // 60)
-        total_mins = min(1440, self.settings.network_24h_minutes)
-        ifaces = ("br0", "eno1", "virbr0", "docker0", "containers")
+        total_mins = min(self._max_history_minutes, max(1440, self.settings.network_24h_minutes))
+        ifaces = ("upnp_box", "br0", "eno1", "virbr0", "docker0", "containers")
         for key in ("all", *ifaces):
-            self._history_24h[key] = deque(maxlen=total_mins)
+            self._history_24h[key] = deque(maxlen=self._max_history_minutes)
 
         for offset in range(total_mins, 0, -1):
             minute_epoch = now_min - offset
@@ -139,7 +263,15 @@ class HostMetricsService:
             containers_rx = docker_rx * 1.45
             containers_tx = docker_tx * 1.42
 
+            tot_rx = br0_rx + virbr_rx + containers_rx
+            tot_tx = br0_tx + virbr_tx + containers_tx
+
+            # ISP Box UPnP WAN traffic (server + rest of home/office LAN)
+            box_rx = tot_rx * 1.42 + max(300_000.0, 5_500_000 * diurnal + random.uniform(-700_000, 1_100_000))
+            box_tx = tot_tx * 1.28 + max(150_000.0, 2_200_000 * diurnal + random.uniform(-350_000, 550_000))
+
             per_nic = {
+                "upnp_box": (box_rx, box_tx),
                 "br0": (br0_rx, br0_tx),
                 "eno1": (eno1_rx, eno1_tx),
                 "virbr0": (virbr_rx, virbr_tx),
@@ -156,8 +288,6 @@ class HostMetricsService:
                         tx_peak_bytes_per_sec=round(tx * 1.25, 1),
                     )
                 )
-            tot_rx = br0_rx + virbr_rx + containers_rx
-            tot_tx = br0_tx + virbr_tx + containers_tx
             self._history_24h["all"].append(
                 NetworkHistoryPoint(
                     timestamp=ts,
@@ -172,14 +302,16 @@ class HostMetricsService:
         if not self._history_file.exists():
             return
         try:
-            cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+            stat = self._history_file.stat()
+            self._last_disk_flush_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=self.retention_hours)
             raw = json.loads(self._history_file.read_text(encoding="utf-8"))
             if not isinstance(raw, dict):
                 return
             for iface, pts in raw.items():
                 if not isinstance(pts, list):
                     continue
-                dq: deque[NetworkHistoryPoint] = deque(maxlen=self.settings.network_24h_minutes)
+                dq: deque[NetworkHistoryPoint] = deque(maxlen=self._max_history_minutes)
                 for p in pts:
                     try:
                         pt = NetworkHistoryPoint.model_validate(p)
@@ -189,29 +321,50 @@ class HostMetricsService:
                         continue
                 self._history_24h[iface] = dq
         except Exception as exc:
-            logger.warning("Could not load 24h bandwidth history: %s", exc)
+            logger.warning("Could not load bandwidth history: %s", exc)
 
-    def _persist_24h_history(self, force: bool = False) -> None:
-        if self.settings.mock_mode:
-            return
-        now = time.monotonic()
-        if not force and (now - self._last_persist_ts) < 60.0:
-            return
-        self._last_persist_ts = now
+    def _persist_24h_history(self, force: bool = False, manual: bool = False) -> bool:
+        if not manual:
+            if self.settings.mock_mode:
+                return False
+            if self.ram_only or self.flush_interval_minutes == 0:
+                return False
+            if force and not self.flush_on_shutdown:
+                return False
+            now = time.monotonic()
+            interval_sec = max(60.0, float(self.flush_interval_minutes) * 60.0)
+            if not force:
+                if not self._dirty or (now - self._last_persist_ts) < interval_sec:
+                    return False
+
+        self._last_persist_ts = time.monotonic()
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        if self.settings.mock_mode and manual:
+            self._last_disk_flush_at = now_iso
+            self._dirty = False
+            return True
+
         try:
             self._history_file.parent.mkdir(parents=True, exist_ok=True)
             payload = {
                 iface: [p.model_dump() for p in dq]
                 for iface, dq in self._history_24h.items()
             }
-            self._history_file.write_text(json.dumps(payload), encoding="utf-8")
+            tmp = self._history_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload), encoding="utf-8")
+            os.replace(tmp, self._history_file)
+            self._last_disk_flush_at = now_iso
+            self._dirty = False
+            return True
         except OSError as exc:
-            logger.debug("Skipping 24h bandwidth persistence (%s): %s", self._history_file, exc)
+            logger.debug("Skipping bandwidth persistence (%s): %s", self._history_file, exc)
+            return False
 
     def _record_24h_sample(self, iface: str, rx_bps: float, tx_bps: float) -> None:
         now_min = int(time.time() // 60)
         if iface not in self._history_24h:
-            self._history_24h[iface] = deque(maxlen=self.settings.network_24h_minutes)
+            self._history_24h[iface] = deque(maxlen=self._max_history_minutes)
 
         bucket = self._current_buckets.get(iface)
         if bucket is None:
@@ -219,18 +372,21 @@ class HostMetricsService:
             self._current_buckets[iface] = bucket
         elif bucket.minute_epoch != now_min:
             self._history_24h[iface].append(bucket.to_point())
+            self._dirty = True
             bucket = _MinuteBucket(minute_epoch=now_min)
             self._current_buckets[iface] = bucket
         bucket.add(rx_bps, tx_bps)
 
     def get_network_history(
         self,
-        window: Literal["live", "1h", "6h", "24h"] = "24h",
+        window: NetworkHistoryWindow = "24h",
         interface: str = "all",
     ) -> NetworkHistoryResponse:
         iface = interface.strip() or "all"
         if window == "live":
-            if self.settings.mock_mode and self.mock_state:
+            if iface == "upnp_box":
+                raw_samples = list(self._history.get("upnp_box", []))
+            elif self.settings.mock_mode and self.mock_state:
                 snap = self.mock_state.get_network_snapshot()
                 raw_samples = snap.total_history if iface == "all" else next(
                     (i.history for i in snap.interfaces if i.name == iface), snap.total_history
@@ -253,17 +409,19 @@ class HostMetricsService:
                 window="live",
                 interface=iface,
                 granularity_seconds=granularity,
+                retention_hours=self.retention_hours,
                 points=points,
                 summary=self._summarize_points(points, granularity),
             )
 
-        # 1h (60 min), 6h (360 min -> 5 min buckets = 72 pts), 24h (1440 min -> 10 min buckets = 144 pts)
-        minutes_map = {"1h": 60, "6h": 360, "24h": 1440}
-        downsample_map = {"1h": 1, "6h": 5, "24h": 10}
+        # 1h (60 min -> 1 min), 6h (360 min -> 5 min), 24h (1440 min -> 10 min),
+        # 48h (2880 min -> 20 min), 7d (10080 min -> 60 min)
+        minutes_map = {"1h": 60, "6h": 360, "24h": 1440, "48h": 2880, "7d": 10080}
+        downsample_map = {"1h": 1, "6h": 5, "24h": 10, "48h": 20, "7d": 60}
         target_minutes = minutes_map[window]
         group_size = downsample_map[window]
 
-        series = list(self._history_24h.get(iface) or self._history_24h.get("all", []))
+        series = list(self._history_24h.get(iface) or ([] if iface == "upnp_box" else self._history_24h.get("all", [])))
         active_bucket = self._current_buckets.get(iface)
         if active_bucket and active_bucket.count > 0:
             series.append(active_bucket.to_point())
@@ -292,6 +450,7 @@ class HostMetricsService:
             window=window,
             interface=iface,
             granularity_seconds=granularity,
+            retention_hours=self.retention_hours,
             points=points,
             summary=self._summarize_points(sliced, 60),
         )
@@ -408,16 +567,49 @@ class HostMetricsService:
 
         return is_up, speed_mbps, kind, master
 
+    def _build_upnp_iface(self, upnp_status: UpnpBoxStatus | None, now_iso: str) -> NetworkInterfaceStats | None:
+        if not upnp_status or not upnp_status.available:
+            return None
+        if "upnp_box" not in self._history:
+            self._history["upnp_box"] = deque(maxlen=self.settings.network_history_points)
+        self._history["upnp_box"].append(
+            NetworkSample(
+                timestamp=now_iso,
+                rx_bytes_per_sec=upnp_status.rx_bytes_per_sec,
+                tx_bytes_per_sec=upnp_status.tx_bytes_per_sec,
+            )
+        )
+        self._record_24h_sample("upnp_box", upnp_status.rx_bytes_per_sec, upnp_status.tx_bytes_per_sec)
+        return NetworkInterfaceStats(
+            name="upnp_box",
+            display_name=upnp_status.friendly_name or "Box Internet (UPnP)",
+            kind="wan",
+            master=None,
+            is_up=(upnp_status.link_status or "Up").lower() == "up",
+            speed_mbps=upnp_status.max_downstream_mbps,
+            rx_bytes_per_sec=upnp_status.rx_bytes_per_sec,
+            tx_bytes_per_sec=upnp_status.tx_bytes_per_sec,
+            rx_total_bytes=upnp_status.rx_total_bytes,
+            tx_total_bytes=upnp_status.tx_total_bytes,
+            history=list(self._history["upnp_box"]),
+        )
+
     def collect_network(self) -> NetworkSnapshot:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        upnp_status = self.upnp_service.poll_sync() if self.upnp_service else None
+
         if self.settings.mock_mode and self.mock_state:
             snap = self.mock_state.get_network_snapshot()
             self._record_24h_sample("all", snap.total_rx_bytes_per_sec, snap.total_tx_bytes_per_sec)
             for nic in snap.interfaces:
                 self._record_24h_sample(nic.name, nic.rx_bytes_per_sec, nic.tx_bytes_per_sec)
-            return snap
+            upnp_iface = self._build_upnp_iface(upnp_status, now_iso)
+            ifaces = list(snap.interfaces)
+            if upnp_iface is not None:
+                ifaces.insert(0, upnp_iface)
+            return snap.model_copy(update={"upnp_box": upnp_status, "interfaces": ifaces})
 
         now = time.monotonic()
-        now_iso = datetime.now(timezone.utc).isoformat()
         raw = self._read_proc_net_dev()
         if raw is None:
             ps_net = psutil.net_io_counters(pernic=True)
@@ -569,12 +761,17 @@ class HostMetricsService:
                 )
             )
 
+        # Append UPnP ISP Box WAN interface when available (kept separate from host total so both can be compared!)
+        upnp_iface = self._build_upnp_iface(upnp_status, now_iso)
+        if upnp_iface is not None:
+            interfaces.append(upnp_iface)
+
         # Total bandwidth = Host/Bridges (br0, physical NICs, KVM) + Docker Containers traffic
         total_rx_bps = host_rx_bps + containers_rx_bps
         total_tx_bps = host_tx_bps + containers_tx_bps
 
-        # Sort interfaces cleanly: bridges (br0) & physical first, then containers, docker, kvm
-        order = {"bridge": 0, "physical": 1, "containers": 2, "docker": 3, "kvm": 4, "other": 5}
+        # Sort interfaces cleanly: WAN Box (UPnP), bridges (br0) & physical first, then containers, docker, kvm
+        order = {"wan": 0, "bridge": 1, "physical": 2, "containers": 3, "docker": 4, "kvm": 5, "other": 6}
         interfaces.sort(key=lambda x: (order.get(x.kind, 9), x.name))
 
         self._last_net_ts = now
@@ -595,6 +792,7 @@ class HostMetricsService:
             total_tx_bytes_per_sec=round(total_tx_bps, 1),
             containers_rx_bytes_per_sec=round(containers_rx_bps, 1),
             containers_tx_bytes_per_sec=round(containers_tx_bps, 1),
+            upnp_box=upnp_status,
             total_history=list(self._history["all"]),
             interfaces=interfaces,
         )

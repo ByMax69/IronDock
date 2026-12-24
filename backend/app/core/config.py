@@ -93,11 +93,19 @@ class Settings(BaseSettings):
     tmpfs_base_dir: str = "/mnt/irondock-tmpfs"
     tmpfs_max_ram_ratio: float = 0.7
 
-    # Real-time Telemetry & 24h Network History
+    # Real-time Telemetry, Retention & Delayed Disk Persistence (anti-SSD wear)
     telemetry_interval_seconds: float = 2.0
     inventory_refresh_interval_seconds: float = 5.0
     network_history_points: int = 60
+    network_retention_hours: int = 24
     network_24h_minutes: int = 1440
+    # 0 = RAM only (never auto-write), 60 = once/hour (default), 1440 = once/day
+    metrics_flush_interval_minutes: int = 60
+    metrics_flush_on_shutdown: bool = True
+
+    # UPnP / IGD Internet Gateway (Box) bandwidth monitoring
+    upnp_enabled: bool = True
+    upnp_location_url: str = ""
 
     def resolve_jwt_secret(self) -> str:
         """Return configured JWT secret or load/create a persistent one in data_dir."""

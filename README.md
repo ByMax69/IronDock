@@ -4,13 +4,16 @@
 
 ## Fonctionnalités Clés
 
-- **Supervision Hôte & Réseau 24h** : CPU, RAM, partitions, **bande passante réseau temps réel (RX/TX)** et **historique persistant sur 24 heures** (`Temps réel`, `1h`, `6h`, `24h`) avec statistiques moyenne/pic/volume et survol horodaté.
+- **Supervision Hôte, Réseau configurable (1h–7j), Box Internet UPnP & Mode RAM anti-usure disque** :
+  - CPU, RAM, partitions, bande passante temps réel (`br0`, interfaces physiques, **trafic conteneurs Docker `veth*`**) et **bande passante de la box Internet via UPnP IGD** (`WANCommonInterfaceConfig:1`, façon Home Assistant) avec historique sur 24h (extensible jusqu'à 7 jours).
+  - **Comparaison de graphiques réseau** : superposition de 2 sources (ex. *Box Internet UPnP* vs *Serveur Global* ou *Conteneurs*) avec ratio B/A et statistiques pic/moyenne/volume.
+  - **Mode RAM / écriture différée anti-usure SSD** configurable depuis l'interface Web (*Paramètres*) : choix de la durée de rétention (1h à 168h / 7j), option *RAM uniquement* (0 écriture disque automatique) ou sauvegarde périodique (toutes les heures, 6h, 1 fois/jour, etc.) + bouton *Sauvegarder sur disque maintenant*.
 - **Stockage, Surveillance `fstab`, SMART, Planification & Disques RAM (`tmpfs`)** :
   - **Surveillance des points de montage `/etc/fstab` & disques physiques** (`/`, `/dev/sda*`, `/dev/sdb*`, `/dev/nvme*`) : statut monté/non monté, détection lecture seule (`ro`), barres d'occupation et alertes automatiques.
   - État SMART des disques HDD/SSD/NVMe (température, `PASSED`/`FAILED`, usure SSD, heures, alertes).
   - **Planificateur de vérifications SMART** intégré (horaire, quotidien, hebdomadaire, intervalle personnalisé ; scan santé, self-test `short` ou `long`, déclenchement manuel et historique persisté).
   - **Création et gestion de disques RAM (`tmpfs`)** sécurisés sous `/mnt/irondock-tmpfs` avec garde-fou mémoire et choix des permissions/options (`noexec`, `nosuid`, `nodev`).
-- **Machines Virtuelles (libvirt / QEMU / KVM)** : inventaire `UP`/`DOWN`, vCPU/RAM/IP, actions (`Démarrer`, `Arrêter ACPI`, `Forcer destroy`, `Redémarrer`) et **console interactive intégrée 3 protocoles** (**VNC / noVNC**, **SPICE HTML5** pour HAOS/desktop KVM, **Série / xterm.js**), connexion résiliente via Unix/TCP/`virDomainOpenGraphicsFD` (style Cockpit), mot de passe VNC/SPICE intégré, **copier-coller autorisé depuis l'hôte** et diagnostic explicite.
+- **Machines Virtuelles (libvirt / QEMU / KVM) & Snapshots** : inventaire `UP`/`DOWN`, vCPU/RAM/IP, actions (`Démarrer`, `Arrêter ACPI`, `Forcer destroy`, `Redémarrer`), **gestion complète des snapshots** (créer interne ou `--disk-only`, lister avec état actuel/parent, restaurer/revert, supprimer avec ou sans enfants) et **console interactive intégrée 3 protocoles** (**VNC / noVNC**, **SPICE HTML5** pour HAOS/desktop KVM, **Série / xterm.js**), connexion résiliente via Unix/TCP/`virDomainOpenGraphicsFD` (style Cockpit), mot de passe VNC/SPICE intégré et **copier-coller autorisé depuis l'hôte sur les 3 protocoles (VNC, SPICE et Série)**.
 - **Conteneurs Docker** : présentation enrichie avec bandeau KPI (CPU/RAM cumulés), **double vue Cartes / Tableau**, tri multi-critères, actions (`Démarrer`, `Arrêter`, `Redémarrer`) et **logs en direct (SSE)**.
 - **WebApp Installable (PWA) & Smartphone** : interface responsive mobile-first (tiroir latéral mobile, barre de navigation inférieure tactile, cartes VMs/conteneurs, bouton *Installer l'app* Android/Desktop, support iOS Safari, Service Worker sécurisé sans cache `/api/*`).
 - **Authentification au choix** : **Comptes locaux** (PBKDF2), **Utilisateurs natifs de l'OS Linux** (`/etc/shadow` `libcrypt` / PAM avec mapping de groupes `sudo`/`docker`/`libvirt` → RBAC) et **Keycloak SSO** (OpenID Connect Authorization Code + PKCE `S256` + vérification cryptographique JWKS).
@@ -99,4 +102,7 @@ Voir [`.env.example`](./.env.example). Aucune variable n'est obligatoire pour d�
 | `IRONDOCK_ADMIN_USER` | `admin` | Identifiant administrateur local (si `local` actif). |
 | `IRONDOCK_ADMIN_PASSWORD` | `admin123!` | Mot de passe démarrage rapide (si `local` actif). |
 | `IRONDOCK_ADMIN_PASSWORD_HASH` | *(vide)* | Hash PBKDF2-SHA256 recommandé en production (`'...'` dans `.env`). |
+| `NETWORK_RETENTION_HOURS` | `24` | Durée de rétention réseau en heures (`1` à `168`). Aussi réglable dans *Paramètres*. |
+| `METRICS_FLUSH_INTERVAL_MINUTES` | `60` | Fréquence d'écriture RAM → disque en minutes (`0` = RAM uniquement, `60` = horaire, `1440` = journalier). |
+| `UPNP_ENABLED` / `UPNP_LOCATION_URL` | `true` / *(auto)* | Active la collecte WAN de la box Internet via UPnP IGD (SSDP ou URL XML LAN). |
 | `COOKIE_SECURE` | `false` | Passer à `true` derrière HTTPS en production. |

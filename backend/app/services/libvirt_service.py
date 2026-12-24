@@ -4,17 +4,29 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import socket
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from fastapi import HTTPException, status
 
 from app.core.config import Settings
-from app.models.schemas import UnifiedStatus, VmConsoleCapabilities, VmInfo, VmListResponse
+from app.models.schemas import (
+    UnifiedStatus,
+    VmConsoleCapabilities,
+    VmInfo,
+    VmListResponse,
+    VmSnapshotInfo,
+    VmSnapshotListResponse,
+)
 from app.services.mock_provider import MockInfrastructureState
 
 logger = logging.getLogger("irondock.libvirt")
+
+SNAPSHOT_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 
 try:
     import libvirt  # type: ignore
@@ -85,6 +97,50 @@ def parse_domain_console_xml(xml_str: str) -> VmConsoleCapabilities:
         caps.serial_available = True
 
     return caps
+
+
+def build_snapshot_xml(name: str, description: str = "") -> str:
+    """Build a safely escaped libvirt <domainsnapshot> XML document."""
+    safe_name = xml_escape(name.strip())
+    safe_desc = xml_escape(description.strip())
+    desc_el = f"<description>{safe_desc}</description>" if safe_desc else ""
+    return f"<domainsnapshot><name>{safe_name}</name>{desc_el}</domainsnapshot>"
+
+
+def parse_snapshot_xml(xml_str: str, *, is_current: bool = False) -> VmSnapshotInfo:
+    """Parse a libvirt snapshot XML descriptor into a VmSnapshotInfo model."""
+    name = "snapshot"
+    description = ""
+    created_at = datetime.now(timezone.utc).isoformat()
+    state = "unknown"
+    parent: str | None = None
+    try:
+        root = ET.fromstring(xml_str)
+        name_el = root.find("name")
+        if name_el is not None and name_el.text:
+            name = name_el.text.strip()
+        desc_el = root.find("description")
+        if desc_el is not None and desc_el.text:
+            description = desc_el.text.strip()
+        ctime_el = root.find("creationTime")
+        if ctime_el is not None and ctime_el.text and ctime_el.text.strip().isdigit():
+            created_at = datetime.fromtimestamp(int(ctime_el.text.strip()), tz=timezone.utc).isoformat()
+        state_el = root.find("state")
+        if state_el is not None and state_el.text:
+            state = state_el.text.strip()
+        parent_name_el = root.find("parent/name")
+        if parent_name_el is not None and parent_name_el.text:
+            parent = parent_name_el.text.strip()
+    except ET.ParseError:
+        pass
+    return VmSnapshotInfo(
+        name=name,
+        description=description,
+        created_at=created_at,
+        state=state,
+        parent=parent,
+        is_current=is_current,
+    )
 
 
 class LibvirtService:
@@ -311,3 +367,153 @@ class LibvirtService:
         flags = getattr(libvirt, "VIR_DOMAIN_CONSOLE_FORCE", 1)
         domain.openConsole(None, stream, flags)
         return conn, domain, stream
+
+    @staticmethod
+    def _validate_snapshot_name(name: str) -> str:
+        clean = name.strip()
+        if not SNAPSHOT_NAME_RE.match(clean):
+            raise HTTPException(
+                status_code=422,
+                detail="Nom de snapshot invalide (autorisé : lettres, chiffres, '.', '_', '-', max 64 car.).",
+            )
+        return clean
+
+    async def list_snapshots(self, vm_id: str) -> VmSnapshotListResponse:
+        if self.settings.mock_mode and self.mock_state:
+            try:
+                vm, snaps = self.mock_state.list_vm_snapshots(vm_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=f"Machine virtuelle '{vm_id}' introuvable.") from exc
+            snaps.sort(key=lambda s: s.created_at, reverse=True)
+            return VmSnapshotListResponse(vm_id=vm.id, vm_name=vm.name, items=snaps)
+
+        def _list() -> VmSnapshotListResponse:
+            _, domain = self._find_domain_sync(vm_id)
+            current_name: str | None = None
+            try:
+                if domain.hasCurrentSnapshot(0):
+                    current_name = domain.snapshotCurrent(0).getName()
+            except Exception:
+                current_name = None
+            items: list[VmSnapshotInfo] = []
+            try:
+                for snap in domain.listAllSnapshots(0):
+                    sname = snap.getName()
+                    xml_str = snap.getXMLDesc(0)
+                    items.append(parse_snapshot_xml(xml_str, is_current=(sname == current_name)))
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Impossible de lister les snapshots de {domain.name()} : {exc}",
+                ) from exc
+            items.sort(key=lambda s: s.created_at, reverse=True)
+            return VmSnapshotListResponse(
+                vm_id=domain.UUIDString(),
+                vm_name=domain.name(),
+                items=items,
+            )
+
+        return await asyncio.to_thread(_list)
+
+    async def create_snapshot(
+        self,
+        vm_id: str,
+        name: str,
+        description: str = "",
+        disk_only: bool = False,
+    ) -> tuple[str, str, VmSnapshotInfo]:
+        clean_name = self._validate_snapshot_name(name)
+        if self.settings.mock_mode and self.mock_state:
+            try:
+                vm, snap = self.mock_state.create_vm_snapshot(vm_id, clean_name, description, disk_only)
+                return vm.id, vm.name, snap
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=f"Machine virtuelle '{vm_id}' introuvable.") from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        def _create() -> tuple[str, str, VmSnapshotInfo]:
+            _, domain = self._find_domain_sync(vm_id)
+            xml_payload = build_snapshot_xml(clean_name, description)
+            flags = 0
+            if disk_only:
+                flags |= getattr(libvirt, "VIR_DOMAIN_SNAPSHOT_CREATE_DISK_ONLY", 16)
+                flags |= getattr(libvirt, "VIR_DOMAIN_SNAPSHOT_CREATE_ATOMIC", 64)
+            try:
+                snap = domain.snapshotCreateXML(xml_payload, flags)
+            except Exception as exc:
+                msg = str(exc)
+                hint = ""
+                if "raw" in msg.lower() or "format" in msg.lower():
+                    hint = " (Les snapshots internes nécessitent des disques qcow2, ou essayez l'option 'Disque uniquement'.)"
+                elif "nvram" in msg.lower() or "pflash" in msg.lower() or "uefi" in msg.lower():
+                    hint = " (VM UEFI/OVMF détectée : activez l'option 'Disque uniquement' pour un snapshot externe.)"
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Échec de la création du snapshot '{clean_name}' : {msg}{hint}",
+                ) from exc
+            info = parse_snapshot_xml(snap.getXMLDesc(0), is_current=True)
+            return domain.UUIDString(), domain.name(), info
+
+        return await asyncio.to_thread(_create)
+
+    async def revert_snapshot(self, vm_id: str, snap_name: str) -> tuple[str, str]:
+        clean_name = self._validate_snapshot_name(snap_name)
+        if self.settings.mock_mode and self.mock_state:
+            try:
+                vm = self.mock_state.revert_vm_snapshot(vm_id, clean_name)
+                return vm.id, vm.name
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=f"Machine virtuelle '{vm_id}' introuvable.") from exc
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=f"Snapshot '{clean_name}' introuvable.") from exc
+
+        def _revert() -> tuple[str, str]:
+            _, domain = self._find_domain_sync(vm_id)
+            try:
+                snap = domain.snapshotLookupByName(clean_name, 0)
+            except Exception as exc:
+                raise HTTPException(status_code=404, detail=f"Snapshot '{clean_name}' introuvable.") from exc
+            flags = getattr(libvirt, "VIR_DOMAIN_SNAPSHOT_REVERT_FORCE", 4)
+            try:
+                domain.revertToSnapshot(snap, flags)
+            except Exception:
+                try:
+                    domain.revertToSnapshot(snap, 0)
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Échec de la restauration du snapshot '{clean_name}' : {exc}",
+                    ) from exc
+            return domain.UUIDString(), domain.name()
+
+        return await asyncio.to_thread(_revert)
+
+    async def delete_snapshot(self, vm_id: str, snap_name: str, delete_children: bool = False) -> tuple[str, str]:
+        clean_name = self._validate_snapshot_name(snap_name)
+        if self.settings.mock_mode and self.mock_state:
+            try:
+                vm = self.mock_state.delete_vm_snapshot(vm_id, clean_name, delete_children=delete_children)
+                return vm.id, vm.name
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=f"Machine virtuelle '{vm_id}' introuvable.") from exc
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=f"Snapshot '{clean_name}' introuvable.") from exc
+
+        def _delete() -> tuple[str, str]:
+            _, domain = self._find_domain_sync(vm_id)
+            try:
+                snap = domain.snapshotLookupByName(clean_name, 0)
+            except Exception as exc:
+                raise HTTPException(status_code=404, detail=f"Snapshot '{clean_name}' introuvable.") from exc
+            flags = getattr(libvirt, "VIR_DOMAIN_SNAPSHOT_DELETE_CHILDREN", 1) if delete_children else 0
+            try:
+                snap.delete(flags)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Échec de la suppression du snapshot '{clean_name}' : {exc}",
+                ) from exc
+            return domain.UUIDString(), domain.name()
+
+        return await asyncio.to_thread(_delete)

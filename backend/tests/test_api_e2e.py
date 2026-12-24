@@ -228,3 +228,132 @@ def test_fstab_mounts_endpoint_and_coalesced_rfb_vnc(client: TestClient) -> None
     with pytest.raises(Exception):
         with client.websocket_connect(f"/ws/vms/{other_vm['id']}/vnc?token={console_token}"):
             pass
+
+
+def test_upnp_box_telemetry_settings_and_vm_snapshots(client: TestClient) -> None:
+    admin_headers = _auth_headers(client, "admin", "admin123!")
+    viewer_headers = _auth_headers(client, "viewer", "viewer123!")
+
+    # 1. UPnP Box present in live network snapshot + 24h/48h history
+    net_snap = client.get("/api/v1/host/network", headers=viewer_headers)
+    assert net_snap.status_code == 200
+    snap_body = net_snap.json()
+    assert snap_body["upnp_box"]["available"] is True
+    assert any(i["name"] == "upnp_box" and i["kind"] == "wan" for i in snap_body["interfaces"])
+
+    box_hist = client.get("/api/v1/host/network/history?window=24h&interface=upnp_box", headers=viewer_headers)
+    assert box_hist.status_code == 200
+    assert len(box_hist.json()["points"]) >= 100
+    assert box_hist.json()["summary"]["total_rx_bytes"] > 0
+
+    disc = client.post("/api/v1/host/upnp/discover", headers=admin_headers)
+    assert disc.status_code == 200
+    assert disc.json()["available"] is True
+
+    # 2. Telemetry settings (retention + RAM-only / delayed flush) & RBAC
+    assert client.put(
+        "/api/v1/host/telemetry/settings",
+        json={
+            "retention_hours": 48,
+            "ram_only": True,
+            "flush_interval_minutes": 0,
+            "flush_on_shutdown": False,
+            "upnp_enabled": True,
+            "upnp_location_url": "",
+        },
+        headers=viewer_headers,
+    ).status_code == 403
+
+    # Reject SSRF cloud-metadata (169.254.169.254) and public non-LAN IPs for UPnP
+    bad_meta = client.put(
+        "/api/v1/host/telemetry/settings",
+        json={
+            "retention_hours": 24,
+            "ram_only": False,
+            "flush_interval_minutes": 60,
+            "flush_on_shutdown": True,
+            "upnp_enabled": True,
+            "upnp_location_url": "http://169.254.169.254/latest/meta-data/",
+        },
+        headers=admin_headers,
+    )
+    assert bad_meta.status_code == 422
+
+    bad_pub = client.put(
+        "/api/v1/host/telemetry/settings",
+        json={
+            "retention_hours": 24,
+            "ram_only": False,
+            "flush_interval_minutes": 60,
+            "flush_on_shutdown": True,
+            "upnp_enabled": True,
+            "upnp_location_url": "http://8.8.8.8/gatedesc.xml",
+        },
+        headers=admin_headers,
+    )
+    assert bad_pub.status_code == 422
+
+    upd = client.put(
+        "/api/v1/host/telemetry/settings",
+        json={
+            "retention_hours": 72,
+            "ram_only": True,
+            "flush_interval_minutes": 0,
+            "flush_on_shutdown": False,
+            "upnp_enabled": True,
+            "upnp_location_url": "",
+        },
+        headers=admin_headers,
+    )
+    assert upd.status_code == 200
+    assert upd.json()["retention_hours"] == 72
+    assert upd.json()["ram_only"] is True
+    assert upd.json()["flush_interval_minutes"] == 0
+
+    flushed = client.post("/api/v1/host/telemetry/flush", headers=admin_headers)
+    assert flushed.status_code == 200
+    assert flushed.json()["last_disk_flush_at"] is not None
+
+    # 3. VM Snapshots CRUD + RBAC
+    vms = client.get("/api/v1/vms", headers=viewer_headers).json()["items"]
+    vm_id = vms[0]["id"]
+
+    # Viewer can list snapshots but cannot create/revert/delete
+    list_res = client.get(f"/api/v1/vms/{vm_id}/snapshots", headers=viewer_headers)
+    assert list_res.status_code == 200
+    initial_count = len(list_res.json()["items"])
+
+    assert client.post(
+        f"/api/v1/vms/{vm_id}/snapshots",
+        json={"name": "snap-denied", "description": "", "disk_only": False},
+        headers=viewer_headers,
+    ).status_code == 403
+
+    # Admin creates, reverts, and deletes a snapshot
+    create_res = client.post(
+        f"/api/v1/vms/{vm_id}/snapshots",
+        json={"name": "snap-e2e-01", "description": "Avant test E2E", "disk_only": True},
+        headers=admin_headers,
+    )
+    assert create_res.status_code == 201
+    assert create_res.json()["name"] == "snap-e2e-01"
+    assert create_res.json()["state"] == "disk-snapshot"
+    assert create_res.json()["is_current"] is True
+
+    # Duplicate name rejected with 409
+    assert client.post(
+        f"/api/v1/vms/{vm_id}/snapshots",
+        json={"name": "snap-e2e-01", "description": "", "disk_only": False},
+        headers=admin_headers,
+    ).status_code == 409
+
+    # Revert
+    rev_res = client.post(f"/api/v1/vms/{vm_id}/snapshots/snap-e2e-01/revert", headers=admin_headers)
+    assert rev_res.status_code == 200
+
+    # Delete
+    del_res = client.delete(f"/api/v1/vms/{vm_id}/snapshots/snap-e2e-01", headers=admin_headers)
+    assert del_res.status_code == 200
+
+    after_list = client.get(f"/api/v1/vms/{vm_id}/snapshots", headers=viewer_headers).json()["items"]
+    assert len(after_list) == initial_count

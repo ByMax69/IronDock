@@ -174,8 +174,12 @@ Format : `application/json` (UTF-8)
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Public | Santé du service et état des connecteurs (`docker`, `libvirt`, `smart`, `mock_mode`). |
 | `GET` | `/host/summary` | `viewer+` | Snapshot complet hôte (CPU, RAM, disques, compteurs VMs/Docker). |
-| `GET` | `/host/network` | `viewer+` | Débits temps réel et historique live par interface. |
-| `GET` | `/host/network/history` | `viewer+` | Historique bande passante (`?window=live\|1h\|6h\|24h&interface=all\|<nic>`) + synthèse (moyenne, pic, volume transféré). |
+| `GET` | `/host/network` | `viewer+` | Débits temps réel, trafic conteneurs `veth*`, box Internet UPnP (`upnp_box`) et historique live par interface. |
+| `GET` | `/host/network/history` | `viewer+` | Historique bande passante (`?window=live\|1h\|6h\|24h\|48h\|7d&interface=all\|upnp_box\|<nic>`) + `retention_hours` + synthèse (moyenne, pic, volume transféré). |
+| `GET` | `/host/telemetry/settings` | `viewer+` | Lit la politique de rétention (`retention_hours`), le mode RAM / fréquence d'écriture disque (`ram_only`, `flush_interval_minutes`, `flush_on_shutdown`), le compteur de points RAM et la config UPnP. |
+| `PUT` | `/host/telemetry/settings` | `admin` | Met à jour la rétention (1–168h, redimensionne les buffers RAM à chaud), le mode RAM/flush différé et la config UPnP (validation anti-SSRF sur `upnp_location_url`). |
+| `POST` | `/host/telemetry/flush` | `operator+` | Force l'écriture immédiate sur disque (`/data/bandwidth_24h.json`, écriture atomique `.tmp` → `os.replace`) des métriques en RAM. |
+| `POST` | `/host/upnp/discover` | `operator+` | Déclenche une découverte SSDP (`239.255.255.250:1900`) ou interroge l'URL XML manuelle pour détecter la box UPnP IGD. |
 | `GET` | `/host/mounts` | `viewer+` | Surveillance des points de montage `/etc/fstab` et des disques physiques `/dev/sd*`, `/dev/nvme*` (état `OK`/`WARNING`/`CRITICAL`/`UNMOUNTED`, lecture seule `ro`, occupation). |
 | `GET` | `/host/smart` | `viewer+` | État SMART de tous les disques détectés + alertes. |
 | `POST` | `/host/smart/refresh` | `operator+` | Invalide le cache SMART et force une relecture immédiate. |
@@ -218,7 +222,11 @@ Format : `application/json` (UTF-8)
 | `GET` | `/vms` | `viewer+` | Liste des VMs (filtres `?q=&status=UP\|DOWN`). |
 | `GET` | `/vms/{vm_id}` | `viewer+` | Détail d'une VM (ressources, IPs, consoles disponibles). |
 | `POST` | `/vms/{vm_id}/action` | `operator+` | Corps `{"action": "start" \| "shutdown" \| "destroy" \| "reboot" \| "reset"}`. |
-| `GET` | `/vms/{vm_id}/console-info` | `operator+` | Retourne les protocoles disponibles (`vnc`, `serial`, `spice`) et URLs WS. |
+| `GET` | `/vms/{vm_id}/console-info` | `operator+` | Retourne les protocoles disponibles (`vnc`, `serial`, `spice`), le token console multi-canaux scopé à la VM et les URLs WS. |
+| `GET` | `/vms/{vm_id}/snapshots` | `viewer+` | Liste les snapshots libvirt de la VM (nom, description, date, état, parent, indicateur `is_current`). |
+| `POST` | `/vms/{vm_id}/snapshots` | `operator+` | Crée un snapshot (`name` validé par regex `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`, `description` échappée XML, `disk_only`). |
+| `POST` | `/vms/{vm_id}/snapshots/{snap_name}/revert` | `operator+` | Restaure la VM à l'état du snapshot spécifié (`VIR_DOMAIN_SNAPSHOT_REVERT_FORCE`). |
+| `DELETE` | `/vms/{vm_id}/snapshots/{snap_name}` | `operator+` | Supprime un snapshot (`?delete_children=true\|false`). |
 
 **Exemple de payload `GET /api/v1/vms`** :
 ```json

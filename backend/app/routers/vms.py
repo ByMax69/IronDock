@@ -12,6 +12,10 @@ from app.models.schemas import (
     VmConsoleInfoResponse,
     VmInfo,
     VmListResponse,
+    VmSnapshotActionResponse,
+    VmSnapshotCreateRequest,
+    VmSnapshotInfo,
+    VmSnapshotListResponse,
 )
 from app.services.container import ServiceContainer, get_services
 
@@ -103,4 +107,97 @@ async def vm_console_info(
         vnc_ws_path=f"/ws/vms/{vm.id}/vnc",
         spice_ws_path=f"/ws/vms/{vm.id}/spice",
         serial_ws_path=f"/ws/vms/{vm.id}/serial",
+    )
+
+
+# --- VM Snapshots ---
+@router.get("/{vm_id}/snapshots", response_model=VmSnapshotListResponse)
+async def list_vm_snapshots(
+    vm_id: str,
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> VmSnapshotListResponse:
+    return await services.libvirt_service.list_snapshots(vm_id)
+
+
+@router.post("/{vm_id}/snapshots", response_model=VmSnapshotInfo, status_code=201)
+async def create_vm_snapshot(
+    vm_id: str,
+    body: VmSnapshotCreateRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> VmSnapshotInfo:
+    resolved_id, vm_name, snap = await services.libvirt_service.create_snapshot(
+        vm_id,
+        name=body.name,
+        description=body.description,
+        disk_only=body.disk_only,
+    )
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="vm.snapshot.create",
+        target=f"{vm_name} ({resolved_id}) :: {snap.name}",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    await services.telemetry_hub.broadcast_now(force_inventory=True)
+    return snap
+
+
+@router.post("/{vm_id}/snapshots/{snap_name}/revert", response_model=VmSnapshotActionResponse)
+async def revert_vm_snapshot(
+    vm_id: str,
+    snap_name: str,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> VmSnapshotActionResponse:
+    resolved_id, vm_name = await services.libvirt_service.revert_snapshot(vm_id, snap_name)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="vm.snapshot.revert",
+        target=f"{vm_name} ({resolved_id}) :: {snap_name}",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    await services.telemetry_hub.broadcast_now(force_inventory=True)
+    return VmSnapshotActionResponse(
+        status="ok",
+        vm_id=resolved_id,
+        snapshot_name=snap_name,
+        message=f"Snapshot '{snap_name}' restauré sur la VM {vm_name}.",
+    )
+
+
+@router.delete("/{vm_id}/snapshots/{snap_name}", response_model=VmSnapshotActionResponse)
+async def delete_vm_snapshot(
+    vm_id: str,
+    snap_name: str,
+    request: Request,
+    delete_children: bool = Query(default=False, description="Supprimer aussi les snapshots enfants"),
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> VmSnapshotActionResponse:
+    resolved_id, vm_name = await services.libvirt_service.delete_snapshot(
+        vm_id,
+        snap_name,
+        delete_children=delete_children,
+    )
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="vm.snapshot.delete",
+        target=f"{vm_name} ({resolved_id}) :: {snap_name} (children={delete_children})",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    await services.telemetry_hub.broadcast_now(force_inventory=True)
+    return VmSnapshotActionResponse(
+        status="deleted",
+        vm_id=resolved_id,
+        snapshot_name=snap_name,
+        message=f"Snapshot '{snap_name}' supprimé de la VM {vm_name}.",
     )

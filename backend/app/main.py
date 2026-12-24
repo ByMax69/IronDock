@@ -33,7 +33,11 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         finally:
             await app.state.services.smart_scheduler.stop()
             await app.state.services.telemetry_hub.stop()
-            app.state.services.host_service._persist_24h_history(force=True)
+            if (
+                app.state.services.host_service.flush_on_shutdown
+                and not app.state.services.host_service.ram_only
+            ):
+                app.state.services.host_service._persist_24h_history(force=True)
 
     app = FastAPI(
         title=settings.app_name,
