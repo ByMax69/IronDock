@@ -31,6 +31,50 @@ class AuthProvidersResponse(BaseModel):
     mock_mode: bool = False
 
 
+class AuthSettingsResponse(BaseModel):
+    local_enabled: bool
+    linux_enabled: bool
+    linux_shadow_readable: bool = False
+    linux_min_uid: int = 1000
+    linux_allow_root: bool = False
+    linux_admin_groups: str = "sudo,wheel,irondock-admin"
+    linux_operator_groups: str = "docker,libvirt,irondock-operator"
+    linux_viewer_groups: str = "users,irondock-viewer"
+    keycloak_enabled: bool
+    keycloak_url: str = ""
+    keycloak_realm: str = ""
+    keycloak_client_id: str = "irondock"
+    keycloak_client_secret_set: bool = False
+    keycloak_display_name: str = "Keycloak SSO"
+    keycloak_admin_role: str = "irondock-admin"
+    keycloak_operator_role: str = "irondock-operator"
+    keycloak_viewer_role: str = "irondock-viewer"
+    keycloak_default_role: Literal["none", "viewer", "operator"] = "none"
+    keycloak_verify_ssl: bool = True
+
+
+class AuthSettingsUpdateRequest(BaseModel):
+    local_enabled: bool
+    linux_enabled: bool
+    linux_min_uid: int = Field(default=1000, ge=0, le=65534)
+    linux_allow_root: bool = False
+    linux_admin_groups: str = "sudo,wheel,irondock-admin"
+    linux_operator_groups: str = "docker,libvirt,irondock-operator"
+    linux_viewer_groups: str = "users,irondock-viewer"
+    keycloak_enabled: bool
+    keycloak_url: str = ""
+    keycloak_realm: str = ""
+    keycloak_client_id: str = "irondock"
+    keycloak_client_secret: str | None = None
+    clear_keycloak_secret: bool = False
+    keycloak_display_name: str = "Keycloak SSO"
+    keycloak_admin_role: str = "irondock-admin"
+    keycloak_operator_role: str = "irondock-operator"
+    keycloak_viewer_role: str = "irondock-viewer"
+    keycloak_default_role: Literal["none", "viewer", "operator"] = "none"
+    keycloak_verify_ssl: bool = True
+
+
 class UserProfile(BaseModel):
     username: str
     role: RoleType

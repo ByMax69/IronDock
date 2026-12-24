@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     login_rate_limit_max: int = 10
     login_rate_limit_window_seconds: int = 300
 
+    # Authentication providers selector (e.g. "local", "linux", "keycloak", "linux,keycloak", "local,linux,keycloak")
+    # If set, overrides AUTH_LOCAL_ENABLED / AUTH_LINUX_ENABLED / AUTH_KEYCLOAK_ENABLED.
+    auth_methods: str = ""
+
     # Built-in local users
     auth_local_enabled: bool = True
     irondock_admin_user: str = "admin"
@@ -123,6 +127,13 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    def resolved_auth_flags(self) -> tuple[bool, bool, bool]:
+        """Resolve (local_enabled, linux_enabled, keycloak_enabled) from AUTH_METHODS or individual flags."""
+        if self.auth_methods.strip():
+            tokens = {t.strip().lower() for t in self.auth_methods.split(",") if t.strip()}
+            return ("local" in tokens, "linux" in tokens, "keycloak" in tokens)
+        return (self.auth_local_enabled, self.auth_linux_enabled, self.auth_keycloak_enabled)
 
     def parse_extra_users(self) -> list[dict]:
         if not self.irondock_users_json.strip():

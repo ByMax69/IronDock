@@ -14,6 +14,50 @@ export interface AuthProviders {
   mock_mode: boolean;
 }
 
+export interface AuthSettings {
+  local_enabled: boolean;
+  linux_enabled: boolean;
+  linux_shadow_readable: boolean;
+  linux_min_uid: number;
+  linux_allow_root: boolean;
+  linux_admin_groups: string;
+  linux_operator_groups: string;
+  linux_viewer_groups: string;
+  keycloak_enabled: boolean;
+  keycloak_url: string;
+  keycloak_realm: string;
+  keycloak_client_id: string;
+  keycloak_client_secret_set: boolean;
+  keycloak_display_name: string;
+  keycloak_admin_role: string;
+  keycloak_operator_role: string;
+  keycloak_viewer_role: string;
+  keycloak_default_role: "none" | "viewer" | "operator";
+  keycloak_verify_ssl: boolean;
+}
+
+export interface AuthSettingsUpdate {
+  local_enabled: boolean;
+  linux_enabled: boolean;
+  linux_min_uid: number;
+  linux_allow_root: boolean;
+  linux_admin_groups: string;
+  linux_operator_groups: string;
+  linux_viewer_groups: string;
+  keycloak_enabled: boolean;
+  keycloak_url: string;
+  keycloak_realm: string;
+  keycloak_client_id: string;
+  keycloak_client_secret?: string | null;
+  clear_keycloak_secret?: boolean;
+  keycloak_display_name: string;
+  keycloak_admin_role: string;
+  keycloak_operator_role: string;
+  keycloak_viewer_role: string;
+  keycloak_default_role: "none" | "viewer" | "operator";
+  keycloak_verify_ssl: boolean;
+}
+
 export interface UserProfile {
   username: string;
   role: RoleType;

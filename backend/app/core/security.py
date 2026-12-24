@@ -5,13 +5,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 
 import jwt
 from fastapi import Depends, HTTPException, Request, WebSocket, status
@@ -73,13 +75,146 @@ class AuthStore:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.jwt_secret = settings.resolve_jwt_secret()
+        self._settings_file = Path(settings.data_dir) / "auth_settings.json"
         self.users: dict[str, UserAccount] = {}
+        self._apply_initial_auth_flags()
+        self._load_persisted_auth_settings()
         self.linux_auth = LinuxAuthenticator(settings)
         self.keycloak = KeycloakOidcClient(settings)
         self._ws_tickets: dict[str, tuple[AuthenticatedUser, float]] = {}
         self._console_tokens: dict[str, tuple[AuthenticatedUser, str, float]] = {}
         self._failed_logins: dict[str, deque[float]] = defaultdict(deque)
         self._load_users()
+
+    def _apply_initial_auth_flags(self) -> None:
+        local_en, linux_en, kc_en = self.settings.resolved_auth_flags()
+        self.settings.auth_local_enabled = local_en
+        self.settings.auth_linux_enabled = linux_en
+        self.settings.auth_keycloak_enabled = kc_en
+
+    def _load_persisted_auth_settings(self) -> None:
+        # In test mode, do not cross-contaminate from /data on disk
+        if self.settings.irondock_env == "test":
+            return
+        if not self._settings_file.exists():
+            return
+        try:
+            raw = json.loads(self._settings_file.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return
+            mapping = {
+                "local_enabled": "auth_local_enabled",
+                "linux_enabled": "auth_linux_enabled",
+                "linux_min_uid": "auth_linux_min_uid",
+                "linux_allow_root": "auth_linux_allow_root",
+                "linux_admin_groups": "auth_linux_admin_groups",
+                "linux_operator_groups": "auth_linux_operator_groups",
+                "linux_viewer_groups": "auth_linux_viewer_groups",
+                "keycloak_enabled": "auth_keycloak_enabled",
+                "keycloak_url": "keycloak_url",
+                "keycloak_realm": "keycloak_realm",
+                "keycloak_client_id": "keycloak_client_id",
+                "keycloak_client_secret": "keycloak_client_secret",
+                "keycloak_display_name": "keycloak_display_name",
+                "keycloak_admin_role": "keycloak_admin_role",
+                "keycloak_operator_role": "keycloak_operator_role",
+                "keycloak_viewer_role": "keycloak_viewer_role",
+                "keycloak_default_role": "keycloak_default_role",
+                "keycloak_verify_ssl": "keycloak_verify_ssl",
+            }
+            for src_key, attr in mapping.items():
+                if src_key in raw and raw[src_key] is not None:
+                    setattr(self.settings, attr, raw[src_key])
+        except Exception:
+            pass
+
+    def update_auth_settings(self, data: dict[str, Any]) -> None:
+        """Apply and persist runtime authentication provider settings with anti-lockout checks."""
+        local_en = bool(data["local_enabled"])
+        linux_en = bool(data["linux_enabled"])
+        kc_en = bool(data["keycloak_enabled"])
+
+        if not (local_en or linux_en or kc_en):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Au moins un fournisseur d'authentification (Local, Linux OS ou Keycloak) doit rester actif.",
+            )
+
+        kc_url = str(data.get("keycloak_url", "")).strip()
+        kc_realm = str(data.get("keycloak_realm", "")).strip()
+        kc_client_id = str(data.get("keycloak_client_id", "")).strip()
+        if kc_en and (not kc_url or not kc_realm or not kc_client_id):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Keycloak requiert URL, Realm et Client ID pour être activé.",
+            )
+
+        self.settings.auth_local_enabled = local_en
+        self.settings.auth_linux_enabled = linux_en
+        self.settings.auth_linux_min_uid = int(data.get("linux_min_uid", 1000))
+        self.settings.auth_linux_allow_root = bool(data.get("linux_allow_root", False))
+        self.settings.auth_linux_admin_groups = str(data.get("linux_admin_groups", "sudo,wheel,irondock-admin")).strip()
+        self.settings.auth_linux_operator_groups = str(data.get("linux_operator_groups", "docker,libvirt,irondock-operator")).strip()
+        self.settings.auth_linux_viewer_groups = str(data.get("linux_viewer_groups", "users,irondock-viewer")).strip()
+
+        self.settings.auth_keycloak_enabled = kc_en
+        self.settings.keycloak_url = kc_url
+        self.settings.keycloak_realm = kc_realm
+        self.settings.keycloak_client_id = kc_client_id or "irondock"
+        if data.get("clear_keycloak_secret"):
+            self.settings.keycloak_client_secret = ""
+        elif data.get("keycloak_client_secret"):
+            self.settings.keycloak_client_secret = str(data["keycloak_client_secret"]).strip()
+        self.settings.keycloak_display_name = str(data.get("keycloak_display_name", "Keycloak SSO")).strip() or "Keycloak SSO"
+        self.settings.keycloak_admin_role = str(data.get("keycloak_admin_role", "irondock-admin")).strip()
+        self.settings.keycloak_operator_role = str(data.get("keycloak_operator_role", "irondock-operator")).strip()
+        self.settings.keycloak_viewer_role = str(data.get("keycloak_viewer_role", "irondock-viewer")).strip()
+        self.settings.keycloak_default_role = data.get("keycloak_default_role", "none")
+        self.settings.keycloak_verify_ssl = bool(data.get("keycloak_verify_ssl", True))
+
+        # Rebuild provider instances so updated groups/Keycloak config take effect immediately
+        self.linux_auth = LinuxAuthenticator(self.settings)
+        self.keycloak = KeycloakOidcClient(self.settings)
+
+        if self.settings.irondock_env != "test":
+            try:
+                self._settings_file.parent.mkdir(parents=True, exist_ok=True)
+                persisted = {
+                    "local_enabled": self.settings.auth_local_enabled,
+                    "linux_enabled": self.settings.auth_linux_enabled,
+                    "linux_min_uid": self.settings.auth_linux_min_uid,
+                    "linux_allow_root": self.settings.auth_linux_allow_root,
+                    "linux_admin_groups": self.settings.auth_linux_admin_groups,
+                    "linux_operator_groups": self.settings.auth_linux_operator_groups,
+                    "linux_viewer_groups": self.settings.auth_linux_viewer_groups,
+                    "keycloak_enabled": self.settings.auth_keycloak_enabled,
+                    "keycloak_url": self.settings.keycloak_url,
+                    "keycloak_realm": self.settings.keycloak_realm,
+                    "keycloak_client_id": self.settings.keycloak_client_id,
+                    "keycloak_client_secret": self.settings.keycloak_client_secret,
+                    "keycloak_display_name": self.settings.keycloak_display_name,
+                    "keycloak_admin_role": self.settings.keycloak_admin_role,
+                    "keycloak_operator_role": self.settings.keycloak_operator_role,
+                    "keycloak_viewer_role": self.settings.keycloak_viewer_role,
+                    "keycloak_default_role": self.settings.keycloak_default_role,
+                    "keycloak_verify_ssl": self.settings.keycloak_verify_ssl,
+                }
+                self._settings_file.write_text(json.dumps(persisted, indent=2), encoding="utf-8")
+                self._settings_file.chmod(0o600)
+            except OSError:
+                pass
+
+    def is_linux_shadow_readable(self) -> bool:
+        if self.settings.mock_mode:
+            return True
+        shadow = self.linux_auth._etc_file("shadow")
+        if not shadow:
+            return False
+        try:
+            with shadow.open("r", encoding="utf-8"):
+                return True
+        except OSError:
+            return False
 
     def _load_users(self) -> None:
         admin_hash = self.settings.irondock_admin_password_hash.strip()

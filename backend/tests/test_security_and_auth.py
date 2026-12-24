@@ -176,3 +176,74 @@ def test_keycloak_role_mapping_and_invalid_state() -> None:
     assert kc.map_keycloak_role({"realm_access": {"roles": ["irondock-admin"]}}) == "admin"
     assert kc.map_keycloak_role({"resource_access": {"irondock": {"roles": ["irondock-operator"]}}}) == "operator"
     assert kc.map_keycloak_role({"realm_access": {"roles": ["unrelated"]}}) is None
+
+
+def test_disable_local_auth_via_settings_and_anti_lockout(client: TestClient) -> None:
+    admin_tok = client.post(
+        "/api/v1/auth/login",
+        json={"username": "admin", "password": "admin123!", "auth_method": "local"},
+    ).json()["access_token"]
+    admin_headers = {"Authorization": f"Bearer {admin_tok}"}
+
+    viewer_tok = client.post(
+        "/api/v1/auth/login",
+        json={"username": "viewer", "password": "viewer123!", "auth_method": "local"},
+    ).json()["access_token"]
+    viewer_headers = {"Authorization": f"Bearer {viewer_tok}"}
+
+    # Viewer cannot read or change auth settings
+    assert client.get("/api/v1/auth/settings", headers=viewer_headers).status_code == 403
+
+    # Anti-lockout: disabling all 3 providers must be rejected with 400
+    lockout = client.put(
+        "/api/v1/auth/settings",
+        json={"local_enabled": False, "linux_enabled": False, "keycloak_enabled": False},
+        headers=admin_headers,
+    )
+    assert lockout.status_code == 400
+
+    # Admin disables local auth while keeping Linux OS + Keycloak enabled
+    updated = client.put(
+        "/api/v1/auth/settings",
+        json={
+            "local_enabled": False,
+            "linux_enabled": True,
+            "keycloak_enabled": True,
+            "keycloak_url": "https://auth.example.local",
+            "keycloak_realm": "infra",
+            "keycloak_client_id": "irondock",
+        },
+        headers=admin_headers,
+    )
+    assert updated.status_code == 200
+    body = updated.json()
+    assert body["local_enabled"] is False
+    assert body["linux_enabled"] is True
+    assert body["keycloak_enabled"] is True
+
+    # Public providers endpoint reflects disabled local account
+    prov = client.get("/api/v1/auth/providers").json()
+    assert prov["local_enabled"] is False
+    assert prov["linux_enabled"] is True
+    assert prov["keycloak_enabled"] is True
+    assert prov["default_method"] == "linux"
+
+    # Local login is now blocked (403) while Linux OS login continues to work (200)
+    local_blocked = client.post(
+        "/api/v1/auth/login",
+        json={"username": "admin", "password": "admin123!", "auth_method": "local"},
+    )
+    assert local_blocked.status_code == 403
+
+    linux_ok = client.post(
+        "/api/v1/auth/login",
+        json={"username": "sysadmin", "password": "linux123!", "auth_method": "linux"},
+    )
+    assert linux_ok.status_code == 200
+
+
+def test_auth_methods_env_selector() -> None:
+    s = Settings(auth_methods="linux,keycloak")
+    assert s.resolved_auth_flags() == (False, True, True)
+    s2 = Settings(auth_methods="local,linux,keycloak")
+    assert s2.resolved_auth_flags() == (True, True, True)

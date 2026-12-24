@@ -95,9 +95,8 @@ Voir [`.env.example`](./.env.example). Aucune variable n'est obligatoire pour d�
 | Variable | Défaut | Rôle |
 | :--- | :--- | :--- |
 | `PORT` | `8000` | Port d'écoute (en `network_mode: host`). |
-| `IRONDOCK_ADMIN_USER` | `admin` | Identifiant administrateur. |
-| `IRONDOCK_ADMIN_PASSWORD` | `admin123!` | Mot de passe dev/démarrage rapide. |
-| `IRONDOCK_ADMIN_PASSWORD_HASH` | *(vide)* | Hash PBKDF2-SHA256 recommandé en production (entouré de `'...'` dans `.env`). |
-| `MOCK_MODE` | `false` | Active le mode démo complet sans accès hôte. |
-| `TMPFS_BASE_DIR` | `/mnt/irondock-tmpfs` | Répertoire confiné pour la création de disques RAM `tmpfs`. |
+| `AUTH_METHODS` | `local` | Modes actifs (`local`, `linux`, `keycloak`, ou combinés ex. `linux,keycloak`). Aussi réglable dans l'UI (*Authentification*). |
+| `IRONDOCK_ADMIN_USER` | `admin` | Identifiant administrateur local (si `local` actif). |
+| `IRONDOCK_ADMIN_PASSWORD` | `admin123!` | Mot de passe démarrage rapide (si `local` actif). |
+| `IRONDOCK_ADMIN_PASSWORD_HASH` | *(vide)* | Hash PBKDF2-SHA256 recommandé en production (`'...'` dans `.env`). |
 | `COOKIE_SECURE` | `false` | Passer à `true` derrière HTTPS en production. |

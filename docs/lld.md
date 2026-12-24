@@ -166,6 +166,8 @@ Format : `application/json` (UTF-8)
 | `POST` | `/auth/logout` | Authentifié | Supprime le cookie de session. |
 | `GET` | `/auth/me` | Authentifié | Retourne le profil courant `{username, role, display_name}`. |
 | `POST` | `/auth/ws-ticket` | Authentifié | Génère un ticket WebSocket/SSE à usage unique `{ticket, expires_in: 30}` (rejeté sur les routes REST standard). |
+| `GET` | `/auth/settings` | `admin` | Lit la configuration active des fournisseurs d'authentification (sans jamais exposer `keycloak_client_secret`). |
+| `PUT` | `/auth/settings` | `admin` | Active/désactive Local, Linux OS et/ou Keycloak (avec garde-fou anti-lockout et persistance `/data/auth_settings.json` `0600`). |
 
 ### 3.2. Santé, Hôte, Bande passante 24h, Planification SMART & Disques RAM (`tmpfs`)
 | Méthode | Endpoint | Rôle | Description |

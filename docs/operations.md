@@ -81,36 +81,30 @@ MOCK_MODE=true docker compose -f docker-compose.yml -f docker-compose.demo.yml u
 ```
 Ou en définissant `MOCK_MODE=true` dans `.env`.
 
-### 2.4. Authentification Linux Native (OS) & Keycloak SSO
+### 2.4. Authentification Linux Native (OS), Keycloak SSO & Désactivation du compte local
+
+Vous pouvez activer **un ou plusieurs fournisseurs** simultanément et **désactiver le compte local** soit via l'onglet **Authentification** dans l'interface Web (rôle `admin`), soit via la variable `AUTH_METHODS` dans `.env` :
+- `AUTH_METHODS=local` *(défaut)*
+- `AUTH_METHODS=linux` *(comptes Linux OS uniquement — compte local désactivé)*
+- `AUTH_METHODS=keycloak` *(Keycloak SSO uniquement — compte local désactivé)*
+- `AUTH_METHODS=linux,keycloak` ou `AUTH_METHODS=local,linux,keycloak` *(plusieurs modes actifs)*
+
+Un garde-fou anti-lockout empêche de désactiver simultanément les 3 fournisseurs.
 
 #### Activer les utilisateurs natifs de l'hôte Linux
-1. Dans `.env` (ou `docker-compose.yml`), définissez :
-   ```dotenv
-   AUTH_LINUX_ENABLED=true
-   AUTH_LINUX_ADMIN_GROUPS=sudo,wheel,irondock-admin
-   AUTH_LINUX_OPERATOR_GROUPS=docker,libvirt,irondock-operator
-   AUTH_LINUX_VIEWER_GROUPS=users,irondock-viewer
-   ```
-2. Décommentez les 3 montages en lecture seule (`:ro`) dans [docker-compose.yml](../docker-compose.yml) :
+1. Décommentez les 3 montages en lecture seule (`:ro`) dans [docker-compose.yml](../docker-compose.yml) :
    ```yaml
    - /etc/passwd:/host/etc/passwd:ro
    - /etc/group:/host/etc/group:ro
    - /etc/shadow:/host/etc/shadow:ro
    ```
+2. Définissez `AUTH_METHODS=linux` (ou `local,linux`) ou activez **Utilisateurs natifs Linux (OS)** depuis la page *Authentification* de l'UI.
 3. Par sécurité, `root`, les UID < 1000, les comptes verrouillés/expirés et les shells `nologin` sont bloqués par défaut.
 
 #### Activer Keycloak (OIDC + PKCE S256)
 1. Dans Keycloak, créez un client `irondock` (Standard Flow activé, PKCE `S256` recommandé) avec Valid Redirect URI : `https://votre-domaine/api/v1/auth/keycloak/callback`.
 2. Créez les rôles `irondock-admin`, `irondock-operator` et/ou `irondock-viewer` et assignez-les à vos utilisateurs.
-3. Configurez dans `.env` :
-   ```dotenv
-   AUTH_KEYCLOAK_ENABLED=true
-   KEYCLOAK_URL=https://auth.example.local
-   KEYCLOAK_REALM=infra
-   KEYCLOAK_CLIENT_ID=irondock
-   KEYCLOAK_CLIENT_SECRET=           # optionnel si client public PKCE
-   ```
-   *(Vous pouvez désactiver `AUTH_LOCAL_ENABLED=false` pour imposer 100% SSO ou Linux OS.)*
+3. Configurez URL / Realm / Client ID dans la page **Authentification** de l'UI (ou dans `.env` avec `AUTH_METHODS=keycloak` / `linux,keycloak`).
 
 #### Installer la WebApp (PWA) sur Smartphone
 - **Android (Chrome / Edge)** : ouvrir IronDock en HTTPS → cliquer sur **« Installer l'app »** dans la barre supérieure (ou menu navigateur → *Installer l'application*).

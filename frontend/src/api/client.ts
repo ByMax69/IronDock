@@ -1,6 +1,8 @@
 import type {
   AuthMethod,
   AuthProviders,
+  AuthSettings,
+  AuthSettingsUpdate,
   ContainerInfo,
   ContainerListResponse,
   FstabMountsResponse,
@@ -86,6 +88,12 @@ export function buildWsUrl(path: string, ticket: string, paramName: "ticket" | "
 
 export const api = {
   getAuthProviders: () => request<AuthProviders>("/api/v1/auth/providers"),
+  getAuthSettings: () => request<AuthSettings>("/api/v1/auth/settings"),
+  updateAuthSettings: (payload: AuthSettingsUpdate) =>
+    request<AuthSettings>("/api/v1/auth/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   login: (username: string, password: string, authMethod: AuthMethod = "local") =>
     request<LoginResponse>("/api/v1/auth/login", {
       method: "POST",

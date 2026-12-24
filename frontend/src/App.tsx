@@ -10,6 +10,7 @@ import {
   Moon,
   Search,
   Server,
+  Settings,
   Sun,
   Wifi,
   WifiOff,
@@ -23,11 +24,12 @@ import { RealtimeProvider, useRealtime } from "./context/RealtimeContext";
 import { ContainersPage } from "./pages/ContainersPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { StoragePage } from "./pages/StoragePage";
 import { VmsPage } from "./pages/VmsPage";
 import type { ContainerInfo, VmInfo } from "./types";
 
-type NavTab = "dashboard" | "vms" | "containers" | "storage";
+type NavTab = "dashboard" | "vms" | "containers" | "storage" | "settings";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -112,6 +114,9 @@ const Shell: React.FC = () => {
       badge: host ? `${host.counters.containers_up}/${host.counters.containers_total}` : undefined,
     },
     { id: "storage", label: "Stockage & SMART", shortLabel: "Disques", icon: <HardDrive className="h-4 w-4" /> },
+    ...(user.role === "admin"
+      ? [{ id: "settings" as NavTab, label: "Authentification", shortLabel: "Auth", icon: <Settings className="h-4 w-4" /> }]
+      : []),
   ];
 
   const selectTab = (next: NavTab) => {
@@ -324,6 +329,7 @@ const Shell: React.FC = () => {
           {tab === "vms" && <VmsPage onOpenConsole={(vm) => setActiveConsoleVm(vm)} />}
           {tab === "containers" && <ContainersPage onOpenLogs={(c) => setActiveLogsContainer(c)} />}
           {tab === "storage" && <StoragePage />}
+          {tab === "settings" && user.role === "admin" && <SettingsPage />}
         </main>
       </div>
 

@@ -19,8 +19,7 @@ services:
     environment:
       IRONDOCK_ENV: development
       MOCK_MODE: "true"
-      AUTH_LOCAL_ENABLED: "true"
-      AUTH_LINUX_ENABLED: "true"
+      AUTH_METHODS: "local,linux"
       COOKIE_SECURE: "false"
       JWT_SECRET_KEY: "demo-secret-key-do-not-use-in-production-32chars"
       IRONDOCK_ADMIN_USER: admin

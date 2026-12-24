@@ -166,6 +166,12 @@ export const LoginPage: React.FC = () => {
           </form>
         )}
 
+        {!showPasswordForm && !providers.keycloak_enabled && (
+          <div className="rounded border border-amber-700 bg-amber-950/50 p-3 text-xs text-amber-200">
+            Aucun fournisseur d&apos;authentification actif. Vérifiez `AUTH_METHODS` dans la configuration.
+          </div>
+        )}
+
         {/* Keycloak SSO (OIDC + PKCE) */}
         {providers.keycloak_enabled && (
           <div className={showPasswordForm ? "mt-5 pt-5 border-t border-slate-700" : ""}>

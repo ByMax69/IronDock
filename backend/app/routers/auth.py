@@ -14,9 +14,12 @@ from app.core.security import (
     extract_client_ip,
     get_auth_store,
     get_current_user,
+    require_role,
 )
 from app.models.schemas import (
     AuthProvidersResponse,
+    AuthSettingsResponse,
+    AuthSettingsUpdateRequest,
     LoginRequest,
     LoginResponse,
     UserProfile,
@@ -198,3 +201,60 @@ async def create_ws_ticket(
 ) -> WsTicketResponse:
     ticket = store.issue_ws_ticket(user)
     return WsTicketResponse(ticket=ticket, expires_in=store.settings.ws_ticket_ttl_seconds)
+
+
+def _build_auth_settings_response(store: AuthStore) -> AuthSettingsResponse:
+    s = store.settings
+    return AuthSettingsResponse(
+        local_enabled=s.auth_local_enabled,
+        linux_enabled=s.auth_linux_enabled,
+        linux_shadow_readable=store.is_linux_shadow_readable(),
+        linux_min_uid=s.auth_linux_min_uid,
+        linux_allow_root=s.auth_linux_allow_root,
+        linux_admin_groups=s.auth_linux_admin_groups,
+        linux_operator_groups=s.auth_linux_operator_groups,
+        linux_viewer_groups=s.auth_linux_viewer_groups,
+        keycloak_enabled=s.auth_keycloak_enabled,
+        keycloak_url=s.keycloak_url,
+        keycloak_realm=s.keycloak_realm,
+        keycloak_client_id=s.keycloak_client_id,
+        keycloak_client_secret_set=bool(s.keycloak_client_secret.strip()),
+        keycloak_display_name=s.keycloak_display_name,
+        keycloak_admin_role=s.keycloak_admin_role,
+        keycloak_operator_role=s.keycloak_operator_role,
+        keycloak_viewer_role=s.keycloak_viewer_role,
+        keycloak_default_role=s.keycloak_default_role,
+        keycloak_verify_ssl=s.keycloak_verify_ssl,
+    )
+
+
+@router.get("/settings", response_model=AuthSettingsResponse)
+async def get_auth_settings(
+    _user: AuthenticatedUser = Depends(require_role("admin")),
+    store: AuthStore = Depends(get_auth_store),
+) -> AuthSettingsResponse:
+    return _build_auth_settings_response(store)
+
+
+@router.put("/settings", response_model=AuthSettingsResponse)
+async def update_auth_settings(
+    body: AuthSettingsUpdateRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("admin")),
+    store: AuthStore = Depends(get_auth_store),
+) -> AuthSettingsResponse:
+    store.update_auth_settings(body.model_dump())
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="auth.settings.update",
+        target="auth_providers",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+        details={
+            "local_enabled": store.settings.auth_local_enabled,
+            "linux_enabled": store.settings.auth_linux_enabled,
+            "keycloak_enabled": store.settings.auth_keycloak_enabled,
+        },
+    )
+    return _build_auth_settings_response(store)
