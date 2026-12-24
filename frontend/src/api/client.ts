@@ -18,6 +18,7 @@ import type {
   TmpfsListResponse,
   TmpfsMountInfo,
   UserProfile,
+  VmConsoleInfo,
   VmInfo,
   VmListResponse,
 } from "../types";
@@ -77,10 +78,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export function buildWsUrl(path: string, ticket: string): string {
+export function buildWsUrl(path: string, ticket: string, paramName: "ticket" | "token" = "ticket"): string {
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   const sep = path.includes("?") ? "&" : "?";
-  return `${proto}//${window.location.host}${path}${sep}ticket=${encodeURIComponent(ticket)}`;
+  return `${proto}//${window.location.host}${path}${sep}${paramName}=${encodeURIComponent(ticket)}`;
 }
 
 export const api = {
@@ -136,6 +137,8 @@ export const api = {
     }),
 
   listVms: () => request<VmListResponse>("/api/v1/vms"),
+  getVmConsoleInfo: (vmId: string) =>
+    request<VmConsoleInfo>(`/api/v1/vms/${encodeURIComponent(vmId)}/console-info`),
   vmAction: (vmId: string, action: "start" | "shutdown" | "destroy" | "reboot" | "reset") =>
     request<{ status: string; action: string; vm: VmInfo; message: string }>(`/api/v1/vms/${encodeURIComponent(vmId)}/action`, {
       method: "POST",

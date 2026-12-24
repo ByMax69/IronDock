@@ -79,8 +79,12 @@ class MockInfrastructureState:
                     vnc_available=True,
                     spice_available=True,
                     serial_available=True,
+                    vnc_index=0,
                     vnc_port=5902,
                     vnc_host="127.0.0.1",
+                    spice_index=1,
+                    spice_port=5903,
+                    spice_host="127.0.0.1",
                 ),
             ),
             "a4f8c2d0-1b3e-4e9a-9c71-001122334403": VmInfo(

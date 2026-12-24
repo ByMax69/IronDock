@@ -182,16 +182,16 @@ Avant toute mise en production, valider chaque point ci-dessous :
 2. S'assurer que `cap_add: [SYS_RAWIO]` est bien présent et que les périphériques (`/dev/nvme0`, `/dev/nvme0n1`, `/dev/sda`) sont mappés. Pour les NVMe, mapper aussi le contrôleur `/dev/nvme0` en plus du namespace `/dev/nvme0n1`.
 3. Les disques derrière certains contrôleurs RAID matériels (MegaRAID, HP SmartArray) nécessitent un type `-d megaraid,N` spécifique.
 
-### 5.3. La console VNC ne se connecte pas (`WebSocket closed 1006`)
-1. Vérifier que la VM possède bien un périphérique `<graphics type='vnc'/>` :
+### 5.3. La console VNC ou SPICE (ex. HAOS) affiche un diagnostic ou ne se connecte pas
+1. IronDock détecte automatiquement le protocole configuré (`VNC`, `SPICE` ou `Série`) et s'appuie sur la chaîne **Socket UNIX → TCP (`127.0.0.1` / `::1`) → `virDomainOpenGraphicsFD`** via `/var/run/libvirt/libvirt-sock` (le même mécanisme natif que Cockpit : fonctionne même sans port TCP ouvert ou avec `<listen type='none'/>`).
+2. Vérifier la configuration graphique de la VM sur l'hôte :
    ```bash
    virsh domdisplay <nom-vm>
+   virsh dumpxml <nom-vm> | grep -A 5 "<graphics"
    ```
-   Si la VM est uniquement en `spice://`, ajouter un affichage VNC ou utiliser la console série (`virsh console`).
-2. Si IronDock tourne en mode `bridge` (et non `network_mode: host`), `127.0.0.1:5901` à l'intérieur du conteneur ne correspond pas au `127.0.0.1` de l'hôte ! Solutions :
-   - Utiliser `network_mode: host` (et bind IronDock sur `127.0.0.1:8000` derrière Nginx), **ou**
-   - Configurer QEMU pour écouter sur un socket UNIX ou sur l'IP du bridge Docker et définir `VNC_HOST_OVERRIDE`.
-3. Vérifier dans le reverse-proxy Nginx que `proxy_http_version 1.1`, `Upgrade` et `Connection "upgrade"` sont configurés et que `proxy_read_timeout` est élevé (ex. `3600s`).
+3. **Cas particulier SPICE + OpenGL (`<gl enable='yes'/>`)** : le client navigateur `spice-html5` ne décode pas les flux DMA-BUF GPU locaux. Sur une VM HAOS/KVM avec OpenGL forcé, désactivez `<gl enable='yes'/>` (ou ajoutez `<graphics type='vnc' autoport='yes' listen='127.0.0.1'/>`) pour l'affichage web, ou basculez sur l'onglet **Série** (`ha >`).
+4. **Mot de passe VNC / SPICE** : si la VM définit un `passwd` dans libvirt, IronDock affiche automatiquement une invite de déverrouillage dans la console.
+5. Vérifier dans le reverse-proxy Nginx que `proxy_http_version 1.1`, `Upgrade`, `Connection "upgrade"` et `proxy_read_timeout 3600s` sont actifs sur `/ws/`.
 
 ### 5.4. La console série reste noire après connexion
 La VM invitée doit exposer un terminal `ttyS0` au noyau Linux :
@@ -211,7 +211,7 @@ sudo update-grub && sudo systemctl enable --now serial-getty@ttyS0.service
    - `destroy` coupe immédiatement le processus QEMU (risque de corruption du système de fichiers invité, équivalent à débrancher l'alimentation) — protégé dans l'UI par une boîte de dialogue de confirmation explicite.
 3. **Adresses IP des VMs** : Si la VM utilise un bridge réseau externe (sans DHCP géré par libvirt) et que `qemu-guest-agent` n'est pas installé dans l'invité, libvirt peut ne pas remonter son IP. Installer `qemu-guest-agent` dans les VMs invitées pour une remontée fiable.
 4. **Pare-feu & VNC** : Ne jamais exposer les ports 5900-5999 sur l'interface publique de l'hôte. IronDock proxifie tout via le port HTTPS/WSS unique du reverse-proxy.
-5. **Protocole SPICE** : L'interface détecte les VMs SPICE et invite à utiliser la console série ou à activer un listener VNC pour l'affichage graphique embarqué.
+5. **Protocole SPICE (ex. HAOS)** : Pris en charge nativement dans l'onglet **SPICE** via `@spice-project/spice-html5` et le proxy `/ws/vms/{id}/spice` (multi-canaux + `openGraphicsFD`). Seul le rendu OpenGL DMA-BUF local (`<gl enable='yes'/>`) n'est pas décodable par un client web.
 
 ---
 

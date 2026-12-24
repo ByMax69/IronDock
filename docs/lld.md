@@ -268,9 +268,10 @@ Format : `application/json` (UTF-8)
 
 | Endpoint | Direction | Protocole | Usage |
 | :--- | :--- | :--- | :--- |
-| `WS /ws/metrics?ticket=<t>` | Serveur → Client (JSON) | Text JSON | Diffuse toutes les 2 s `{type: "telemetry", host, network, smart, vms, containers, alerts}`. |
-| `WS /ws/vms/{vm_id}/vnc?ticket=<t>` | Bidirectionnel | Binary (`binary`) | Flux RFB brut proxifié pour `noVNC`. |
-| `WS /ws/vms/{vm_id}/serial?ticket=<t>` | Bidirectionnel | Text / Binary | Flux TTY série VM pour `xterm.js` + messages de contrôle JSON `{"type":"resize","cols":120,"rows":35}`. |
+| `WS /ws/metrics?ticket=<t>` | Serveur → Client (JSON) | Text JSON | Diffuse toutes les 2 s `{type: "telemetry", host, network, smart, mounts, vms, containers, alerts}`. |
+| `WS /ws/vms/{vm_id}/vnc?token=<t>` | Bidirectionnel | Binary | Flux RFB brut proxifié pour `noVNC` (Unix → TCP → `openGraphicsFD`). |
+| `WS /ws/vms/{vm_id}/spice?token=<t>` | Bidirectionnel (multi-canaux) | Binary (`binary`) | Flux SPICE natif proxifié pour `@spice-project/spice-html5` (ex. HAOS, desktop KVM). |
+| `WS /ws/vms/{vm_id}/serial?token=<t>` | Bidirectionnel | Text / Binary | Flux TTY série VM pour `xterm.js` + messages JSON `resize`/`ping`. |
 
 ---
 

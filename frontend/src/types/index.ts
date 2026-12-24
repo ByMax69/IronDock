@@ -263,9 +263,29 @@ export interface VmConsoleCapabilities {
   vnc_available: boolean;
   spice_available: boolean;
   serial_available: boolean;
+  vnc_index?: number | null;
   vnc_port?: number | null;
   vnc_host?: string | null;
   vnc_socket?: string | null;
+  vnc_password_required?: boolean;
+  spice_index?: number | null;
+  spice_port?: number | null;
+  spice_tls_port?: number | null;
+  spice_host?: string | null;
+  spice_socket?: string | null;
+  spice_password_required?: boolean;
+}
+
+export interface VmConsoleInfo {
+  vm_id: string;
+  vm_name: string;
+  vm_status: UnifiedStatus;
+  console: VmConsoleCapabilities;
+  console_token: string;
+  token_expires_in: number;
+  vnc_ws_path: string;
+  spice_ws_path: string;
+  serial_ws_path: string;
 }
 
 export interface VmInfo {

@@ -186,6 +186,7 @@ IronDock est conçu pour être exposé **exclusivement derrière un reverse-prox
 - **Décision** : Lecture prioritaire depuis `HOST_PROC` (`/host/proc/net/dev`) si monté, avec repli sur `/proc/net/dev`.
 - **Compromis** : Permet de lire le trafic réel des interfaces de l'hôte même lorsque le conteneur fonctionne en mode bridge isolé. En revanche, pour les VMs dont VNC écoute sur `127.0.0.1` de l'hôte, `network_mode: host` ou un socket UNIX VNC reste nécessaire.
 
-### ADR-04 : VNC/noVNC + Série/xterm.js vs SPICE HTML5
-- **Décision** : Implémentation complète et robuste de **noVNC** (RFB) et **xterm.js** (console série), avec détection et signalement des domaines configurés uniquement en SPICE.
-- **Compromis** : `noVNC` offre une compatibilité navigateur supérieure et une maintenance active comparée à `spice-html5`. La documentation d'exploitation détaille comment activer VNC ou une console série sur les VMs SPICE existantes.
+### ADR-04 : Consoles Graphiques (VNC noVNC + SPICE HTML5) & Mécanisme `virDomainOpenGraphicsFD`
+- **Décision** : Prise en charge native des **3 protocoles** directement dans le navigateur : **VNC** (`@novnc/novnc`), **SPICE** (`@spice-project/spice-html5`, indispensable pour Home Assistant OS / HAOS et les VMs créées via virt-manager/Cockpit) et **Série TTY** (`@xterm/xterm`).
+- **Transport backend** : Chaîne de connexion résiliente : socket UNIX → TCP (`127.0.0.1` / `::1` / `VNC_HOST_OVERRIDE`) → **`virDomainOpenGraphicsFD`** (passage de descripteur de fichier natif via `libvirtd`, identique à Cockpit : fonctionne même avec `<listen type='none'/>`, en mode Docker bridge, ou avec des sockets UNIX non montés).
+- **Authentification multi-canaux** : `GET /api/v1/vms/{id}/console-info` délivre un `console_token` éphémère (TTL 60 s) strictement scopé à une seule VM afin que SPICE puisse ouvrir ses canaux multiples (Main, Display, Inputs, Cursor) sans échec `4403`.

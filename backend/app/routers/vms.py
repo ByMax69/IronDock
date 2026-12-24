@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.core.audit import record_audit_event
-from app.core.security import AuthenticatedUser, extract_client_ip, require_role
+from app.core.security import AuthenticatedUser, AuthStore, extract_client_ip, get_auth_store, require_role
 from app.models.schemas import (
     VmActionRequest,
     VmActionResponse,
@@ -87,15 +87,20 @@ async def vm_action(
 @router.get("/{vm_id}/console-info", response_model=VmConsoleInfoResponse)
 async def vm_console_info(
     vm_id: str,
-    _user: AuthenticatedUser = Depends(require_role("operator")),
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    store: AuthStore = Depends(get_auth_store),
     services: ServiceContainer = Depends(get_services),
 ) -> VmConsoleInfoResponse:
     vm = await services.libvirt_service.get_vm(vm_id)
+    token = store.issue_console_token(user, vm.id, ttl_seconds=60)
     return VmConsoleInfoResponse(
         vm_id=vm.id,
         vm_name=vm.name,
         vm_status=vm.status,
         console=vm.console,
+        console_token=token,
+        token_expires_in=60,
         vnc_ws_path=f"/ws/vms/{vm.id}/vnc",
+        spice_ws_path=f"/ws/vms/{vm.id}/spice",
         serial_ws_path=f"/ws/vms/{vm.id}/serial",
     )

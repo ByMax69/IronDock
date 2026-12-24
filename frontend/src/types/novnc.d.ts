@@ -10,6 +10,7 @@ declare module "@novnc/novnc" {
     addEventListener(event: string, listener: (ev: any) => void): void;
     removeEventListener(event: string, listener: (ev: any) => void): void;
     clipboardPasteFrom(text: string): void;
+    sendCredentials(credentials: { username?: string; password?: string; target?: string }): void;
     sendKey(keysym: number, code: string | null, down?: boolean): void;
     sendCtrlAltDel(): void;
     focus(): void;

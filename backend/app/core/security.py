@@ -77,6 +77,7 @@ class AuthStore:
         self.linux_auth = LinuxAuthenticator(settings)
         self.keycloak = KeycloakOidcClient(settings)
         self._ws_tickets: dict[str, tuple[AuthenticatedUser, float]] = {}
+        self._console_tokens: dict[str, tuple[AuthenticatedUser, str, float]] = {}
         self._failed_logins: dict[str, deque[float]] = defaultdict(deque)
         self._load_users()
 
@@ -248,11 +249,32 @@ class AuthStore:
             return None
         return user
 
+    def issue_console_token(self, user: AuthenticatedUser, vm_id: str, ttl_seconds: int = 60) -> str:
+        """Issue a short-lived multi-channel token scoped strictly to one VM console (required by SPICE)."""
+        self._prune_expired_tickets()
+        token = secrets.token_urlsafe(32)
+        self._console_tokens[token] = (user, vm_id, time.monotonic() + ttl_seconds)
+        return token
+
+    def verify_console_token(self, token: str, vm_id: str) -> AuthenticatedUser | None:
+        """Verify a VM-scoped console token without consuming it (SPICE opens multiple WS channels)."""
+        self._prune_expired_tickets()
+        entry = self._console_tokens.get(token)
+        if not entry:
+            return None
+        user, scoped_vm_id, expires_at = entry
+        if time.monotonic() > expires_at or scoped_vm_id != vm_id:
+            return None
+        return user
+
     def _prune_expired_tickets(self) -> None:
         now = time.monotonic()
         expired = [k for k, (_, exp) in self._ws_tickets.items() if now > exp]
         for k in expired:
             self._ws_tickets.pop(k, None)
+        expired_c = [k for k, (_, _, exp) in self._console_tokens.items() if now > exp]
+        for k in expired_c:
+            self._console_tokens.pop(k, None)
 
 
 def get_auth_store(request: Request) -> AuthStore:
@@ -322,12 +344,18 @@ def authenticate_websocket(
     websocket: WebSocket,
     store: AuthStore,
     min_role: Role = "viewer",
+    vm_id: str | None = None,
 ) -> AuthenticatedUser | None:
-    """Validate WebSocket via ephemeral ticket, cookie, or Authorization header."""
+    """Validate WebSocket via VM console token, single-use ticket, cookie, or Authorization header."""
     user: AuthenticatedUser | None = None
-    ticket = websocket.query_params.get("ticket")
-    if ticket:
-        user = store.consume_ws_ticket(ticket)
+    console_token = websocket.query_params.get("token")
+    if console_token and vm_id:
+        user = store.verify_console_token(console_token, vm_id)
+
+    if user is None:
+        ticket = websocket.query_params.get("ticket")
+        if ticket:
+            user = store.consume_ws_ticket(ticket)
 
     if user is None:
         token = websocket.cookies.get(store.settings.cookie_name)

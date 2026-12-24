@@ -301,9 +301,17 @@ class VmConsoleCapabilities(BaseModel):
     vnc_available: bool = False
     spice_available: bool = False
     serial_available: bool = False
+    vnc_index: int | None = None
     vnc_port: int | None = None
     vnc_host: str | None = None
     vnc_socket: str | None = None
+    vnc_password_required: bool = False
+    spice_index: int | None = None
+    spice_port: int | None = None
+    spice_tls_port: int | None = None
+    spice_host: str | None = None
+    spice_socket: str | None = None
+    spice_password_required: bool = False
 
 
 class VmInfo(BaseModel):
@@ -345,7 +353,10 @@ class VmConsoleInfoResponse(BaseModel):
     vm_name: str
     vm_status: UnifiedStatus
     console: VmConsoleCapabilities
+    console_token: str
+    token_expires_in: int = 60
     vnc_ws_path: str
+    spice_ws_path: str
     serial_ws_path: str
 
 

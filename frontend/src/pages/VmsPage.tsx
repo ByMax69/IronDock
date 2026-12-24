@@ -241,21 +241,28 @@ export const VmsPage: React.FC<VmsPageProps> = ({ onOpenConsole }) => {
                     {vm.ip_addresses.length > 0 ? vm.ip_addresses.join(", ") : <span className="text-slate-400">—</span>}
                   </td>
                   <td className="px-4 py-3">
-                    <button
-                      onClick={() => onOpenConsole(vm)}
-                      disabled={!canOperate || vm.status !== "UP"}
-                      title={
-                        !canOperate
-                          ? "Rôle operator requis"
-                          : vm.status !== "UP"
-                          ? "VM arrêtée"
-                          : "Ouvrir la console intégrée (VNC / Série)"
-                      }
-                      className="inline-flex items-center gap-1.5 rounded border border-pf-blue px-2.5 py-1 font-medium text-pf-blue dark:text-pf-blue-light hover:bg-pf-blue hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition"
-                    >
-                      <Terminal className="h-3.5 w-3.5" />
-                      Console
-                    </button>
+                    <div className="flex flex-col items-start gap-1">
+                      <button
+                        onClick={() => onOpenConsole(vm)}
+                        disabled={!canOperate || vm.status !== "UP"}
+                        title={
+                          !canOperate
+                            ? "Rôle operator requis"
+                            : vm.status !== "UP"
+                            ? "VM arrêtée"
+                            : "Ouvrir la console intégrée (VNC / SPICE / Série)"
+                        }
+                        className="inline-flex items-center gap-1.5 rounded border border-pf-blue px-2.5 py-1 font-medium text-pf-blue dark:text-pf-blue-light hover:bg-pf-blue hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition"
+                      >
+                        <Terminal className="h-3.5 w-3.5" />
+                        Console
+                      </button>
+                      <div className="flex gap-1 text-[10px] font-mono text-slate-400">
+                        {vm.console.vnc_available && <span className="rounded bg-slate-100 dark:bg-slate-800 px-1">VNC</span>}
+                        {vm.console.spice_available && <span className="rounded bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-1">SPICE</span>}
+                        {vm.console.serial_available && <span className="rounded bg-slate-100 dark:bg-slate-800 px-1">TTY</span>}
+                      </div>
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex items-center justify-end gap-1.5">

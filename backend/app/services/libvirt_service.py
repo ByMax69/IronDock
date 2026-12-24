@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -33,7 +34,7 @@ STATE_MAP: dict[int, tuple[UnifiedStatus, str]] = {
 
 
 def parse_domain_console_xml(xml_str: str) -> VmConsoleCapabilities:
-    """Extract VNC, SPICE and Serial console capabilities from libvirt domain XML."""
+    """Extract VNC, SPICE and Serial console capabilities & indices from libvirt domain XML."""
     caps = VmConsoleCapabilities()
     try:
         root = ET.fromstring(xml_str)
@@ -44,26 +45,41 @@ def parse_domain_console_xml(xml_str: str) -> VmConsoleCapabilities:
     if devices is None:
         return caps
 
-    for graphics in devices.findall("graphics"):
+    for idx, graphics in enumerate(devices.findall("graphics")):
         gtype = graphics.attrib.get("type", "").lower()
+        listen_el = graphics.find("listen")
+        ltype = listen_el.attrib.get("type", "").lower() if listen_el is not None else ""
+        listen_addr = listen_el.attrib.get("address") if (listen_el is not None and ltype == "address") else None
+        listen_sock = listen_el.attrib.get("socket") if (listen_el is not None and ltype == "socket") else None
+        has_passwd = bool(graphics.attrib.get("passwd"))
+
         if gtype == "vnc":
             caps.vnc_available = True
+            caps.vnc_index = idx
+            caps.vnc_password_required = has_passwd
             port_str = graphics.attrib.get("port")
             if port_str and port_str.isdigit():
                 port_num = int(port_str)
                 if port_num > 0:
                     caps.vnc_port = port_num
-            caps.vnc_host = graphics.attrib.get("listen") or "127.0.0.1"
-            caps.vnc_socket = graphics.attrib.get("socket")
-            listen_el = graphics.find("listen")
-            if listen_el is not None:
-                ltype = listen_el.attrib.get("type")
-                if ltype == "address" and listen_el.attrib.get("address"):
-                    caps.vnc_host = listen_el.attrib["address"]
-                elif ltype == "socket" and listen_el.attrib.get("socket"):
-                    caps.vnc_socket = listen_el.attrib["socket"]
+            caps.vnc_host = listen_addr or graphics.attrib.get("listen") or ("127.0.0.1" if ltype != "none" else None)
+            caps.vnc_socket = listen_sock or graphics.attrib.get("socket")
         elif gtype == "spice":
             caps.spice_available = True
+            caps.spice_index = idx
+            caps.spice_password_required = has_passwd
+            port_str = graphics.attrib.get("port")
+            if port_str and port_str.isdigit():
+                port_num = int(port_str)
+                if port_num > 0:
+                    caps.spice_port = port_num
+            tls_port_str = graphics.attrib.get("tlsPort")
+            if tls_port_str and tls_port_str.isdigit():
+                tls_num = int(tls_port_str)
+                if tls_num > 0:
+                    caps.spice_tls_port = tls_num
+            caps.spice_host = listen_addr or graphics.attrib.get("listen") or ("127.0.0.1" if ltype != "none" else None)
+            caps.spice_socket = listen_sock or graphics.attrib.get("socket")
 
     if devices.find("serial") is not None or devices.find("console") is not None:
         caps.serial_available = True
@@ -271,6 +287,20 @@ class LibvirtService:
             return self._domain_to_schema(domain)
 
         return await asyncio.to_thread(_exec)
+
+    def open_graphics_socket_sync(self, vm_id: str, graphics_index: int = 0) -> socket.socket:
+        """Open a live socket to QEMU VNC/SPICE via libvirt openGraphicsFD (Cockpit mechanism)."""
+        _conn, domain = self._find_domain_sync(vm_id)
+        if not domain.isActive():
+            raise HTTPException(status_code=400, detail="La VM doit être démarrée pour ouvrir la console graphique.")
+        skipauth = getattr(libvirt, "VIR_DOMAIN_OPEN_GRAPHICS_SKIPAUTH", 1)
+        try:
+            fd = domain.openGraphicsFD(graphics_index, skipauth)
+        except Exception:
+            fd = domain.openGraphicsFD(graphics_index, 0)
+        sock = socket.socket(fileno=fd)
+        sock.setblocking(False)
+        return sock
 
     def open_serial_stream_sync(self, vm_id: str) -> tuple[Any, Any, Any]:
         """Open a non-blocking libvirt console stream for serial TTY bridging."""

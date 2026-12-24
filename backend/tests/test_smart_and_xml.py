@@ -78,10 +78,31 @@ def test_parse_domain_console_xml_vnc_and_serial() -> None:
     """
     caps = parse_domain_console_xml(xml)
     assert caps.vnc_available is True
+    assert caps.vnc_index == 0
     assert caps.vnc_port == 5905
     assert caps.vnc_host == "127.0.0.1"
     assert caps.serial_available is True
     assert caps.spice_available is False
+
+
+def test_parse_domain_console_xml_spice_haos() -> None:
+    xml = """
+    <domain type='kvm'>
+      <devices>
+        <graphics type='spice' port='5901' autoport='yes' listen='127.0.0.1'>
+          <listen type='address' address='127.0.0.1'/>
+        </graphics>
+        <console type='pty'/>
+      </devices>
+    </domain>
+    """
+    caps = parse_domain_console_xml(xml)
+    assert caps.spice_available is True
+    assert caps.spice_index == 0
+    assert caps.spice_port == 5901
+    assert caps.spice_host == "127.0.0.1"
+    assert caps.vnc_available is False
+    assert caps.serial_available is True
 
 
 def test_parse_fstab_and_proc_mounts() -> None:

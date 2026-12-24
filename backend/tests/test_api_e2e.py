@@ -187,29 +187,44 @@ def test_fstab_mounts_endpoint_and_coalesced_rfb_vnc(client: TestClient) -> None
     assert "/" in mountpoints
     assert "/dev/sda1" in devices and "/dev/sdb1" in devices
 
-    # 2. VNC RFB session with coalesced SetPixelFormat + SetEncodings + FramebufferUpdateRequest (iOS WebKit behavior)
+    # 2. Console-info multi-channel token + VNC RFB coalesced frames (PC & iOS WebKit)
     vms = client.get("/api/v1/vms", headers=headers).json()["items"]
-    up_vm = next(v for v in vms if v["status"] == "UP")
-    ticket = client.post("/api/v1/auth/ws-ticket", headers=headers).json()["ticket"]
+    up_vms = [v for v in vms if v["status"] == "UP"]
+    up_vm = up_vms[0]
+    other_vm = up_vms[1]
+    info = client.get(f"/api/v1/vms/{up_vm['id']}/console-info", headers=headers)
+    assert info.status_code == 200
+    cinfo = info.json()
+    assert cinfo["console_token"]
+    assert cinfo["spice_ws_path"].endswith("/spice")
+    console_token = cinfo["console_token"]
 
-    with client.websocket_connect(f"/ws/vms/{up_vm['id']}/vnc?ticket={ticket}") as ws:
-        ver = ws.receive_bytes()
-        assert ver.startswith(b"RFB 003.008")
-        ws.send_bytes(b"RFB 003.008\n")
-        sec_types = ws.receive_bytes()
-        assert sec_types == b"\x01\x01"
-        ws.send_bytes(b"\x01")
-        sec_res = ws.receive_bytes()
-        assert sec_res == b"\x00\x00\x00\x00"
-        ws.send_bytes(b"\x01")  # ClientInit shared=1
-        server_init = ws.receive_bytes()
-        assert len(server_init) >= 24
+    # Console token is reusable across multiple channels on the same VM (needed for SPICE)
+    for _ in range(2):
+        with client.websocket_connect(f"/ws/vms/{up_vm['id']}/vnc?token={console_token}") as ws:
+            ver = ws.receive_bytes()
+            assert ver.startswith(b"RFB 003.008")
+            ws.send_bytes(b"RFB 003.008\n")
+            sec_types = ws.receive_bytes()
+            assert sec_types == b"\x01\x01"
+            ws.send_bytes(b"\x01")
+            sec_res = ws.receive_bytes()
+            assert sec_res == b"\x00\x00\x00\x00"
+            ws.send_bytes(b"\x01")  # ClientInit shared=1
+            server_init = ws.receive_bytes()
+            assert len(server_init) >= 24
 
-        # Coalesced SetPixelFormat (20B) + SetEncodings (8B, 1 encoding) + FramebufferUpdateRequest (10B)
-        set_pf = b"\x00" + b"\x00" * 19
-        set_enc = b"\x02\x00\x00\x01\x00\x00\x00\x00"
-        fb_req = b"\x03\x00\x00\x00\x00\x00\x02\x80\x01\x68"
-        ws.send_bytes(set_pf + set_enc + fb_req)
-        fb_update = ws.receive_bytes()
-        assert fb_update[0] == 0  # RFB FramebufferUpdate message type
-        assert len(fb_update) > 1000
+            # Coalesced SetPixelFormat (20B) + SetEncodings (8B, 1 encoding) + FramebufferUpdateRequest (10B)
+            set_pf = b"\x00" + b"\x00" * 19
+            set_enc = b"\x02\x00\x00\x01\x00\x00\x00\x00"
+            fb_req = b"\x03\x00\x00\x00\x00\x00\x02\x80\x01\x68"
+            ws.send_bytes(set_pf + set_enc + fb_req)
+            fb_update = ws.receive_bytes()
+            assert fb_update[0] == 0  # RFB FramebufferUpdate message type
+            assert len(fb_update) > 1000
+
+    # Console token scoped to up_vm MUST NOT work on another VM when no session cookie is present
+    client.cookies.clear()
+    with pytest.raises(Exception):
+        with client.websocket_connect(f"/ws/vms/{other_vm['id']}/vnc?token={console_token}"):
+            pass
