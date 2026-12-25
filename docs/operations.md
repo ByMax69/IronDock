@@ -124,13 +124,19 @@ Un garde-fou anti-lockout empêche de désactiver simultanément les 3 fournisse
 3. Configurez URL / Realm / Client ID dans la page **Authentification** de l'UI (ou dans `.env` avec `AUTH_METHODS=keycloak` / `linux,keycloak`).
 4. **Derrière un reverse-proxy HTTPS (Nginx, Traefik, Caddy, NPM)** : assurez-vous que le proxy transmet `X-Forwarded-Proto: https` et `X-Forwarded-Host`. IronDock accepte par défaut les en-têtes proxy depuis loopback et réseaux privés RFC 1918 (`127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1`) et génère automatiquement la `redirect_uri` en `https://`. Vous pouvez aussi forcer explicitement la `Redirect URI personnalisée` dans l'UI *Authentification* (ou via `KEYCLOAK_REDIRECT_URI`).
 
-#### Installer la WebApp (PWA) sur Smartphone
+#### Installer et mettre à jour la WebApp (PWA) sur Smartphone / Desktop
 - **Android (Chrome / Edge)** : ouvrir IronDock en HTTPS → cliquer sur **« Installer l'app »** dans la barre supérieure (ou menu navigateur → *Installer l'application*).
 - **iOS (Safari)** : ouvrir IronDock → bouton *Partager* → *Sur l'écran d'accueil*. La barre d'état iOS est configurée en mode solide (`black`) avec marge `safe-area-inset-top` pour préserver l'accès complet à la barre supérieure et aux contrôles de console VNC.
+- **Mises à jour automatiques de la WebApp** : lors de chaque nouveau déploiement Docker, l'empreinte `build_id` dans `/api/v1/health` change automatiquement et le Service Worker vérifie les mises à jour au retour au premier plan et toutes les 5 minutes. Un bandeau **« Nouvelle version d'IronDock disponible — Mettre à jour maintenant »** s'affiche alors en haut de l'écran (un bouton manuel **MàJ** est aussi disponible en bas du menu latéral) : un clic purge les anciens caches PWA et recharge la nouvelle version proprement.
 
-#### Surveillance des points de montage (`/etc/fstab` & `/dev/sd*`, `nvme*`)
+#### Surveillance des points de montage (`/etc/fstab` & `/dev/sd*`, `nvme*`) & Inhibition de FS
 - [docker-compose.yml](../docker-compose.yml) monte `/etc/fstab` en lecture seule sur `/host/etc/fstab:ro` ainsi que `/` sur `/host/root:ro` (`rslave`).
 - IronDock croise `/host/etc/fstab` et `/host/proc/mounts` pour remonter l'occupation réelle et alerter immédiatement si un montage `fstab` (`/`, `/dev/sda1`, `/dev/sdb1`, etc.) est **non monté**, basculé en **lecture seule (`ro`)** ou à ≥ 80% / ≥ 90% d'occupation.
+- Dans **Stockage & SMART**, chaque point de montage dispose d'un bouton **Inhiber** (`operator+`) permettant de masquer un FS volontairement non surveillé (ex. disque de sauvegarde amovible ou partition `/boot/efi`), de couper ses alertes et de le réactiver à tout moment depuis le filtre **Inhibés**.
+
+#### Visibilité et ouverture des URLs Traefik (Conteneurs Docker)
+- Pour tout conteneur disposant de labels Traefik (`traefik.http.routers.<nom>.rule=Host(\`...\`)` sans `traefik.enable=false`), IronDock détecte automatiquement le protocole (`https://` si `tls=true`, `tls.certresolver` ou entrypoint `websecure`/`https`, sinon `http://`) ainsi que l'éventuel `PathPrefix(...)`.
+- Les URLs apparaissent en badges cliquables dans les vues **Cartes** et **Tableau** de la page **Conteneurs**, sont indexées dans la recherche globale (`Ctrl+K`) et s'ouvrent dans un nouvel onglet (`noopener noreferrer`).
 
 ### 2.5. Build Multi-Architecture (`amd64` / `arm64`)
 ```bash

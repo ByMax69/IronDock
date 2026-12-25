@@ -101,6 +101,8 @@ class TelemetryHub:
                     )
         if self._latest_mounts:
             for m in self._latest_mounts.items:
+                if m.ignored:
+                    continue
                 if m.status in {"UNMOUNTED", "CRITICAL", "WARNING"}:
                     alerts.append(
                         HostAlert(

@@ -1,7 +1,7 @@
 /* IronDock PWA Service Worker — caches ONLY public static app shell assets.
- * Security rule: NEVER cache /api/*, /ws/*, or authenticated responses. */
+ * Security rule: NEVER cache /api/*, /ws/*, /sw.js, or authenticated responses. */
 
-const CACHE_NAME = "irondock-shell-v2";
+const CACHE_NAME = "irondock-shell-v3";
 const STATIC_ASSETS = [
   "/",
   "/manifest.webmanifest",
@@ -14,7 +14,21 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {})
   );
-  self.skipWaiting();
+  // First install activates immediately; subsequent updates wait for user confirmation via SKIP_WAITING
+  if (!self.registration.active) {
+    self.skipWaiting();
+  }
+});
+
+self.addEventListener("message", (event) => {
+  const type = event.data && event.data.type;
+  if (type === "SKIP_WAITING") {
+    self.skipWaiting();
+  } else if (type === "CLEAR_CACHES") {
+    event.waitUntil(
+      caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+    );
+  }
 });
 
 self.addEventListener("activate", (event) => {
@@ -33,8 +47,12 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept or cache API calls, WebSockets or auth callbacks
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/ws/")) {
+  // Never intercept or cache API calls, WebSockets, auth callbacks, or sw.js itself
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/ws/") ||
+    url.pathname === "/sw.js"
+  ) {
     return;
   }
 

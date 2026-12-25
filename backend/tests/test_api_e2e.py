@@ -426,3 +426,58 @@ def test_sfr_box_nb6vac_config_security_and_metrics(client: TestClient) -> None:
     assert hist.status_code == 200
     assert len(hist.json()["points"]) >= 100
     assert hist.json()["summary"]["total_rx_bytes"] > 0
+
+
+def test_fs_inhibition_traefik_urls_and_health_build_id(client: TestClient) -> None:
+    admin_headers = _auth_headers(client, "admin", "admin123!")
+    viewer_headers = _auth_headers(client, "viewer", "viewer123!")
+
+    # 1. Health exposes build_id for PWA update checks
+    health = client.get("/api/v1/health").json()
+    assert health["build_id"]
+
+    # 2. Traefik URLs exposed on containers and searchable
+    containers = client.get("/api/v1/containers", headers=viewer_headers).json()["items"]
+    grafana = next(c for c in containers if c["name"] == "grafana-dashboards")
+    assert "https://grafana.homelab.local" in grafana["traefik_urls"]
+
+    search_traefik = client.get("/api/v1/search?q=grafana.homelab.local", headers=viewer_headers).json()
+    assert search_traefik["total"] >= 1
+
+    # 3. Filesystem inhibition CRUD + RBAC + alert suppression
+    assert (
+        client.post(
+            "/api/v1/host/mounts/ignore",
+            json={"mountpoint": "/mnt/hdd-docker"},
+            headers=viewer_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/v1/host/mounts/ignore",
+            json={"mountpoint": "not-an-absolute-path"},
+            headers=admin_headers,
+        ).status_code
+        == 422
+    )
+
+    ign = client.post(
+        "/api/v1/host/mounts/ignore",
+        json={"mountpoint": "/mnt/hdd-docker"},
+        headers=admin_headers,
+    )
+    assert ign.status_code == 200
+    ign_body = ign.json()
+    assert ign_body["ignored_count"] == 1
+    assert ign_body["alerts_count"] == 0
+    assert "/mnt/hdd-docker" in ign_body["ignored_mounts"]
+
+    # Re-enable mountpoint
+    unign = client.delete(
+        "/api/v1/host/mounts/ignore?mountpoint=/mnt/hdd-docker",
+        headers=admin_headers,
+    )
+    assert unign.status_code == 200
+    assert unign.json()["ignored_count"] == 0
+    assert unign.json()["alerts_count"] == 1

@@ -125,6 +125,7 @@ class FstabMountInfo(BaseModel):
     free_bytes: int | None = None
     percent: float | None = None
     alerts: list[str] = Field(default_factory=list)
+    ignored: bool = False
 
 
 class FstabMountsResponse(BaseModel):
@@ -135,7 +136,13 @@ class FstabMountsResponse(BaseModel):
     mounted: int = 0
     unmounted: int = 0
     alerts_count: int = 0
+    ignored_count: int = 0
+    ignored_mounts: list[str] = Field(default_factory=list)
     items: list[FstabMountInfo] = Field(default_factory=list)
+
+
+class MountIgnoreRequest(BaseModel):
+    mountpoint: str = Field(min_length=1, max_length=256)
 
 
 class NetworkSample(BaseModel):
@@ -547,6 +554,7 @@ class ContainerInfo(BaseModel):
     mem_limit_bytes: int | None = None
     labels: dict[str, str] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list)
+    traefik_urls: list[str] = Field(default_factory=list)
 
 
 class ContainerListResponse(BaseModel):
@@ -601,4 +609,5 @@ class ConnectorHealth(BaseModel):
 class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"]
     version: str
+    build_id: str = ""
     connectors: ConnectorHealth

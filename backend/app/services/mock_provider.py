@@ -194,8 +194,16 @@ class MockInfrastructureState:
                 cpu_percent=2.4,
                 mem_used_bytes=92 * 1024 * 1024,
                 mem_limit_bytes=512 * 1024 * 1024,
-                labels={"com.irondock.tier": "ingress", "env": "prod"},
+                labels={
+                    "com.irondock.tier": "ingress",
+                    "env": "prod",
+                    "traefik.enable": "true",
+                    "traefik.http.routers.traefik.rule": "Host(`traefik.homelab.local`)",
+                    "traefik.http.routers.traefik.entrypoints": "websecure",
+                    "traefik.http.routers.traefik.tls": "true",
+                },
                 tags=["ingress", "prod", "v3.2"],
+                traefik_urls=["https://traefik.homelab.local"],
             ),
             "d42e77ab883c11f2000000000000000000000000000000000000000000000002": ContainerInfo(
                 id="d42e77ab883c11f2000000000000000000000000000000000000000000000002",
@@ -210,8 +218,16 @@ class MockInfrastructureState:
                 cpu_percent=5.8,
                 mem_used_bytes=428 * 1024 * 1024,
                 mem_limit_bytes=2 * 1024 * 1024 * 1024,
-                labels={"com.irondock.tier": "observability", "env": "prod"},
+                labels={
+                    "com.irondock.tier": "observability",
+                    "env": "prod",
+                    "traefik.enable": "true",
+                    "traefik.http.routers.prom.rule": "Host(`prometheus.homelab.local`)",
+                    "traefik.http.routers.prom.entrypoints": "websecure",
+                    "traefik.http.routers.prom.tls.certresolver": "letsencrypt",
+                },
                 tags=["observability", "metrics", "v2.55.1"],
+                traefik_urls=["https://prometheus.homelab.local"],
             ),
             "e89b12cd440a77e3000000000000000000000000000000000000000000000003": ContainerInfo(
                 id="e89b12cd440a77e3000000000000000000000000000000000000000000000003",
@@ -258,8 +274,16 @@ class MockInfrastructureState:
                 cpu_percent=3.2,
                 mem_used_bytes=214 * 1024 * 1024,
                 mem_limit_bytes=1024 * 1024 * 1024,
-                labels={"com.irondock.tier": "observability", "env": "prod"},
+                labels={
+                    "com.irondock.tier": "observability",
+                    "env": "prod",
+                    "traefik.enable": "true",
+                    "traefik.http.routers.grafana.rule": "Host(`grafana.homelab.local`)",
+                    "traefik.http.routers.grafana.entrypoints": "websecure",
+                    "traefik.http.routers.grafana.tls": "true",
+                },
                 tags=["observability", "ui", "11.4.0"],
+                traefik_urls=["https://grafana.homelab.local"],
             ),
         }
 

@@ -206,8 +206,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           </div>
 
           <div className="mt-3 space-y-3.5 flex-1">
-            {mounts && mounts.items.length > 0 ? (
-              mounts.items.slice(0, 6).map((m) => (
+            {mounts && mounts.items.filter((m) => !m.ignored).length > 0 ? (
+              mounts.items.filter((m) => !m.ignored).slice(0, 6).map((m) => (
                 <div key={m.mountpoint}>
                   <div className="flex items-center justify-between text-xs mb-1 gap-2">
                     <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 truncate flex items-center gap-1.5">

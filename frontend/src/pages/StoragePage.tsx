@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   CalendarClock,
   CheckCircle2,
+  Eye,
+  EyeOff,
   HardDrive,
   MemoryStick,
   Play,
@@ -29,7 +31,8 @@ export const StoragePage: React.FC = () => {
   const { smart, host, mounts, triggerRefresh } = useRealtime();
   const { user, canOperate } = useAuth();
   const isAdmin = user?.role === "admin";
-  const [mountFilter, setMountFilter] = useState<"ALL" | "FSTAB" | "ALERTS">("ALL");
+  const [mountFilter, setMountFilter] = useState<"ACTIVE" | "FSTAB" | "ALERTS" | "IGNORED" | "ALL">("ACTIVE");
+  const [busyMount, setBusyMount] = useState<string | null>(null);
 
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
@@ -182,6 +185,25 @@ export const StoragePage: React.FC = () => {
       setToast({ type: "err", msg: err?.message || "Impossible de démonter le tmpfs." });
     } finally {
       setTmpfsBusy(false);
+    }
+  };
+
+  const handleToggleIgnoreMount = async (mountpoint: string, currentlyIgnored: boolean) => {
+    setToast(null);
+    setBusyMount(mountpoint);
+    try {
+      if (currentlyIgnored) {
+        await api.unignoreMount(mountpoint);
+        setToast({ type: "ok", msg: `Point de montage ${mountpoint} réactivé dans la surveillance.` });
+      } else {
+        await api.ignoreMount(mountpoint);
+        setToast({ type: "ok", msg: `Point de montage ${mountpoint} inhibé (masqué du Dashboard et sans alerte).` });
+      }
+      triggerRefresh();
+    } catch (err: any) {
+      setToast({ type: "err", msg: err?.message || "Impossible de modifier l'état d'inhibition du FS." });
+    } finally {
+      setBusyMount(null);
     }
   };
 
@@ -693,16 +715,19 @@ export const StoragePage: React.FC = () => {
             </div>
             <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
               Source : {mounts?.fstab_path || "/host/etc/fstab"} •{" "}
-              {mounts ? `${mounts.mounted}/${mounts.total} monté(s)` : "Chargement..."}
+              {mounts ? `${mounts.mounted}/${mounts.total} actif(s) monté(s)` : "Chargement..."}
               {mounts && mounts.unmounted > 0 ? ` • ${mounts.unmounted} NON MONTÉ(S)` : ""}
+              {mounts && (mounts.ignored_count || 0) > 0 ? ` • ${mounts.ignored_count} inhibé(s)` : ""}
             </p>
           </div>
-          <div className="inline-flex rounded border border-slate-300 dark:border-slate-600 p-0.5 text-[11px]">
+          <div className="inline-flex flex-wrap rounded border border-slate-300 dark:border-slate-600 p-0.5 text-[11px]">
             {(
               [
-                ["ALL", "Tous"],
+                ["ACTIVE", "Actifs"],
                 ["FSTAB", "fstab"],
                 ["ALERTS", "Alertes"],
+                ["IGNORED", `Inhibés (${mounts?.ignored_count || 0})`],
+                ["ALL", "Tous"],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -729,34 +754,45 @@ export const StoragePage: React.FC = () => {
                 <th className="px-4 py-2.5">État</th>
                 <th className="px-4 py-2.5">Utilisé / Total</th>
                 <th className="px-4 py-2.5 w-48">Occupation</th>
+                {canOperate && <th className="px-4 py-2.5 text-right">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
               {(mounts?.items || [])
                 .filter((m) => {
-                  if (mountFilter === "FSTAB") return m.in_fstab;
-                  if (mountFilter === "ALERTS") return m.status !== "OK";
+                  const isIgnored = Boolean(m.ignored);
+                  if (mountFilter === "ACTIVE") return !isIgnored;
+                  if (mountFilter === "IGNORED") return isIgnored;
+                  if (mountFilter === "FSTAB") return m.in_fstab && !isIgnored;
+                  if (mountFilter === "ALERTS") return m.status !== "OK" && !isIgnored;
                   return true;
                 })
                 .map((m) => {
-                  const badgeStyle =
-                    m.status === "OK"
-                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                      : m.status === "WARNING"
-                      ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-                      : "bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300";
+                  const isIgnored = Boolean(m.ignored);
+                  const badgeStyle = isIgnored
+                    ? "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                    : m.status === "OK"
+                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                    : m.status === "WARNING"
+                    ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                    : "bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300";
                   return (
-                    <tr key={`${m.mountpoint}-${m.device}`}>
+                    <tr key={`${m.mountpoint}-${m.device}`} className={isIgnored ? "opacity-60 bg-slate-50/50 dark:bg-slate-900/40" : ""}>
                       <td className="px-4 py-2.5">
                         <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                          <span>{m.mountpoint}</span>
+                          <span className={isIgnored ? "line-through text-slate-500 dark:text-slate-400" : ""}>{m.mountpoint}</span>
                           {m.in_fstab && (
                             <span className="rounded bg-pf-blue/10 px-1.5 py-0.5 font-sans text-[10px] text-pf-blue dark:text-pf-blue-light">
                               fstab
                             </span>
                           )}
+                          {isIgnored && (
+                            <span className="rounded bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                              INHIBÉ
+                            </span>
+                          )}
                         </div>
-                        {m.alerts.length > 0 && (
+                        {!isIgnored && m.alerts.length > 0 && (
                           <div className="mt-1 font-sans text-[11px] text-amber-700 dark:text-amber-300">
                             {m.alerts.join(" • ")}
                           </div>
@@ -771,7 +807,7 @@ export const StoragePage: React.FC = () => {
                       </td>
                       <td className="px-4 py-2.5 font-sans">
                         <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeStyle}`}>
-                          {m.is_mounted ? (m.read_only ? "MONTÉ (RO)" : m.status) : "NON MONTÉ"}
+                          {isIgnored ? "INHIBÉ" : m.is_mounted ? (m.read_only ? "MONTÉ (RO)" : m.status) : "NON MONTÉ"}
                         </span>
                       </td>
                       <td className="px-4 py-2.5 text-slate-700 dark:text-slate-200">
@@ -787,7 +823,13 @@ export const StoragePage: React.FC = () => {
                             <div className="h-2 flex-1 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
                               <div
                                 className={`h-full rounded-full ${
-                                  m.percent >= 90 ? "bg-pf-danger" : m.percent >= 80 ? "bg-pf-warning" : "bg-pf-blue"
+                                  isIgnored
+                                    ? "bg-slate-400"
+                                    : m.percent >= 90
+                                    ? "bg-pf-danger"
+                                    : m.percent >= 80
+                                    ? "bg-pf-warning"
+                                    : "bg-pf-blue"
                                 }`}
                                 style={{ width: `${Math.min(100, m.percent)}%` }}
                               />
@@ -798,6 +840,27 @@ export const StoragePage: React.FC = () => {
                           <span className="text-slate-400 text-[11px]">N/A</span>
                         )}
                       </td>
+                      {canOperate && (
+                        <td className="px-4 py-2.5 text-right font-sans">
+                          <button
+                            onClick={() => handleToggleIgnoreMount(m.mountpoint, isIgnored)}
+                            disabled={busyMount === m.mountpoint}
+                            title={
+                              isIgnored
+                                ? "Réactiver la surveillance et les alertes pour ce point de montage"
+                                : "Inhiber ce point de montage (masquer du Dashboard et couper ses alertes)"
+                            }
+                            className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+                              isIgnored
+                                ? "border-emerald-500 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                                : "border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+                            }`}
+                          >
+                            {isIgnored ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                            {isIgnored ? "Réactiver" : "Inhiber"}
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

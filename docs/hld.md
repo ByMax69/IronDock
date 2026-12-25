@@ -86,7 +86,8 @@ flowchart TB
 - **`services/smart_service.py` & `smart_scheduler.py`** : Inventaire SMART (`smartctl -a -j`, cache TTL 60 s, alertes) et **ordonnanceur persistant** (`/data/smart_schedules.json`) déclenchant des scans santé ou self-tests `short`/`long` (`smartctl -t`).
 - **`services/tmpfs_service.py`** : Création, supervision et démontage sécurisés de volumes **RAM `tmpfs`** confinés sous `TMPFS_BASE_DIR` (`/mnt/irondock-tmpfs`) avec plafond de sécurité mémoire (`70%` de la RAM disponible).
 - **`services/libvirt_service.py`** : Abstraction du cycle de vie KVM (`list`, `start`, `shutdown`, `destroy`, `reboot`, `reset`), **gestion des snapshots** (`list`, `create` interne ou `disk-only`, `revert`, `delete`), extraction XML des endpoints graphiques (VNC/SPICE) et résolution IP multi-sources.
-- **`services/docker_service.py`** : Inventaire conteneurs, agrégation stats CPU/RAM, actions `start`/`stop`/`restart` et générateur asynchrone de logs.
+- **`services/docker_service.py`** : Inventaire conteneurs, agrégation stats CPU/RAM, **extraction sécurisée des URLs Traefik** (`traefik.http.routers.*.rule` `Host`/`PathPrefix` + inférence `https`/`http`), actions `start`/`stop`/`restart` et générateur asynchrone de logs.
+- **`services/fstab_service.py`** : Surveillance des points de montage `/etc/fstab` & disques bloc avec **inhibition / réactivation persistée** (`/data/ignored_mounts.json`) excluant les FS inhibés des alertes et du Dashboard.
 - **`services/console_proxy.py`** : Pont bidirectionnel fiabilisé (`TCP_NODELAY`, `SO_KEEPALIVE`, chunking série anti-overflow, keepalive WS) entre `WebSocket ↔ VNC` (noVNC + clipboard hôte) et `WebSocket ↔ Console série` (xterm.js).
 - **`services/mock_provider.py`** : Fournisseur de données réalistes et interactives lorsque `MOCK_MODE=true` (incluant 24h d'historique réseau simulé, planifications SMART, tmpfs et consoles).
 - **`routers/`** : Contrôleurs REST (`/api/v1/*`) et endpoints temps réel (`/ws/metrics`, `/ws/vms/{id}/vnc`, `/ws/vms/{id}/serial`).
@@ -97,8 +98,9 @@ flowchart TB
 - **Composants métiers** :
   - `NetworkChart` : Courbes RX/TX temps réel, historique **`1h` / `6h` / `24h` / `48h` / `7j`**, bandeaux **SFR Box NB6VAC** & **Box Internet UPnP** et **mode Comparaison** superposant deux courbes (ex. SFR NB6VAC / Box UPnP vs Serveur Global) avec ratio B/A et survol horodaté.
   - `SettingsPage` : Interface d'administration double onglet (**Télémétrie, RAM & Box** : rétention, mode RAM anti-usure disque, fréquence de flush, écriture manuelle, découverte SSDP UPnP, **configuration & test SFR Box NB6VAC** ; et **Authentification & SSO**).
-  - `SmartHealthGrid` & `StoragePage` : Cartes SMART, **planificateur SMART** (CRUD + historique des exécutions), **gestionnaire de disques RAM `tmpfs`** et surveillance `/etc/fstab`.
-  - `ContainersPage` : Bandeau KPI agrégé, **vue Cartes / Tableau**, tri par état/nom/CPU/RAM et tiroir de logs SSE (`ContainerLogsDrawer`).
+  - `SmartHealthGrid` & `StoragePage` : Cartes SMART, **planificateur SMART** (CRUD + historique des exécutions), **gestionnaire de disques RAM `tmpfs`** et surveillance `/etc/fstab` avec **inhibition/réactivation de FS** (onglet *Inhibés*).
+  - `ContainersPage` : Bandeau KPI agrégé, **vue Cartes / Tableau**, **badges URLs Traefik cliquables** (`target="_blank" rel="noopener noreferrer"`), tri par état/nom/CPU/RAM et tiroir de logs SSE (`ContainerLogsDrawer`).
+  - `useAppUpdate` & `sw.js` : Gestion du cycle de vie PWA (`updateViaCache: "none"`, comparaison de `build_id` via `/api/v1/health`, bannière *Mettre à jour maintenant*, purge des caches et `SKIP_WAITING`).
   - `VmConsoleDrawer` & `VmSnapshotsDrawer` : Console VM 3 protocoles (**noVNC**, **SPICE HTML5**, **xterm.js**) avec **copier-coller hôte sur VNC, SPICE et Série**, plus gestion complète des **snapshots VM** (créer, restaurer, supprimer).
   - `GlobalSearchModal` : Palette de recherche unifiée multi-critères (`Ctrl+K`).
 

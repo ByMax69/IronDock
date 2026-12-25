@@ -40,6 +40,9 @@
 - **Proxy Console VM (VNC / SPICE / Série)** : aucune cible hôte/port n'est fournie par le client (résolution exclusive depuis le XML libvirt autorisé) → élimination du risque SSRF. Token console scopé à une VM unique, rôle `operator` minimum requis.
 - **Snapshots VM** : nom validé par regex stricte `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`, description échappée XML via `xml.sax.saxutils.escape`, RBAC `operator+`, audit JSON systématique.
 - **Box Internet UPnP IGD & SFR Box NB6VAC** : anti-SSRF LAN strict (RFC 1918 / loopback uniquement, blocage `169.254.x.x` / `0.0.0.0` / redirections HTTP), anti-XXE (`<!DOCTYPE`/`<!ENTITY` rejetés, taille XML ≤ `256 KiB`), protection anti-pic/rollover 32 bits, persistance `0600` et secrets write-only.
+- **URLs Traefik (Conteneurs)** : validation stricte par regex des hostnames RFC et chemins `PathPrefix` (sans `..` ni caractères de contrôle), schémas restreints à `http://` et `https://` (rejet `javascript:` / `data:` côté backend et frontend), ouverture avec `rel="noopener noreferrer"` (anti-tabnabbing).
+- **Inhibition de File Systems (`fstab`)** : validation stricte du chemin (`/` absolu, sans caractères de contrôle, ≤ 256 car.), réservé aux rôles `operator+`, journalisé dans l'audit JSON.
+- **Mise à jour WebApp (PWA)** : Service Worker enregistré avec `updateViaCache: "none"`, ne mettant jamais en cache `/api/*`, `/ws/*` ni `/sw.js`, et purge complète des caches statiques lors de l'application d'une mise à jour.
 - **Audit log** : chaque connexion (locale, Linux, Keycloak), échec, action VM/Docker, planification SMART, création/démontage `tmpfs` et ouverture de console émet un événement JSON horodaté incluant acteur, rôle et IP.
 
 ---

@@ -75,6 +75,7 @@ async def unified_search(
                     c.status,
                     c.raw_state,
                     *c.tags,
+                    *c.traefik_urls,
                     *[f"{k}={v}" for k, v in c.labels.items()],
                 ]
             ).lower()

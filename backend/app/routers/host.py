@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.core.audit import record_audit_event
@@ -12,6 +15,7 @@ from app.models.schemas import (
     FstabMountsResponse,
     HealthResponse,
     HostSummary,
+    MountIgnoreRequest,
     NetworkHistoryResponse,
     NetworkHistoryWindow,
     NetworkSnapshot,
@@ -35,6 +39,18 @@ from app.services.container import ServiceContainer, get_services
 router = APIRouter(prefix="/api/v1", tags=["host"])
 
 
+def _compute_build_id(version: str, static_dir: str) -> str:
+    """Derive a stable build fingerprint from app_version + compiled SPA index.html for PWA update checks."""
+    index_file = Path(static_dir) / "index.html"
+    if index_file.exists():
+        try:
+            digest = hashlib.sha256(index_file.read_bytes()).hexdigest()[:10]
+            return f"{version}-{digest}"
+        except OSError:
+            pass
+    return version
+
+
 @router.get("/health", response_model=HealthResponse)
 async def health_check(services: ServiceContainer = Depends(get_services)) -> HealthResponse:
     docker_ok = await asyncio.to_thread(services.docker_service.is_available)
@@ -50,6 +66,7 @@ async def health_check(services: ServiceContainer = Depends(get_services)) -> He
     return HealthResponse(
         status=overall,
         version=services.settings.app_version,
+        build_id=_compute_build_id(services.settings.app_version, services.settings.static_dir),
         connectors=connectors,
     )
 
@@ -187,6 +204,52 @@ async def get_host_mounts(
     _user: AuthenticatedUser = Depends(require_role("viewer")),
     services: ServiceContainer = Depends(get_services),
 ) -> FstabMountsResponse:
+    return await asyncio.to_thread(services.fstab_service.collect_mounts)
+
+
+@router.post("/host/mounts/ignore", response_model=FstabMountsResponse)
+async def ignore_host_mount(
+    body: MountIgnoreRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> FstabMountsResponse:
+    try:
+        await asyncio.to_thread(services.fstab_service.ignore_mount, body.mountpoint)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="mount.ignore",
+        target=body.mountpoint,
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    await services.telemetry_hub.broadcast_now(force_inventory=True)
+    return await asyncio.to_thread(services.fstab_service.collect_mounts)
+
+
+@router.delete("/host/mounts/ignore", response_model=FstabMountsResponse)
+async def unignore_host_mount(
+    request: Request,
+    mountpoint: str = Query(..., min_length=1, max_length=256),
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> FstabMountsResponse:
+    try:
+        await asyncio.to_thread(services.fstab_service.unignore_mount, mountpoint)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="mount.unignore",
+        target=mountpoint,
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    await services.telemetry_hub.broadcast_now(force_inventory=True)
     return await asyncio.to_thread(services.fstab_service.collect_mounts)
 
 

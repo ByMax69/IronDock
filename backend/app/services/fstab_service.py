@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 import re
 from datetime import datetime, timezone
@@ -10,8 +12,20 @@ from pathlib import Path
 from app.core.config import Settings
 from app.models.schemas import FstabMountInfo, FstabMountsResponse, MountHealthStatus
 
+logger = logging.getLogger("irondock.fstab")
+
 REAL_BLOCK_DEV_RE = re.compile(r"^/dev/(sd[a-z]+\d*|nvme\d+n\d+(p\d+)?|hd[a-z]+\d*|vd[a-z]+\d*|mmcblk\d+(p\d+)?|md\d+|mapper/.+|disk/.+)")
 IGNORED_FSTAB_TYPES = {"swap", "sw", "proc", "sysfs", "devpts", "tmpfs", "devtmpfs", "cgroup", "cgroup2", "none"}
+
+
+def validate_mountpoint(mountpoint: str) -> str:
+    """Validate a filesystem mountpoint path safely."""
+    clean = mountpoint.strip()
+    if not clean.startswith("/") or len(clean) > 256 or any(ch in clean for ch in ("\x00", "\r", "\n")):
+        raise ValueError("Point de montage invalide (doit commencer par '/').")
+    if len(clean) > 1:
+        clean = clean.rstrip("/")
+    return clean
 
 
 def parse_fstab_text(text: str) -> list[dict[str, str]]:
@@ -98,6 +112,7 @@ def _evaluate_mount(
     in_fstab: bool,
     is_mounted: bool,
     usage: tuple[int, int, int, float] | None,
+    ignored: bool = False,
 ) -> FstabMountInfo:
     opt_set = {o.strip() for o in mount_options.split(",") if o.strip()}
     fstab_opt_set = {o.strip() for o in fstab_options.split(",") if o.strip()}
@@ -148,7 +163,8 @@ def _evaluate_mount(
         used_bytes=used_b,
         free_bytes=free_b,
         percent=pct,
-        alerts=alerts,
+        alerts=[] if ignored else alerts,
+        ignored=ignored,
     )
 
 
@@ -157,6 +173,49 @@ class FstabMountService:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self._ignored_file = Path(settings.data_dir) / "ignored_mounts.json"
+        self._ignored_mounts: set[str] = set()
+        self._load_ignored()
+
+    def _load_ignored(self) -> None:
+        if self.settings.irondock_env == "test" or not self._ignored_file.exists():
+            return
+        try:
+            raw = json.loads(self._ignored_file.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                self._ignored_mounts = {
+                    validate_mountpoint(item)
+                    for item in raw
+                    if isinstance(item, str) and item.strip().startswith("/")
+                }
+        except Exception as exc:
+            logger.warning("Could not load ignored mounts list: %s", exc)
+
+    def _save_ignored(self) -> None:
+        if self.settings.irondock_env == "test":
+            return
+        try:
+            self._ignored_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._ignored_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(sorted(self._ignored_mounts), indent=2), encoding="utf-8")
+            os.replace(tmp, self._ignored_file)
+        except OSError as exc:
+            logger.debug("Skipping ignored mounts persistence: %s", exc)
+
+    def ignore_mount(self, mountpoint: str) -> list[str]:
+        clean = validate_mountpoint(mountpoint)
+        self._ignored_mounts.add(clean)
+        self._save_ignored()
+        return sorted(self._ignored_mounts)
+
+    def unignore_mount(self, mountpoint: str) -> list[str]:
+        clean = validate_mountpoint(mountpoint)
+        self._ignored_mounts.discard(clean)
+        self._save_ignored()
+        return sorted(self._ignored_mounts)
+
+    def list_ignored(self) -> list[str]:
+        return sorted(self._ignored_mounts)
 
     def _find_fstab_path(self) -> Path | None:
         for candidate in (Path(self.settings.host_fstab), Path("/etc/fstab")):
@@ -183,6 +242,7 @@ class FstabMountService:
                 in_fstab=True,
                 is_mounted=True,
                 usage=(500 * 1024**3, 168 * 1024**3, 332 * 1024**3, 33.6),
+                ignored="/" in self._ignored_mounts,
             ),
             _evaluate_mount(
                 mountpoint="/boot/efi",
@@ -194,6 +254,7 @@ class FstabMountService:
                 in_fstab=True,
                 is_mounted=True,
                 usage=(512 * 1024**2, 24 * 1024**2, 488 * 1024**2, 4.7),
+                ignored="/boot/efi" in self._ignored_mounts,
             ),
             _evaluate_mount(
                 mountpoint="/var/lib/libvirt/images",
@@ -205,6 +266,7 @@ class FstabMountService:
                 in_fstab=True,
                 is_mounted=True,
                 usage=(2000 * 1024**3, 1240 * 1024**3, 760 * 1024**3, 62.0),
+                ignored="/var/lib/libvirt/images" in self._ignored_mounts,
             ),
             _evaluate_mount(
                 mountpoint="/mnt/hdd-docker",
@@ -216,6 +278,7 @@ class FstabMountService:
                 in_fstab=True,
                 is_mounted=True,
                 usage=(4000 * 1024**3, 3360 * 1024**3, 640 * 1024**3, 84.0),
+                ignored="/mnt/hdd-docker" in self._ignored_mounts,
             ),
             _evaluate_mount(
                 mountpoint="/mnt/hdd-backup",
@@ -227,16 +290,20 @@ class FstabMountService:
                 in_fstab=True,
                 is_mounted=True,
                 usage=(8000 * 1024**3, 2940 * 1024**3, 5060 * 1024**3, 36.8),
+                ignored="/mnt/hdd-backup" in self._ignored_mounts,
             ),
         ]
+        active_items = [i for i in items if not i.ignored]
         return FstabMountsResponse(
             collected_at=now,
             fstab_path="/etc/fstab (mock)",
             fstab_available=True,
-            total=len(items),
-            mounted=sum(1 for i in items if i.is_mounted),
-            unmounted=sum(1 for i in items if not i.is_mounted),
-            alerts_count=sum(1 for i in items if i.status != "OK"),
+            total=len(active_items),
+            mounted=sum(1 for i in active_items if i.is_mounted),
+            unmounted=sum(1 for i in active_items if not i.is_mounted),
+            alerts_count=sum(1 for i in active_items if i.status != "OK"),
+            ignored_count=sum(1 for i in items if i.ignored),
+            ignored_mounts=sorted(self._ignored_mounts),
             items=items,
         )
 
@@ -287,6 +354,7 @@ class FstabMountService:
                     in_fstab=True,
                     is_mounted=is_mounted,
                     usage=usage,
+                    ignored=mp in self._ignored_mounts,
                 )
             )
 
@@ -313,20 +381,26 @@ class FstabMountService:
                     in_fstab=False,
                     is_mounted=True,
                     usage=usage,
+                    ignored=mp in self._ignored_mounts,
                 )
             )
 
-        # Sort: unmounted/critical first, then `/`, then alphabetical
+        # Sort: active alerts first, then `/`, then alphabetical; ignored mounts at the bottom
         priority = {"UNMOUNTED": 0, "CRITICAL": 1, "WARNING": 2, "OK": 3}
-        items.sort(key=lambda x: (priority.get(x.status, 9), 0 if x.mountpoint == "/" else 1, x.mountpoint))
+        items.sort(
+            key=lambda x: (1 if x.ignored else 0, priority.get(x.status, 9), 0 if x.mountpoint == "/" else 1, x.mountpoint)
+        )
 
+        active_items = [i for i in items if not i.ignored]
         return FstabMountsResponse(
             collected_at=now,
             fstab_path=str(fstab_path) if fstab_path else self.settings.host_fstab,
             fstab_available=fstab_path is not None,
-            total=len(items),
-            mounted=sum(1 for i in items if i.is_mounted),
-            unmounted=sum(1 for i in items if not i.is_mounted),
-            alerts_count=sum(1 for i in items if i.status != "OK"),
+            total=len(active_items),
+            mounted=sum(1 for i in active_items if i.is_mounted),
+            unmounted=sum(1 for i in active_items if not i.is_mounted),
+            alerts_count=sum(1 for i in active_items if i.status != "OK"),
+            ignored_count=sum(1 for i in items if i.ignored),
+            ignored_mounts=sorted(self._ignored_mounts),
             items=items,
         )

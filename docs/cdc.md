@@ -30,6 +30,7 @@ Les administrateurs système et équipes DevOps exploitant des serveurs Linux hy
 | **F-DASH-04** | Alertes et synthèse de santé | Bandeau ou carte synthétisant les alertes actives (disque SMART en échec, température > seuil, CPU/RAM critiques, services hôtes déconnectés). | Should |
 | **F-STOR-01** | Planification des vérifications SMART | Création, activation/pause, suppression et exécution à la demande de vérifications SMART planifiées (scan santé, self-test court `short` ou étendu `long`, fréquence horaire/quotidienne/hebdomadaire/intervalle personnalisé) avec historique des exécutions persisté. | Must |
 | **F-STOR-02** | Disques RAM (`tmpfs`) | Création et démontage encadrés de volumes `tmpfs` en mémoire vive depuis la section Stockage, avec contrôle du plafond RAM de sécurité, confinement dans un répertoire dédié (`TMPFS_BASE_DIR`), choix des permissions et options (`noexec`, `nosuid`, `nodev`). | Must |
+| **F-STOR-03** | Surveillance `fstab` & inhibition de FS | Croisement `/etc/fstab` et `/proc/mounts` avec détection des montages absents / `ro` / pleins, et **possibilité d'inhiber ou réactiver des systèmes de fichiers** (persistant, retire le FS du Dashboard et supprime ses alertes). | Must |
 
 ### 2.2. Gestion des Machines Virtuelles (libvirt / QEMU / KVM)
 
@@ -45,7 +46,7 @@ Les administrateurs système et équipes DevOps exploitant des serveurs Linux hy
 
 | ID | Exigence | Description détaillée | Priorité |
 | :--- | :--- | :--- | :--- |
-| **F-DKR-01** | Inventaire enrichi des conteneurs | Présentation moderne avec bandeau KPI (total, UP/DOWN, CPU et RAM cumulés), **double vue Cartes / Tableau**, tri (état, nom, CPU, RAM), badges `UP`/`DOWN`, image & tag, ports, jauges CPU/RAM et labels. | Must |
+| **F-DKR-01** | Inventaire enrichi des conteneurs & URLs Traefik | Présentation moderne avec bandeau KPI (total, UP/DOWN, CPU et RAM cumulés), **double vue Cartes / Tableau**, **extraction et affichage de liens cliquables pour les URLs Traefik** (`Host`/`PathPrefix`/TLS) validées contre XSS, tri (état, nom, CPU, RAM), badges `UP`/`DOWN`, image & tag, ports, jauges CPU/RAM et labels. | Must |
 | **F-DKR-02** | Actions de cycle de vie | Actions unitaires avec retour visuel immédiat : **Démarrer** (`start`), **Arrêter** (`stop` avec timeout gracieux), **Redémarrer** (`restart`). | Must |
 | **F-DKR-03** | Consultation des logs | Ouverture rapide d'un tiroir de logs affichant les dernières lignes (ex. 200 lignes configurables) avec suivi temps réel (streaming SSE/WebSocket), recherche textuelle dans les logs et bouton de téléchargement/copie. | Should |
 
@@ -63,7 +64,7 @@ Les administrateurs système et équipes DevOps exploitant des serveurs Linux hy
 | **F-SEC-01** | Authentification multi-modes | Choix activable entre : **Comptes locaux** (PBKDF2-SHA256), **Utilisateurs natifs de l'OS Linux** (shadow `libcrypt`/PAM avec mapping de groupes Linux → rôles RBAC) et **Keycloak SSO** (OpenID Connect Authorization Code + PKCE S256 + vérification JWKS). Session JWT `HttpOnly`, protection CSRF et rate limiting. | Must |
 | **F-SEC-02** | Gestion des rôles (RBAC) | Trois profils : `admin` (accès complet + gestion `tmpfs`), `operator` (consultation, actions VMs/conteneurs, consoles, planification SMART), `viewer` (lecture seule strictement). | Must |
 | **F-SEC-03** | Journalisation d'audit | Trace structurée (JSON) de chaque connexion (local/Linux/Keycloak), échec, action sur VM/conteneur, planification SMART, opération `tmpfs` et ouverture de session console. | Should |
-| **F-MOB-01** | Smartphone & WebApp installable (PWA) | Interface responsive mobile-first (tiroir latéral mobile, barre de navigation inférieure tactile, vue cartes VMs/conteneurs) et **WebApp PWA** installable (`manifest.webmanifest`, icônes 192/512/iOS, Service Worker App Shell sans cache des données `/api/*`). | Must |
+| **F-MOB-01** | Smartphone, WebApp installable (PWA) & mises à jour | Interface responsive mobile-first (tiroir latéral mobile, barre de navigation inférieure tactile, vue cartes VMs/conteneurs), **WebApp PWA** installable (`manifest.webmanifest`, icônes 192/512/iOS, Service Worker App Shell sans cache `/api/*`) et **notification + mise à jour en 1 clic** lorsqu'une nouvelle version est déployée (`build_id` + Service Worker `SKIP_WAITING`). | Must |
 
 ---
 

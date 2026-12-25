@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -28,6 +29,83 @@ except ImportError:
     DockerException = Exception
     NotFound = Exception
     APIError = Exception
+
+
+TRAEFIK_ROUTER_RULE_RE = re.compile(r"^traefik\.http\.routers\.([^.]+)\.rule$")
+TRAEFIK_HOST_CALL_RE = re.compile(r"Host\(([^)]+)\)")
+TRAEFIK_PATH_CALL_RE = re.compile(r"PathPrefix\(([^)]+)\)")
+TRAEFIK_QUOTED_ARG_RE = re.compile(r"[`'\"]([^`'\"]+)[`'\"]")
+SAFE_HOSTNAME_RE = re.compile(
+    r"^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$"
+)
+SAFE_PATH_RE = re.compile(r"^/[a-zA-Z0-9._~:@!$&'()*+,;=%/-]*$")
+
+
+def extract_traefik_urls(labels: dict[str, str]) -> list[str]:
+    """Extract safe clickable http(s) URLs from Traefik Docker router labels.
+
+    Respects `traefik.enable=false`, parses `Host(...)` and optional `PathPrefix(...)`,
+    infers https from `tls*` labels or `websecure`/`https`/`443` entrypoints,
+    and strictly validates hostnames and paths against XSS / URL injection.
+    """
+    if not labels:
+        return []
+    enable_val = str(labels.get("traefik.enable", "")).strip().lower()
+    if enable_val == "false":
+        return []
+
+    found_https: list[str] = []
+    found_http: list[str] = []
+    seen: set[str] = set()
+
+    for key, rule in labels.items():
+        m = TRAEFIK_ROUTER_RULE_RE.match(key)
+        if not m or not isinstance(rule, str):
+            continue
+        router_name = m.group(1)
+        prefix = f"traefik.http.routers.{router_name}."
+
+        # Infer TLS / HTTPS scheme from router labels
+        tls_flag = str(labels.get(f"{prefix}tls", "")).strip().lower()
+        has_tls_subkey = any(k.startswith(f"{prefix}tls.") and str(v).strip() for k, v in labels.items())
+        entrypoints = {
+            ep.strip().lower()
+            for ep in str(labels.get(f"{prefix}entrypoints", "")).split(",")
+            if ep.strip()
+        }
+        is_https = (
+            tls_flag == "true"
+            or has_tls_subkey
+            or any(ep in {"websecure", "https", "ssl", "tls", "443"} or "https" in ep or "secure" in ep for ep in entrypoints)
+        )
+        scheme = "https" if is_https else "http"
+
+        # Extract optional PathPrefix(`/foo`)
+        path_suffix = ""
+        path_match = TRAEFIK_PATH_CALL_RE.search(rule)
+        if path_match:
+            path_args = TRAEFIK_QUOTED_ARG_RE.findall(path_match.group(1))
+            if path_args:
+                cand_path = path_args[0].strip()
+                if SAFE_PATH_RE.match(cand_path) and ".." not in cand_path:
+                    path_suffix = "" if cand_path == "/" else cand_path.rstrip("/")
+
+        # Extract all Host(`...`) clauses
+        for host_call in TRAEFIK_HOST_CALL_RE.findall(rule):
+            for raw_host in TRAEFIK_QUOTED_ARG_RE.findall(host_call):
+                host = raw_host.strip().lower()
+                if not host or len(host) > 253 or not SAFE_HOSTNAME_RE.match(host):
+                    continue
+                url = f"{scheme}://{host}{path_suffix}"
+                if url in seen:
+                    continue
+                seen.add(url)
+                if is_https:
+                    found_https.append(url)
+                else:
+                    found_http.append(url)
+
+    return sorted(found_https) + sorted(found_http)
 
 
 def _compute_docker_cpu_mem(stats: dict[str, Any]) -> tuple[float | None, int | None, int | None]:
@@ -161,6 +239,7 @@ class DockerService:
             mem_limit_bytes=mem_limit,
             labels=labels,
             tags=tags,
+            traefik_urls=extract_traefik_urls(labels),
         )
 
     async def list_containers(self, include_stats: bool = True) -> ContainerListResponse:

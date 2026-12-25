@@ -3,6 +3,7 @@ import {
   Activity,
   Box,
   Cpu,
+  ExternalLink,
   FileText,
   Globe,
   LayoutGrid,
@@ -54,7 +55,8 @@ export const ContainersPage: React.FC<ContainersPageProps> = ({ onOpenLogs }) =>
       const labels = Object.entries(c.labels)
         .map(([k, v]) => `${k}=${v}`)
         .join(" ");
-      const hay = `${c.name} ${c.id} ${c.short_id} ${c.image} ${c.status} ${c.tags.join(" ")} ${labels}`.toLowerCase();
+      const traefik = (c.traefik_urls || []).join(" ");
+      const hay = `${c.name} ${c.id} ${c.short_id} ${c.image} ${c.status} ${c.tags.join(" ")} ${traefik} ${labels}`.toLowerCase();
       return hay.includes(q);
     });
 
@@ -313,6 +315,27 @@ export const ContainersPage: React.FC<ContainersPageProps> = ({ onOpenLogs }) =>
                     </div>
                   </div>
 
+                  {/* Traefik URLs (clickable links) */}
+                  {(c.traefik_urls || []).length > 0 && (
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                      {(c.traefik_urls || [])
+                        .filter((u) => /^https?:\/\//i.test(u))
+                        .map((url) => (
+                          <a
+                            key={url}
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`Ouvrir ${url} (Traefik)`}
+                            className="inline-flex items-center gap-1 rounded border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/80 dark:bg-indigo-950/40 px-2 py-0.5 font-mono text-[11px] font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 transition max-w-full"
+                          >
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{url.replace(/^https?:\/\//i, "")}</span>
+                          </a>
+                        ))}
+                    </div>
+                  )}
+
                   {/* Ports & Tags */}
                   <div className="mt-3 space-y-2">
                     {c.ports.length > 0 && (
@@ -407,7 +430,7 @@ export const ContainersPage: React.FC<ContainersPageProps> = ({ onOpenLogs }) =>
                 <th className="px-4 py-3">Conteneur</th>
                 <th className="px-4 py-3">État</th>
                 <th className="px-4 py-3">Image</th>
-                <th className="px-4 py-3">Ports</th>
+                <th className="px-4 py-3">URLs Traefik / Ports</th>
                 <th className="px-4 py-3">CPU / RAM</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
@@ -426,7 +449,23 @@ export const ContainersPage: React.FC<ContainersPageProps> = ({ onOpenLogs }) =>
                       <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{c.state_detail}</div>
                     </td>
                     <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-200">{c.image}</td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                    <td className="px-4 py-3 font-mono text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
+                      {(c.traefik_urls || [])
+                        .filter((u) => /^https?:\/\//i.test(u))
+                        .map((url) => (
+                          <div key={url}>
+                            <a
+                              href={url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={`Ouvrir ${url} (Traefik)`}
+                              className="inline-flex items-center gap-1 rounded border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/80 dark:bg-indigo-950/40 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white transition"
+                            >
+                              <ExternalLink className="h-3 w-3 shrink-0" />
+                              <span>{url.replace(/^https?:\/\//i, "")}</span>
+                            </a>
+                          </div>
+                        ))}
                       {c.ports.length > 0 ? (
                         c.ports.map((p, idx) => (
                           <div key={idx}>
@@ -434,9 +473,9 @@ export const ContainersPage: React.FC<ContainersPageProps> = ({ onOpenLogs }) =>
                             {p.private_port}/{p.protocol}
                           </div>
                         ))
-                      ) : (
+                      ) : (c.traefik_urls || []).length === 0 ? (
                         <span className="text-slate-400">—</span>
-                      )}
+                      ) : null}
                     </td>
                     <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-200">
                       <div>

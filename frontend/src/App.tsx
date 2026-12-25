@@ -8,6 +8,7 @@ import {
   Menu,
   Monitor,
   Moon,
+  RefreshCw,
   Search,
   Server,
   Settings,
@@ -22,6 +23,7 @@ import { VmConsoleDrawer } from "./components/VmConsoleDrawer";
 import { VmSnapshotsDrawer } from "./components/VmSnapshotsDrawer";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { RealtimeProvider, useRealtime } from "./context/RealtimeContext";
+import { useAppUpdate } from "./hooks/useAppUpdate";
 import { ContainersPage } from "./pages/ContainersPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -40,6 +42,17 @@ interface BeforeInstallPromptEvent extends Event {
 const Shell: React.FC = () => {
   const { user, loading, canOperate, logout } = useAuth();
   const { connected, host, vms, containers } = useRealtime();
+  const {
+    updateAvailable,
+    currentBuildId,
+    latestBuildId,
+    checking: checkingUpdate,
+    applying: applyingUpdate,
+    checkFeedback,
+    checkForUpdate,
+    applyUpdate,
+    dismissUpdate,
+  } = useAppUpdate();
 
   const [tab, setTab] = useState<NavTab>("dashboard");
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
@@ -230,6 +243,38 @@ const Shell: React.FC = () => {
         </div>
       </header>
 
+      {/* PWA / WebApp New Version Update Banner */}
+      {updateAvailable && (
+        <div
+          role="status"
+          className="shrink-0 bg-pf-blue text-white px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shadow-sm"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <RefreshCw className={`h-4 w-4 shrink-0 ${applyingUpdate ? "animate-spin" : ""}`} />
+            <span className="font-medium">
+              Une nouvelle version d&apos;IronDock est disponible
+              {latestBuildId ? ` (${latestBuildId})` : ""}.
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={applyUpdate}
+              disabled={applyingUpdate}
+              className="rounded bg-white px-2.5 py-1 text-xs font-bold text-pf-blue hover:bg-blue-50 disabled:opacity-60 transition"
+            >
+              {applyingUpdate ? "Mise à jour..." : "Mettre à jour maintenant"}
+            </button>
+            <button
+              onClick={dismissUpdate}
+              aria-label="Fermer la notification de mise à jour"
+              className="rounded p-1 text-blue-100 hover:bg-white/15 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Body: Desktop Sidebar + Mobile Slide-over Drawer + Main Workspace */}
       <div className="relative flex flex-1 overflow-hidden">
         {/* Desktop Sidebar */}
@@ -265,9 +310,22 @@ const Shell: React.FC = () => {
               })}
             </nav>
 
-            <div className="border-t border-slate-800 p-4 text-[11px] text-slate-400 space-y-1">
+            <div className="border-t border-slate-800 p-4 text-[11px] text-slate-400 space-y-1.5">
               <div className="font-semibold text-slate-300 truncate">{host?.hostname || "Hôte local"}</div>
-              <div>IronDock v1.0.0 • PWA</div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-mono text-[10px]">
+                  {currentBuildId ? `v${currentBuildId}` : "IronDock • PWA"}
+                </span>
+                <button
+                  onClick={() => checkForUpdate(false)}
+                  disabled={checkingUpdate}
+                  title="Vérifier si une nouvelle version de la WebApp est disponible"
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${checkingUpdate ? "animate-spin" : ""}`} />
+                  {checkFeedback || "MàJ"}
+                </button>
+              </div>
             </div>
           </aside>
         )}
@@ -317,10 +375,18 @@ const Shell: React.FC = () => {
                   })}
                 </nav>
               </div>
-              <div className="border-t border-slate-800 p-4 text-xs text-slate-400 space-y-1">
+              <div className="border-t border-slate-800 p-4 text-xs text-slate-400 space-y-1.5">
                 <div className="font-semibold text-white">{user.display_name}</div>
                 <div className="uppercase text-[10px] text-pf-blue-light">{user.role}</div>
                 <div className="text-[11px] pt-1 truncate">{host?.hostname || "Hôte local"}</div>
+                <button
+                  onClick={() => checkForUpdate(false)}
+                  disabled={checkingUpdate}
+                  className="mt-1 inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+                  {checkFeedback || "Vérifier les mises à jour"}
+                </button>
               </div>
             </aside>
           </div>

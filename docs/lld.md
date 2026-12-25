@@ -172,7 +172,7 @@ Format : `application/json` (UTF-8)
 ### 3.2. Santé, Hôte, Bande passante 24h, Planification SMART & Disques RAM (`tmpfs`)
 | Méthode | Endpoint | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/health` | Public | Santé du service et état des connecteurs (`docker`, `libvirt`, `smart`, `mock_mode`). |
+| `GET` | `/health` | Public | Santé du service, `version`, `build_id` (empreinte SPA pour la détection de mise à jour PWA) et état des connecteurs (`docker`, `libvirt`, `smart`, `mock_mode`). |
 | `GET` | `/host/summary` | `viewer+` | Snapshot complet hôte (CPU, RAM, disques, compteurs VMs/Docker). |
 | `GET` | `/host/network` | `viewer+` | Débits temps réel, trafic conteneurs `veth*`, box Internet UPnP (`upnp_box`), **SFR Box NB6VAC (`sfr_box`)** et historique live par interface. |
 | `GET` | `/host/network/history` | `viewer+` | Historique bande passante (`?window=live\|1h\|6h\|24h\|48h\|7d&interface=all\|sfr_box\|upnp_box\|<nic>`) + `retention_hours` + synthèse (moyenne, pic, volume transféré). |
@@ -181,7 +181,9 @@ Format : `application/json` (UTF-8)
 | `POST` | `/host/telemetry/flush` | `operator+` | Force l'écriture immédiate sur disque (`/data/bandwidth_24h.json`, écriture atomique `.tmp` → `os.replace`) des métriques en RAM. |
 | `POST` | `/host/upnp/discover` | `operator+` | Déclenche une découverte SSDP (`239.255.255.250:1900`) ou interroge l'URL XML manuelle pour détecter la box UPnP IGD. |
 | `POST` | `/host/sfr-box/test` | `operator+` | Teste la connexion à la **SFR Box NB6VAC** (`/api/1.0/` `system.getInfo`/`wan.getInfo`/`dsl.getInfo`/`ftth.getInfo` + sonde `miniupnpd`) et retourne le diagnostic complet. |
-| `GET` | `/host/mounts` | `viewer+` | Surveillance des points de montage `/etc/fstab` et des disques physiques `/dev/sd*`, `/dev/nvme*` (état `OK`/`WARNING`/`CRITICAL`/`UNMOUNTED`, lecture seule `ro`, occupation). |
+| `GET` | `/host/mounts` | `viewer+` | Surveillance des points de montage `/etc/fstab` et des disques physiques `/dev/sd*`, `/dev/nvme*` (état `OK`/`WARNING`/`CRITICAL`/`UNMOUNTED`, `ignored`, `ignored_count`). |
+| `POST` | `/host/mounts/ignore` | `operator+` | Inhibe un point de montage (`{"mountpoint": "/mnt/..."}`) : persisté dans `/data/ignored_mounts.json`, retiré du Dashboard et exclu des alertes. |
+| `DELETE` | `/host/mounts/ignore` | `operator+` | Réactive un point de montage inhibé (`?mountpoint=/mnt/...`). |
 | `GET` | `/host/smart` | `viewer+` | État SMART de tous les disques détectés + alertes. |
 | `POST` | `/host/smart/refresh` | `operator+` | Invalide le cache SMART et force une relecture immédiate. |
 | `GET` | `/host/smart/schedules` | `viewer+` | Liste les vérifications SMART planifiées et les 30 dernières exécutions. |
@@ -262,7 +264,7 @@ Format : `application/json` (UTF-8)
 ### 3.4. Conteneurs Docker
 | Méthode | Endpoint | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/containers` | `viewer+` | Liste des conteneurs (filtres `?q=&status=UP\|DOWN`). |
+| `GET` | `/containers` | `viewer+` | Liste des conteneurs avec `traefik_urls` extraits et validés depuis les labels Traefik (filtres `?q=&status=UP\|DOWN`). |
 | `GET` | `/containers/{container_id}` | `viewer+` | Détail d'un conteneur. |
 | `POST` | `/containers/{container_id}/action` | `operator+` | Corps `{"action": "start" \| "stop" \| "restart"}`. |
 | `GET` | `/containers/{container_id}/logs` | `viewer+` | Logs récents (`?tail=200`). |

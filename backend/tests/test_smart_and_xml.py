@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from app.core.security import hash_password, verify_password
-from app.services.fstab_service import parse_fstab_text, parse_proc_mounts_text
+from app.services.docker_service import extract_traefik_urls
+from app.services.fstab_service import FstabMountService, parse_fstab_text, parse_proc_mounts_text, validate_mountpoint
 from app.services.libvirt_service import build_snapshot_xml, parse_domain_console_xml, parse_snapshot_xml
 from app.services.sfr_box_service import (
     compute_safe_counter_rate,
@@ -351,3 +352,53 @@ def test_sfr_box_nb6vac_xml_parsers_hmac_rollover_and_security() -> None:
     assert rollover[1] == 5_000_000
     # Sudden reset from 100 MB to 0 (not near 4 GiB boundary) MUST be dropped instead of causing a 4 GiB spike!
     assert compute_safe_counter_rate(100_000_000, 1000, 2.0) is None
+
+
+def test_extract_traefik_urls_and_security() -> None:
+    labels = {
+        "traefik.enable": "true",
+        "traefik.http.routers.app.rule": "Host(`app.example.local`, `alt.example.local`) && PathPrefix(`/ui`)",
+        "traefik.http.routers.app.entrypoints": "websecure",
+        "traefik.http.routers.app.tls.certresolver": "le",
+        "traefik.http.routers.plain.rule": "Host(`plain.example.local`)",
+        "traefik.http.routers.plain.entrypoints": "web",
+        # Malicious XSS / invalid host & path traversal must be silently dropped
+        "traefik.http.routers.evil.rule": "Host(`javascript:alert(1)`) && PathPrefix(`/../etc`)",
+        "traefik.http.routers.evil2.rule": "Host(`bad host.local`)",
+    }
+    urls = extract_traefik_urls(labels)
+    assert urls == [
+        "https://alt.example.local/ui",
+        "https://app.example.local/ui",
+        "http://plain.example.local",
+    ]
+
+    # Disabled Traefik container returns no URLs
+    assert extract_traefik_urls({"traefik.enable": "false", "traefik.http.routers.x.rule": "Host(`x.local`)"}) == []
+
+
+def test_fstab_mount_validation_and_inhibition() -> None:
+    import pytest
+    from app.core.config import Settings
+
+    assert validate_mountpoint("/mnt/backup/") == "/mnt/backup"
+    assert validate_mountpoint("/") == "/"
+    with pytest.raises(ValueError):
+        validate_mountpoint("relative/path")
+    with pytest.raises(ValueError):
+        validate_mountpoint("/mnt/bad\npath")
+
+    svc = FstabMountService(Settings(mock_mode=True, irondock_env="test"))
+    before = svc.collect_mounts()
+    assert before.alerts_count == 1  # /mnt/hdd-docker is at 84%
+    svc.ignore_mount("/mnt/hdd-docker")
+    after = svc.collect_mounts()
+    assert after.ignored_count == 1
+    assert after.alerts_count == 0
+    target = next(i for i in after.items if i.mountpoint == "/mnt/hdd-docker")
+    assert target.ignored is True
+    assert target.alerts == []
+    svc.unignore_mount("/mnt/hdd-docker")
+    restored = svc.collect_mounts()
+    assert restored.ignored_count == 0
+    assert restored.alerts_count == 1

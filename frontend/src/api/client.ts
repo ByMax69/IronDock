@@ -6,6 +6,7 @@ import type {
   ContainerInfo,
   ContainerListResponse,
   FstabMountsResponse,
+  HealthResponse,
   HostSummary,
   LoginResponse,
   NetworkHistoryResponse,
@@ -111,8 +112,19 @@ export const api = {
   me: () => request<UserProfile>("/api/v1/auth/me"),
   createWsTicket: () => request<{ ticket: string; expires_in: number }>("/api/v1/auth/ws-ticket", { method: "POST" }),
 
+  getHealth: () => request<HealthResponse>("/api/v1/health"),
   getHostSummary: () => request<HostSummary>("/api/v1/host/summary"),
   getHostMounts: () => request<FstabMountsResponse>("/api/v1/host/mounts"),
+  ignoreMount: (mountpoint: string) =>
+    request<FstabMountsResponse>("/api/v1/host/mounts/ignore", {
+      method: "POST",
+      body: JSON.stringify({ mountpoint }),
+    }),
+  unignoreMount: (mountpoint: string) =>
+    request<FstabMountsResponse>(
+      `/api/v1/host/mounts/ignore?mountpoint=${encodeURIComponent(mountpoint)}`,
+      { method: "DELETE" }
+    ),
   getNetwork: () => request<NetworkSnapshot>("/api/v1/host/network"),
   getNetworkHistory: (window: NetworkWindow, iface: string) =>
     request<NetworkHistoryResponse>(

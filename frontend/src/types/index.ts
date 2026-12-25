@@ -101,6 +101,7 @@ export interface FstabMountInfo {
   free_bytes?: number | null;
   percent?: number | null;
   alerts: string[];
+  ignored?: boolean;
 }
 
 export interface FstabMountsResponse {
@@ -111,7 +112,15 @@ export interface FstabMountsResponse {
   mounted: number;
   unmounted: number;
   alerts_count: number;
+  ignored_count?: number;
+  ignored_mounts?: string[];
   items: FstabMountInfo[];
+}
+
+export interface HealthResponse {
+  status: "ok" | "degraded";
+  version: string;
+  build_id?: string;
 }
 
 export interface NetworkSample {
@@ -491,6 +500,7 @@ export interface ContainerInfo {
   mem_limit_bytes?: number | null;
   labels: Record<string, string>;
   tags: string[];
+  traefik_urls?: string[];
 }
 
 export interface ContainerListResponse {
