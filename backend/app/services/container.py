@@ -13,6 +13,7 @@ from app.services.fstab_service import FstabMountService
 from app.services.host_service import HostMetricsService
 from app.services.libvirt_service import LibvirtService
 from app.services.mock_provider import MockInfrastructureState
+from app.services.sfr_box_service import SfrBoxService
 from app.services.smart_scheduler import SmartSchedulerService
 from app.services.smart_service import SmartService
 from app.services.telemetry_hub import TelemetryHub
@@ -25,6 +26,7 @@ class ServiceContainer:
     settings: Settings
     mock_state: MockInfrastructureState | None
     upnp_service: UpnpBoxService
+    sfr_box_service: SfrBoxService
     host_service: HostMetricsService
     fstab_service: FstabMountService
     smart_service: SmartService
@@ -39,7 +41,8 @@ class ServiceContainer:
 def build_services(settings: Settings) -> ServiceContainer:
     mock_state = MockInfrastructureState(history_points=settings.network_history_points) if settings.mock_mode else None
     upnp_service = UpnpBoxService(settings)
-    host_service = HostMetricsService(settings, mock_state, upnp_service)
+    sfr_box_service = SfrBoxService(settings)
+    host_service = HostMetricsService(settings, mock_state, upnp_service, sfr_box_service)
     fstab_service = FstabMountService(settings)
     smart_service = SmartService(settings, mock_state)
     smart_scheduler = SmartSchedulerService(settings, smart_service)
@@ -59,6 +62,7 @@ def build_services(settings: Settings) -> ServiceContainer:
         settings=settings,
         mock_state=mock_state,
         upnp_service=upnp_service,
+        sfr_box_service=sfr_box_service,
         host_service=host_service,
         fstab_service=fstab_service,
         smart_service=smart_service,

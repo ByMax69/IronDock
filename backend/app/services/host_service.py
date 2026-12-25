@@ -31,11 +31,13 @@ from app.models.schemas import (
     NetworkSample,
     NetworkSnapshot,
     ResourceCounters,
+    SfrBoxStatus,
     TelemetrySettingsResponse,
     TelemetrySettingsUpdate,
     UpnpBoxStatus,
 )
 from app.services.mock_provider import MockInfrastructureState
+from app.services.sfr_box_service import SfrBoxService
 from app.services.upnp_service import UpnpBoxService
 
 logger = logging.getLogger("irondock.host")
@@ -96,10 +98,12 @@ class HostMetricsService:
         settings: Settings,
         mock_state: MockInfrastructureState | None = None,
         upnp_service: UpnpBoxService | None = None,
+        sfr_box_service: SfrBoxService | None = None,
     ) -> None:
         self.settings = settings
         self.mock_state = mock_state
         self.upnp_service = upnp_service or UpnpBoxService(settings)
+        self.sfr_box_service = sfr_box_service or SfrBoxService(settings)
         self._last_net_ts: float | None = None
         self._last_net_counters: dict[str, tuple[int, int]] = {}
         self._history: dict[str, deque[NetworkSample]] = {
@@ -170,6 +174,22 @@ class HostMetricsService:
             except ValueError:
                 self.upnp_location_url = ""
                 self.upnp_service.configure(enabled=self.upnp_enabled, location_url="")
+
+            # Restore SFR Box NB6VAC settings
+            sfr_enabled = raw.get("sfr_box_enabled")
+            sfr_host = raw.get("sfr_box_host")
+            sfr_user = raw.get("sfr_box_username")
+            sfr_pass = raw.get("sfr_box_password")
+            if isinstance(sfr_enabled, bool) or isinstance(sfr_host, str):
+                try:
+                    self.sfr_box_service.configure(
+                        enabled=sfr_enabled if isinstance(sfr_enabled, bool) else self.sfr_box_service.enabled,
+                        host=sfr_host if isinstance(sfr_host, str) else self.sfr_box_service.host,
+                        username=sfr_user if isinstance(sfr_user, str) else self.sfr_box_service.username,
+                        password=sfr_pass if isinstance(sfr_pass, str) else None,
+                    )
+                except ValueError:
+                    pass
         except Exception as exc:
             logger.warning("Could not load telemetry settings: %s", exc)
 
@@ -185,9 +205,17 @@ class HostMetricsService:
                 "flush_on_shutdown": self.flush_on_shutdown,
                 "upnp_enabled": self.upnp_enabled,
                 "upnp_location_url": self.upnp_location_url,
+                "sfr_box_enabled": self.sfr_box_service.enabled,
+                "sfr_box_host": self.sfr_box_service.host,
+                "sfr_box_username": self.sfr_box_service.username,
+                "sfr_box_password": self.sfr_box_service.password_value,
             }
             tmp = self._settings_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            try:
+                tmp.chmod(0o600)
+            except OSError:
+                pass
             os.replace(tmp, self._settings_file)
         except OSError as exc:
             logger.debug("Skipping telemetry settings persistence: %s", exc)
@@ -201,15 +229,27 @@ class HostMetricsService:
             flush_on_shutdown=self.flush_on_shutdown,
             upnp_enabled=self.upnp_enabled,
             upnp_location_url=self.upnp_location_url,
+            sfr_box_enabled=self.sfr_box_service.enabled,
+            sfr_box_host=self.sfr_box_service.host,
+            sfr_box_username=self.sfr_box_service.username,
+            sfr_box_password_set=self.sfr_box_service.password_set,
             last_disk_flush_at=self._last_disk_flush_at,
             ram_points_count=total_points,
             dirty=self._dirty,
             upnp_status=self.upnp_service.last_status if self.upnp_service else None,
+            sfr_box_status=self.sfr_box_service.last_status if self.sfr_box_service else None,
         )
 
     def update_telemetry_settings(self, req: TelemetrySettingsUpdate) -> TelemetrySettingsResponse:
         clean_url = req.upnp_location_url.strip()
         self.upnp_service.configure(enabled=req.upnp_enabled, location_url=clean_url)
+        self.sfr_box_service.configure(
+            enabled=req.sfr_box_enabled,
+            host=req.sfr_box_host,
+            username=req.sfr_box_username,
+            password=req.sfr_box_password,
+            clear_password=req.clear_sfr_box_password,
+        )
 
         self.retention_hours = max(1, min(168, req.retention_hours))
         if req.ram_only or req.flush_interval_minutes == 0:
@@ -240,7 +280,7 @@ class HostMetricsService:
         """Pre-populate realistic day/night bandwidth curves (including UPnP Box WAN) for demo mode."""
         now_min = int(time.time() // 60)
         total_mins = min(self._max_history_minutes, max(1440, self.settings.network_24h_minutes))
-        ifaces = ("upnp_box", "br0", "eno1", "virbr0", "docker0", "containers")
+        ifaces = ("upnp_box", "sfr_box", "br0", "eno1", "virbr0", "docker0", "containers")
         for key in ("all", *ifaces):
             self._history_24h[key] = deque(maxlen=self._max_history_minutes)
 
@@ -270,8 +310,12 @@ class HostMetricsService:
             box_rx = tot_rx * 1.42 + max(300_000.0, 5_500_000 * diurnal + random.uniform(-700_000, 1_100_000))
             box_tx = tot_tx * 1.28 + max(150_000.0, 2_200_000 * diurnal + random.uniform(-350_000, 550_000))
 
+            sfr_rx = box_rx * 0.96
+            sfr_tx = box_tx * 0.95
+
             per_nic = {
                 "upnp_box": (box_rx, box_tx),
+                "sfr_box": (sfr_rx, sfr_tx),
                 "br0": (br0_rx, br0_tx),
                 "eno1": (eno1_rx, eno1_tx),
                 "virbr0": (virbr_rx, virbr_tx),
@@ -384,8 +428,8 @@ class HostMetricsService:
     ) -> NetworkHistoryResponse:
         iface = interface.strip() or "all"
         if window == "live":
-            if iface == "upnp_box":
-                raw_samples = list(self._history.get("upnp_box", []))
+            if iface in {"upnp_box", "sfr_box"}:
+                raw_samples = list(self._history.get(iface, []))
             elif self.settings.mock_mode and self.mock_state:
                 snap = self.mock_state.get_network_snapshot()
                 raw_samples = snap.total_history if iface == "all" else next(
@@ -421,7 +465,10 @@ class HostMetricsService:
         target_minutes = minutes_map[window]
         group_size = downsample_map[window]
 
-        series = list(self._history_24h.get(iface) or ([] if iface == "upnp_box" else self._history_24h.get("all", [])))
+        series = list(
+            self._history_24h.get(iface)
+            or ([] if iface in {"upnp_box", "sfr_box"} else self._history_24h.get("all", []))
+        )
         active_bucket = self._current_buckets.get(iface)
         if active_bucket and active_bucket.count > 0:
             series.append(active_bucket.to_point())
@@ -594,9 +641,39 @@ class HostMetricsService:
             history=list(self._history["upnp_box"]),
         )
 
+    def _build_sfr_iface(self, sfr_status: SfrBoxStatus | None, now_iso: str) -> NetworkInterfaceStats | None:
+        if not sfr_status or not sfr_status.available:
+            return None
+        if "sfr_box" not in self._history:
+            self._history["sfr_box"] = deque(maxlen=self.settings.network_history_points)
+        self._history["sfr_box"].append(
+            NetworkSample(
+                timestamp=now_iso,
+                rx_bytes_per_sec=sfr_status.rx_bytes_per_sec,
+                tx_bytes_per_sec=sfr_status.tx_bytes_per_sec,
+            )
+        )
+        self._record_24h_sample("sfr_box", sfr_status.rx_bytes_per_sec, sfr_status.tx_bytes_per_sec)
+        infra = f" ({sfr_status.net_infra.upper()})" if sfr_status.net_infra else ""
+        label = f"SFR Box {sfr_status.product_id or 'NB6VAC'}{infra}"
+        return NetworkInterfaceStats(
+            name="sfr_box",
+            display_name=label,
+            kind="wan",
+            master=None,
+            is_up=(sfr_status.wan_status or "up").lower() == "up",
+            speed_mbps=sfr_status.max_downstream_mbps,
+            rx_bytes_per_sec=sfr_status.rx_bytes_per_sec,
+            tx_bytes_per_sec=sfr_status.tx_bytes_per_sec,
+            rx_total_bytes=sfr_status.rx_total_bytes,
+            tx_total_bytes=sfr_status.tx_total_bytes,
+            history=list(self._history["sfr_box"]),
+        )
+
     def collect_network(self) -> NetworkSnapshot:
         now_iso = datetime.now(timezone.utc).isoformat()
         upnp_status = self.upnp_service.poll_sync() if self.upnp_service else None
+        sfr_status = self.sfr_box_service.poll_sync() if self.sfr_box_service else None
 
         if self.settings.mock_mode and self.mock_state:
             snap = self.mock_state.get_network_snapshot()
@@ -604,10 +681,15 @@ class HostMetricsService:
             for nic in snap.interfaces:
                 self._record_24h_sample(nic.name, nic.rx_bytes_per_sec, nic.tx_bytes_per_sec)
             upnp_iface = self._build_upnp_iface(upnp_status, now_iso)
+            sfr_iface = self._build_sfr_iface(sfr_status, now_iso)
             ifaces = list(snap.interfaces)
             if upnp_iface is not None:
                 ifaces.insert(0, upnp_iface)
-            return snap.model_copy(update={"upnp_box": upnp_status, "interfaces": ifaces})
+            if sfr_iface is not None:
+                ifaces.insert(0, sfr_iface)
+            return snap.model_copy(
+                update={"upnp_box": upnp_status, "sfr_box": sfr_status, "interfaces": ifaces}
+            )
 
         now = time.monotonic()
         raw = self._read_proc_net_dev()
@@ -761,10 +843,13 @@ class HostMetricsService:
                 )
             )
 
-        # Append UPnP ISP Box WAN interface when available (kept separate from host total so both can be compared!)
+        # Append UPnP ISP Box & SFR Box NB6VAC WAN interfaces when available (separate from host total for comparison!)
         upnp_iface = self._build_upnp_iface(upnp_status, now_iso)
         if upnp_iface is not None:
             interfaces.append(upnp_iface)
+        sfr_iface = self._build_sfr_iface(sfr_status, now_iso)
+        if sfr_iface is not None:
+            interfaces.append(sfr_iface)
 
         # Total bandwidth = Host/Bridges (br0, physical NICs, KVM) + Docker Containers traffic
         total_rx_bps = host_rx_bps + containers_rx_bps
@@ -793,6 +878,7 @@ class HostMetricsService:
             containers_rx_bytes_per_sec=round(containers_rx_bps, 1),
             containers_tx_bytes_per_sec=round(containers_tx_bps, 1),
             upnp_box=upnp_status,
+            sfr_box=sfr_status,
             total_history=list(self._history["all"]),
             interfaces=interfaces,
         )

@@ -16,6 +16,7 @@ from app.models.schemas import (
     NetworkHistoryWindow,
     NetworkSnapshot,
     ResourceCounters,
+    SfrBoxStatus,
     SmartResponse,
     SmartRunRecord,
     SmartSchedule,
@@ -114,7 +115,11 @@ async def update_telemetry_settings(
         actor=user.username,
         role=user.role,
         action="telemetry.settings.update",
-        target=f"retention={res.retention_hours}h ram_only={res.ram_only} flush={res.flush_interval_minutes}m upnp={res.upnp_enabled}",
+        target=(
+            f"retention={res.retention_hours}h ram_only={res.ram_only} "
+            f"flush={res.flush_interval_minutes}m upnp={res.upnp_enabled} "
+            f"sfr_box={res.sfr_box_enabled}@{res.sfr_box_host}"
+        ),
         outcome="success",
         client_ip=extract_client_ip(request),
     )
@@ -151,6 +156,25 @@ async def discover_upnp_box(
         role=user.role,
         action="upnp.discover",
         target=status.friendly_name or status.location_url or "ssdp",
+        outcome="success" if status.available else "unavailable",
+        client_ip=extract_client_ip(request),
+    )
+    await services.telemetry_hub.broadcast_now(force_inventory=False)
+    return status
+
+
+@router.post("/host/sfr-box/test", response_model=SfrBoxStatus)
+async def test_sfr_box_connection(
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> SfrBoxStatus:
+    status = await asyncio.to_thread(services.sfr_box_service.test_connection_sync)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="sfr_box.test",
+        target=f"{status.host} ({status.product_id or 'NB6VAC'})",
         outcome="success" if status.available else "unavailable",
         client_ip=extract_client_ip(request),
     )

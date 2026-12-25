@@ -11,6 +11,7 @@ import type {
   NetworkHistoryResponse,
   NetworkSnapshot,
   NetworkWindow,
+  SfrBoxStatus,
   SmartResponse,
   SmartRunRecord,
   SmartSchedule,
@@ -127,6 +128,8 @@ export const api = {
     request<TelemetrySettings>("/api/v1/host/telemetry/flush", { method: "POST" }),
   discoverUpnpBox: () =>
     request<UpnpBoxStatus>("/api/v1/host/upnp/discover", { method: "POST" }),
+  testSfrBox: () =>
+    request<SfrBoxStatus>("/api/v1/host/sfr-box/test", { method: "POST" }),
   getSmart: () => request<SmartResponse>("/api/v1/host/smart"),
   refreshSmart: () => request<SmartResponse>("/api/v1/host/smart/refresh", { method: "POST" }),
 

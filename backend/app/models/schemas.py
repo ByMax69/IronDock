@@ -173,6 +173,38 @@ class UpnpBoxStatus(BaseModel):
     message: str | None = None
 
 
+class SfrBoxStatus(BaseModel):
+    enabled: bool = False
+    available: bool = False
+    host: str = "192.168.1.1"
+    product_id: str | None = None
+    firmware: str | None = None
+    net_infra: str | None = None  # "ftth", "dsl", "adsl", ...
+    wan_status: str | None = None  # "up", "down"
+    wan_ip: str | None = None
+    wan_ipv6: str | None = None
+    uptime_seconds: int | None = None
+    temperature_c: float | None = None
+    # DSL sync rates (from dsl.getInfo, in kbps)
+    dsl_linemode: str | None = None
+    dsl_rate_down_kbps: int | None = None
+    dsl_rate_up_kbps: int | None = None
+    dsl_noise_down_db: float | None = None
+    dsl_noise_up_db: float | None = None
+    # FTTH optical state (from ftth.getInfo)
+    ftth_status: str | None = None
+    ftth_wanfibre: str | None = None
+    # Real-time upload/download throughput (from NB6VAC miniupnpd UPnP IGD or byte counters)
+    throughput_source: Literal["upnp_igd", "dsl_sync", "none"] = "none"
+    max_downstream_mbps: int | None = None
+    max_upstream_mbps: int | None = None
+    rx_bytes_per_sec: float = 0.0
+    tx_bytes_per_sec: float = 0.0
+    rx_total_bytes: int = 0
+    tx_total_bytes: int = 0
+    message: str | None = None
+
+
 class NetworkSnapshot(BaseModel):
     collected_at: str
     total_rx_bytes_per_sec: float
@@ -180,6 +212,7 @@ class NetworkSnapshot(BaseModel):
     containers_rx_bytes_per_sec: float = 0.0
     containers_tx_bytes_per_sec: float = 0.0
     upnp_box: UpnpBoxStatus | None = None
+    sfr_box: SfrBoxStatus | None = None
     total_history: list[NetworkSample] = Field(default_factory=list)
     interfaces: list[NetworkInterfaceStats] = Field(default_factory=list)
 
@@ -220,10 +253,15 @@ class TelemetrySettingsResponse(BaseModel):
     flush_on_shutdown: bool = True
     upnp_enabled: bool = True
     upnp_location_url: str = ""
+    sfr_box_enabled: bool = False
+    sfr_box_host: str = "192.168.1.1"
+    sfr_box_username: str = "admin"
+    sfr_box_password_set: bool = False
     last_disk_flush_at: str | None = None
     ram_points_count: int = 0
     dirty: bool = False
     upnp_status: UpnpBoxStatus | None = None
+    sfr_box_status: SfrBoxStatus | None = None
 
 
 class TelemetrySettingsUpdate(BaseModel):
@@ -233,6 +271,11 @@ class TelemetrySettingsUpdate(BaseModel):
     flush_on_shutdown: bool = True
     upnp_enabled: bool = True
     upnp_location_url: str = ""
+    sfr_box_enabled: bool = False
+    sfr_box_host: str = "192.168.1.1"
+    sfr_box_username: str = "admin"
+    sfr_box_password: str | None = None
+    clear_sfr_box_password: bool = False
 
 
 class ResourceCounters(BaseModel):

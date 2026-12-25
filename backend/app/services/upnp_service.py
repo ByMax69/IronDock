@@ -23,6 +23,8 @@ logger = logging.getLogger("irondock.upnp")
 SSDP_ADDR = ("239.255.255.250", 1900)
 WAN_COMMON_SERVICE = "urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1"
 UINT32_MOD = 1 << 32
+MAX_UPNP_XML_BYTES = 262_144
+MAX_UPNP_SANE_BPS = 1_500_000_000.0
 
 
 @dataclass
@@ -47,7 +49,13 @@ def is_safe_lan_url(url: str) -> bool:
     host = parsed.hostname
     try:
         ip = ipaddress.ip_address(host)
-        return (ip.is_private or ip.is_loopback) and not ip.is_link_local
+        return (
+            (ip.is_private or ip.is_loopback)
+            and not ip.is_link_local
+            and not ip.is_unspecified
+            and not ip.is_multicast
+            and not ip.is_reserved
+        )
     except ValueError:
         # Allow local hostnames like `mafreebox.freebox.fr`, `livebox.home`, `fritz.box`, `router.local`
         return "." not in host or host.endswith((".local", ".lan", ".home", ".box", ".localdomain", ".freebox.fr"))
@@ -55,6 +63,12 @@ def is_safe_lan_url(url: str) -> bool:
 
 def parse_upnp_device_xml(location_url: str, xml_text: str) -> _UpnpEndpoint | None:
     """Extract friendlyName and WANCommonInterfaceConfig:1 controlURL from an IGD XML document."""
+    if not xml_text or len(xml_text.encode("utf-8", errors="ignore")) > MAX_UPNP_XML_BYTES:
+        return None
+    upper = xml_text[:2048].upper()
+    if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
+        logger.warning("Rejected UPnP XML containing DTD/ENTITY declaration")
+        return None
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError:
@@ -87,10 +101,14 @@ def parse_upnp_device_xml(location_url: str, xml_text: str) -> _UpnpEndpoint | N
             elif ctag == "controlURL" and child.text:
                 ctrl = child.text.strip()
         if "WANCommonInterfaceConfig" in stype and ctrl:
+            resolved_ctrl = urljoin(url_base, ctrl)
+            if not is_safe_lan_url(resolved_ctrl):
+                logger.warning("Rejected non-LAN UPnP controlURL: %s", resolved_ctrl)
+                continue
             return _UpnpEndpoint(
                 location_url=location_url,
                 friendly_name=friendly_name,
-                control_url=urljoin(url_base, ctrl),
+                control_url=resolved_ctrl,
                 service_type=stype,
             )
     return None
@@ -197,9 +215,9 @@ class UpnpBoxService:
             "SOAPACTION": f'"{ep.service_type}#{action}"',
         }
         try:
-            with httpx.Client(timeout=2.5) as client:
+            with httpx.Client(timeout=2.5, follow_redirects=False) as client:
                 resp = client.post(ep.control_url, content=envelope.encode("utf-8"), headers=headers)
-                if resp.status_code == 200:
+                if resp.status_code == 200 and len(resp.content) <= MAX_UPNP_XML_BYTES:
                     return resp.text
         except Exception as exc:
             logger.debug("UPnP SOAP %s failed on %s: %s", action, ep.control_url, exc)
@@ -227,10 +245,14 @@ class UpnpBoxService:
             candidates.extend(self._ssdp_discover_locations())
 
         for loc in candidates:
+            if not is_safe_lan_url(loc):
+                continue
             try:
-                with httpx.Client(timeout=2.5) as client:
+                with httpx.Client(timeout=2.5, follow_redirects=False) as client:
                     resp = client.get(loc)
                     resp.raise_for_status()
+                    if len(resp.content) > MAX_UPNP_XML_BYTES:
+                        continue
                 ep = parse_upnp_device_xml(loc, resp.text)
                 if ep is not None:
                     # Query link capacities once upon discovery
@@ -327,18 +349,24 @@ class UpnpBoxService:
         if self._last_poll_ts is not None and self._last_rx_bytes is not None and self._last_tx_bytes is not None:
             dt = now - self._last_poll_ts
             if dt > 0.1:
-                # Handle standard 32-bit UPnP IGD counter wraparound gracefully
+                # Handle genuine 32-bit UPnP IGD counter rollover & reject firmware reset spikes (e.g. NB6VAC)
                 rx_delta = rx_raw - self._last_rx_bytes
-                if rx_delta < 0 and self._last_rx_bytes < UINT32_MOD:
-                    rx_delta += UINT32_MOD
+                if rx_delta < 0:
+                    if self._last_rx_bytes < UINT32_MOD and self._last_rx_bytes > (UINT32_MOD - 512 * 1024 * 1024):
+                        rx_delta += UINT32_MOD
+                    else:
+                        rx_delta = -1
                 tx_delta = tx_raw - self._last_tx_bytes
-                if tx_delta < 0 and self._last_tx_bytes < UINT32_MOD:
-                    tx_delta += UINT32_MOD
+                if tx_delta < 0:
+                    if self._last_tx_bytes < UINT32_MOD and self._last_tx_bytes > (UINT32_MOD - 512 * 1024 * 1024):
+                        tx_delta += UINT32_MOD
+                    else:
+                        tx_delta = -1
 
-                if rx_delta >= 0:
+                if rx_delta >= 0 and (rx_delta / dt) <= MAX_UPNP_SANE_BPS:
                     rx_bps = rx_delta / dt
                     self._rx_total_64 += rx_delta
-                if tx_delta >= 0:
+                if tx_delta >= 0 and (tx_delta / dt) <= MAX_UPNP_SANE_BPS:
                     tx_bps = tx_delta / dt
                     self._tx_total_64 += tx_delta
         else:

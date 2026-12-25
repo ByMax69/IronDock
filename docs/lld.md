@@ -174,12 +174,13 @@ Format : `application/json` (UTF-8)
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Public | Santé du service et état des connecteurs (`docker`, `libvirt`, `smart`, `mock_mode`). |
 | `GET` | `/host/summary` | `viewer+` | Snapshot complet hôte (CPU, RAM, disques, compteurs VMs/Docker). |
-| `GET` | `/host/network` | `viewer+` | Débits temps réel, trafic conteneurs `veth*`, box Internet UPnP (`upnp_box`) et historique live par interface. |
-| `GET` | `/host/network/history` | `viewer+` | Historique bande passante (`?window=live\|1h\|6h\|24h\|48h\|7d&interface=all\|upnp_box\|<nic>`) + `retention_hours` + synthèse (moyenne, pic, volume transféré). |
-| `GET` | `/host/telemetry/settings` | `viewer+` | Lit la politique de rétention (`retention_hours`), le mode RAM / fréquence d'écriture disque (`ram_only`, `flush_interval_minutes`, `flush_on_shutdown`), le compteur de points RAM et la config UPnP. |
-| `PUT` | `/host/telemetry/settings` | `admin` | Met à jour la rétention (1–168h, redimensionne les buffers RAM à chaud), le mode RAM/flush différé et la config UPnP (validation anti-SSRF sur `upnp_location_url`). |
+| `GET` | `/host/network` | `viewer+` | Débits temps réel, trafic conteneurs `veth*`, box Internet UPnP (`upnp_box`), **SFR Box NB6VAC (`sfr_box`)** et historique live par interface. |
+| `GET` | `/host/network/history` | `viewer+` | Historique bande passante (`?window=live\|1h\|6h\|24h\|48h\|7d&interface=all\|sfr_box\|upnp_box\|<nic>`) + `retention_hours` + synthèse (moyenne, pic, volume transféré). |
+| `GET` | `/host/telemetry/settings` | `viewer+` | Lit la politique de rétention (`retention_hours`), le mode RAM / fréquence d'écriture disque, la config UPnP et la config **SFR Box NB6VAC** (`sfr_box_password_set` uniquement, jamais le secret). |
+| `PUT` | `/host/telemetry/settings` | `admin` | Met à jour la rétention (1–168h, redimensionne les buffers RAM à chaud), le mode RAM/flush différé, la config UPnP et **SFR Box NB6VAC** (validation anti-SSRF stricte sur IP/URL LAN, écriture `0600`). |
 | `POST` | `/host/telemetry/flush` | `operator+` | Force l'écriture immédiate sur disque (`/data/bandwidth_24h.json`, écriture atomique `.tmp` → `os.replace`) des métriques en RAM. |
 | `POST` | `/host/upnp/discover` | `operator+` | Déclenche une découverte SSDP (`239.255.255.250:1900`) ou interroge l'URL XML manuelle pour détecter la box UPnP IGD. |
+| `POST` | `/host/sfr-box/test` | `operator+` | Teste la connexion à la **SFR Box NB6VAC** (`/api/1.0/` `system.getInfo`/`wan.getInfo`/`dsl.getInfo`/`ftth.getInfo` + sonde `miniupnpd`) et retourne le diagnostic complet. |
 | `GET` | `/host/mounts` | `viewer+` | Surveillance des points de montage `/etc/fstab` et des disques physiques `/dev/sd*`, `/dev/nvme*` (état `OK`/`WARNING`/`CRITICAL`/`UNMOUNTED`, lecture seule `ro`, occupation). |
 | `GET` | `/host/smart` | `viewer+` | État SMART de tous les disques détectés + alertes. |
 | `POST` | `/host/smart/refresh` | `operator+` | Invalide le cache SMART et force une relecture immédiate. |

@@ -1,8 +1,8 @@
 # Rapport d'Audit de Sécurité — IronDock
 
-**Version :** 1.1.0  
-**Date :** 2026-12-24  
-**Périmètre :** Backend FastAPI, authentification multi-fournisseurs (Local / Linux OS / Keycloak OIDC), proxies WebSocket VNC/Série, `smartctl`, `tmpfs`, Frontend React + PWA Service Worker, Dockerfile & Docker Compose.
+**Version :** 1.2.0  
+**Date :** 2026-12-25  
+**Périmètre :** Backend FastAPI, authentification multi-fournisseurs (Local / Linux OS / Keycloak OIDC), proxies WebSocket VNC/SPICE/Série, `smartctl`, `tmpfs`, snapshots VM, box réseau UPnP IGD & **SFR Box NB6VAC**, Frontend React + PWA Service Worker, Dockerfile & Docker Compose.
 
 ---
 
@@ -15,6 +15,7 @@
 | **SEC-03** | Moyenne | Le paramètre de requête `?ticket=` (destiné aux WebSockets et SSE) était accepté par `get_current_user` sur l'ensemble des endpoints REST. | Isolation stricte : `get_current_user` n'accepte plus `?ticket=`. Seuls les handshakes WebSocket et la dépendance dédiée `get_sse_user` (`/logs/stream`) consomment ces tickets à usage unique (TTL 30 s). |
 | **SEC-04** | Moyenne | En-tête `Content-Security-Policy` et `Cache-Control: no-store` absents sur les réponses `/api/*`. | Ajout d'une CSP stricte (`default-src 'self'`, `script-src 'self'`, `frame-ancestors 'self'`, `form-action 'self'`) et `Cache-Control: no-store` sur toutes les routes `/api/*`. |
 | **SEC-05** | Moyenne | Risque de mise en cache de données sensibles ou de sessions par le Service Worker PWA. | Le Service Worker (`sw.js`) ignore explicitement toute URL `/api/*` et `/ws/*` ainsi que toute méthode non-`GET`, et ne met en cache que les actifs statiques publics de l'App Shell. |
+| **SEC-06** | Élevée | Risque SSRF / XXE / fuite de secret sur les sondes réseau Box UPnP IGD & **SFR Box NB6VAC**. | Validation LAN stricte (`is_safe_lan_url` & `normalize_and_validate_sfr_host` bloquant IP publiques, `169.254.0.0/16` metadata cloud, `0.0.0.0`, multicast, userinfo, chemins) ; `follow_redirects=False` sur tous les appels `httpx` ; validation anti-SSRF de `controlURL` issu du XML ; rejet `<!DOCTYPE`/`<!ENTITY` et plafond `256 KiB` sur le parsing XML ; mot de passe SFR en écriture seule (`0600` sur `telemetry_settings.json`, jamais renvoyé ni loggué). |
 
 ---
 
@@ -36,7 +37,9 @@
 - **Aucune invocation shell** (`subprocess_exec` uniquement, jamais `shell=True`) pour `smartctl`, `mount` et `umount`.
 - **SMART** : validation stricte par regex `^/dev/(sd[a-z]+|nvme\d+n\d+|nvme\d+|hd[a-z]+|vd[a-z]+|mmcblk\d+)$` avant tout appel `smartctl` ou création de planification.
 - **`tmpfs` RAM** : nom validé par regex `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$`, chemin résolu et confiné strictement à l'enfant direct de `TMPFS_BASE_DIR` (protection anti path-traversal `..`), plafond dur à 70% de la RAM disponible, options `nodev,nosuid,noexec` par défaut, action réservée au rôle `admin`.
-- **Proxy Console VM (VNC / Série)** : aucune cible hôte/port n'est fournie par le client (résolution exclusive depuis le XML libvirt autorisé) → élimination du risque SSRF. Rôle `operator` minimum requis.
+- **Proxy Console VM (VNC / SPICE / Série)** : aucune cible hôte/port n'est fournie par le client (résolution exclusive depuis le XML libvirt autorisé) → élimination du risque SSRF. Token console scopé à une VM unique, rôle `operator` minimum requis.
+- **Snapshots VM** : nom validé par regex stricte `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`, description échappée XML via `xml.sax.saxutils.escape`, RBAC `operator+`, audit JSON systématique.
+- **Box Internet UPnP IGD & SFR Box NB6VAC** : anti-SSRF LAN strict (RFC 1918 / loopback uniquement, blocage `169.254.x.x` / `0.0.0.0` / redirections HTTP), anti-XXE (`<!DOCTYPE`/`<!ENTITY` rejetés, taille XML ≤ `256 KiB`), protection anti-pic/rollover 32 bits, persistance `0600` et secrets write-only.
 - **Audit log** : chaque connexion (locale, Linux, Keycloak), échec, action VM/Docker, planification SMART, création/démontage `tmpfs` et ouverture de console émet un événement JSON horodaté incluant acteur, rôle et IP.
 
 ---

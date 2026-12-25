@@ -5,8 +5,8 @@
 ## Fonctionnalités Clés
 
 - **Supervision Hôte, Réseau configurable (1h–7j), Box Internet UPnP & Mode RAM anti-usure disque** :
-  - CPU, RAM, partitions, bande passante temps réel (`br0`, interfaces physiques, **trafic conteneurs Docker `veth*`**) et **bande passante de la box Internet via UPnP IGD** (`WANCommonInterfaceConfig:1`, façon Home Assistant) avec historique sur 24h (extensible jusqu'à 7 jours).
-  - **Comparaison de graphiques réseau** : superposition de 2 sources (ex. *Box Internet UPnP* vs *Serveur Global* ou *Conteneurs*) avec ratio B/A et statistiques pic/moyenne/volume.
+  - CPU, RAM, partitions, bande passante temps réel (`br0`, interfaces physiques, **trafic conteneurs Docker `veth*`**), **box Internet générique via UPnP IGD** et **prise en charge dédiée SFR Box NB6VAC** (API XML locale `/api/1.0/` façon Home Assistant `sfr_box` + compteurs temps réel Upload/Download `miniupnpd` avec protection anti-pic/rollover 32 bits) avec historique sur 24h (extensible jusqu'à 7 jours).
+  - **Comparaison de graphiques réseau** : superposition de 2 sources (ex. *SFR Box NB6VAC* ou *Box Internet UPnP* vs *Serveur Global* / *Conteneurs*) avec ratio B/A et statistiques pic/moyenne/volume.
   - **Mode RAM / écriture différée anti-usure SSD** configurable depuis l'interface Web (*Paramètres*) : choix de la durée de rétention (1h à 168h / 7j), option *RAM uniquement* (0 écriture disque automatique) ou sauvegarde périodique (toutes les heures, 6h, 1 fois/jour, etc.) + bouton *Sauvegarder sur disque maintenant*.
 - **Stockage, Surveillance `fstab`, SMART, Planification & Disques RAM (`tmpfs`)** :
   - **Surveillance des points de montage `/etc/fstab` & disques physiques** (`/`, `/dev/sda*`, `/dev/sdb*`, `/dev/nvme*`) : statut monté/non monté, détection lecture seule (`ro`), barres d'occupation et alertes automatiques.
@@ -105,4 +105,5 @@ Voir [`.env.example`](./.env.example). Aucune variable n'est obligatoire pour d�
 | `NETWORK_RETENTION_HOURS` | `24` | Durée de rétention réseau en heures (`1` à `168`). Aussi réglable dans *Paramètres*. |
 | `METRICS_FLUSH_INTERVAL_MINUTES` | `60` | Fréquence d'écriture RAM → disque en minutes (`0` = RAM uniquement, `60` = horaire, `1440` = journalier). |
 | `UPNP_ENABLED` / `UPNP_LOCATION_URL` | `true` / *(auto)* | Active la collecte WAN de la box Internet via UPnP IGD (SSDP ou URL XML LAN). |
+| `SFR_BOX_ENABLED` / `SFR_BOX_HOST` | `false` / `192.168.1.1` | Active l'intégration dédiée **SFR Box NB6VAC** (`/api/1.0/` + `miniupnpd`). Aussi réglable dans *Paramètres*. |
 | `COOKIE_SECURE` | `false` | Passer à `true` derrière HTTPS en production. |

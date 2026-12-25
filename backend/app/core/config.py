@@ -107,6 +107,12 @@ class Settings(BaseSettings):
     upnp_enabled: bool = True
     upnp_location_url: str = ""
 
+    # SFR Box NB6VAC / Neufbox (Home Assistant sfr_box style: /api/1.0/ XML + miniupnpd live throughput)
+    sfr_box_enabled: bool = False
+    sfr_box_host: str = "192.168.1.1"
+    sfr_box_username: str = "admin"
+    sfr_box_password: str = ""
+
     def resolve_jwt_secret(self) -> str:
         """Return configured JWT secret or load/create a persistent one in data_dir."""
         if self.jwt_secret_key.strip():

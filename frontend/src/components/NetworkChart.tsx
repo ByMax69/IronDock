@@ -35,6 +35,11 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
     if (name === "upnp_box") {
       return `Box Internet UPnP${network?.upnp_box?.friendly_name ? ` — ${network.upnp_box.friendly_name}` : ""}`;
     }
+    if (name === "sfr_box") {
+      const model = network?.sfr_box?.product_id || "NB6VAC";
+      const infra = network?.sfr_box?.net_infra ? ` (${network.sfr_box.net_infra.toUpperCase()})` : "";
+      return `SFR Box ${model}${infra}`;
+    }
     const found = network?.interfaces.find((i) => i.name === name);
     if (!found) return name;
     if (found.display_name) return found.display_name;
@@ -47,6 +52,7 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
     if (name === "all") return "Serveur Global";
     if (name === "containers") return "Conteneurs";
     if (name === "upnp_box") return network?.upnp_box?.friendly_name || "Box UPnP";
+    if (name === "sfr_box") return `SFR ${network?.sfr_box?.product_id || "NB6VAC"}`;
     return name;
   };
 
@@ -239,8 +245,8 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
     }
   };
 
-  const toggleCompareWithBox = () => {
-    setSelectedIface("upnp_box");
+  const toggleCompareWithBox = (target: "upnp_box" | "sfr_box" = "upnp_box") => {
+    setSelectedIface(target);
     setCompareIface("all");
     setCompareMode(true);
     setHoverIdx(null);
@@ -523,6 +529,63 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
         )
       )}
 
+      {/* SFR Box NB6VAC Live Strip (Home Assistant sfr_box + miniupnpd style) */}
+      {network?.sfr_box?.available && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded bg-rose-50/75 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-800/70 px-3 py-1.5 text-[11px]">
+          <span className="flex flex-wrap items-center gap-1.5 text-rose-950 dark:text-rose-100">
+            <Router className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+            <strong>SFR Box {network.sfr_box.product_id || "NB6VAC"}</strong>
+            {network.sfr_box.net_infra && (
+              <span className="rounded bg-rose-100 dark:bg-rose-900/60 px-1.5 py-0.5 font-mono text-[10px] uppercase">
+                {network.sfr_box.dsl_linemode || network.sfr_box.net_infra}
+              </span>
+            )}
+            {network.sfr_box.temperature_c !== null && network.sfr_box.temperature_c !== undefined && (
+              <span className="font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                {network.sfr_box.temperature_c}°C
+              </span>
+            )}
+            <span>:</span>
+            {network.sfr_box.throughput_source === "upnp_igd" ? (
+              <>
+                <span className="font-mono text-blue-700 dark:text-blue-300">
+                  ↓ {formatBitrate(network.sfr_box.rx_bytes_per_sec)}
+                </span>
+                <span>/</span>
+                <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                  ↑ {formatBitrate(network.sfr_box.tx_bytes_per_sec)}
+                </span>
+              </>
+            ) : network.sfr_box.dsl_rate_down_kbps ? (
+              <span className="font-mono text-slate-700 dark:text-slate-200">
+                Synchro ↓ {(network.sfr_box.dsl_rate_down_kbps / 1000).toFixed(1)} Mbps / ↑{" "}
+                {((network.sfr_box.dsl_rate_up_kbps || 0) / 1000).toFixed(1)} Mbps
+              </span>
+            ) : (
+              <span className="text-amber-700 dark:text-amber-300">
+                WAN {network.sfr_box.wan_status || "up"} (activez UPnP sur la NB6VAC pour le débit live)
+              </span>
+            )}
+          </span>
+          <div className="flex items-center gap-3">
+            {selectedIface !== "sfr_box" && !compareMode && (
+              <button
+                onClick={() => setSelectedIface("sfr_box")}
+                className="font-semibold text-rose-700 dark:text-rose-300 hover:underline"
+              >
+                Voir 24h SFR
+              </button>
+            )}
+            <button
+              onClick={() => toggleCompareWithBox("sfr_box")}
+              className="font-semibold text-pf-blue dark:text-pf-blue-light hover:underline"
+            >
+              Comparer SFR vs Serveur →
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* UPnP ISP Box WAN Live Strip */}
       {network?.upnp_box?.available && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/70 px-3 py-1.5 text-[11px]">
@@ -553,7 +616,7 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
               </button>
             )}
             <button
-              onClick={toggleCompareWithBox}
+              onClick={() => toggleCompareWithBox("upnp_box")}
               className="font-semibold text-pf-blue dark:text-pf-blue-light hover:underline"
             >
               Comparer Box vs Serveur →

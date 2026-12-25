@@ -73,6 +73,10 @@ PORT=8080 IRONDOCK_ADMIN_PASSWORD='MonMotDePasseFort!' docker compose up -d
   - Sur **VNC** et **SPICE**, le bouton **« Coller »** envoie le texte vers la VM par injection clavier synthétique (et synchronisation RFB sur VNC) : fonctionne même sans `qemu-guest-agent` ou sur console HAOS/TTY/GRUB.
   - En accès **HTTP local** ou sur **iOS**, utilisez le bouton **« Zone collage »** (`Ctrl+V` dans le champ puis *Envoyer vers la VM*).
   - Sur **Console Série**, utilisez `Ctrl+Shift+C` / `Ctrl+Shift+V` ou les boutons Copier/Coller.
+- **Box SFR NB6VAC / Neufbox (style Home Assistant `sfr_box`)** :
+  - Dans **Paramètres → Télémétrie, RAM & UPnP → Box SFR NB6VAC**, activez la supervision et vérifiez l'IP LAN de la box (`192.168.1.1` par défaut), puis cliquez sur **Tester la box SFR**.
+  - IronDock interroge l'API XML locale publique (`/api/1.0/?method=system.getInfo`, `wan.getInfo`, `dsl.getInfo`, `ftth.getInfo`) sans mot de passe requis pour afficher modèle (`NB6VAC-FXC-*`), firmware, température interne, IP WAN, état FTTH (`wanfibre=in`) ou débits de synchronisation DSL (`rate_down` / `rate_up`).
+  - Pour les **débits temps réel Upload / Download en octets/s (Fibre FTTH et DSL)**, IronDock sonde directement le service `miniupnpd` de la NB6VAC (`/gatedesc.xml`, `/rootDesc.xml` sur ports `49152`/`5000`...) — cela fonctionne même en mode Docker bridge. Vérifiez simplement dans l'interface de la NB6VAC (`http://192.168.1.1` → *Réseau V4 → NAT*) que **UPnP est sur ON**. Un filtre anti-pic protège l'historique 24h–7j contre les réinitialisations de compteurs 32 bits propres au firmware NB6VAC.
 - **Box Internet UPnP IGD & Comparaison de graphiques** :
   - IronDock découvre automatiquement la box Internet sur le réseau local via SSDP (`InternetGatewayDevice:1/2` → `WANCommonInterfaceConfig:1`, comme Home Assistant) lorsque le conteneur tourne en `network_mode: host`.
   - Si vous utilisez un réseau Docker bridge ou si la découverte multicast est filtrée, renseignez l'URL XML locale de la box dans **Paramètres → Télémétrie, RAM & UPnP** (ex. `http://192.168.1.1:49152/gatedesc.xml`). Seules les adresses LAN privées sont acceptées (protection anti-SSRF).
@@ -164,6 +168,9 @@ docker buildx build \
 | `METRICS_FLUSH_ON_SHUTDOWN` | `true` | Écrit l'historique RAM sur disque à l'arrêt propre (ignoré en mode RAM uniquement). |
 | `UPNP_ENABLED` | `true` | Active la collecte de bande passante WAN de la box Internet via UPnP IGD. |
 | `UPNP_LOCATION_URL` | *(vide)* | URL XML optionnelle du routeur UPnP (si la découverte SSDP automatique ne passe pas). |
+| `SFR_BOX_ENABLED` | `false` | Active la supervision dédiée **SFR Box NB6VAC** (`/api/1.0/` + `miniupnpd`). Modifiable dans l'UI. |
+| `SFR_BOX_HOST` | `192.168.1.1` | Adresse IP LAN privée de la box SFR NB6VAC (protection anti-SSRF stricte). |
+| `SFR_BOX_USERNAME` / `SFR_BOX_PASSWORD` | `admin` / *(vide)* | Identifiants optionnels (non requis pour les métriques publiques et UPnP). |
 | `VNC_HOST_OVERRIDE` | *(vide)* | Permet de rediriger `127.0.0.1` des VMs VNC (ex. `host.docker.internal` ou IP du bridge hôte). |
 
 ---

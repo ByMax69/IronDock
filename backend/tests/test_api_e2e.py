@@ -357,3 +357,72 @@ def test_upnp_box_telemetry_settings_and_vm_snapshots(client: TestClient) -> Non
 
     after_list = client.get(f"/api/v1/vms/{vm_id}/snapshots", headers=viewer_headers).json()["items"]
     assert len(after_list) == initial_count
+
+
+def test_sfr_box_nb6vac_config_security_and_metrics(client: TestClient) -> None:
+    admin_headers = _auth_headers(client, "admin", "admin123!")
+    viewer_headers = _auth_headers(client, "viewer", "viewer123!")
+
+    # SSRF host rejected (422)
+    bad_host = client.put(
+        "/api/v1/host/telemetry/settings",
+        json={
+            "retention_hours": 24,
+            "ram_only": False,
+            "flush_interval_minutes": 60,
+            "flush_on_shutdown": True,
+            "upnp_enabled": True,
+            "upnp_location_url": "",
+            "sfr_box_enabled": True,
+            "sfr_box_host": "169.254.169.254",
+            "sfr_box_username": "admin",
+        },
+        headers=admin_headers,
+    )
+    assert bad_host.status_code == 422
+
+    # Enable SFR Box NB6VAC with optional password -> password MUST NOT be echoed back
+    upd = client.put(
+        "/api/v1/host/telemetry/settings",
+        json={
+            "retention_hours": 24,
+            "ram_only": False,
+            "flush_interval_minutes": 60,
+            "flush_on_shutdown": True,
+            "upnp_enabled": True,
+            "upnp_location_url": "",
+            "sfr_box_enabled": True,
+            "sfr_box_host": "192.168.1.1",
+            "sfr_box_username": "admin",
+            "sfr_box_password": "sfr-secret-wifi-key",
+        },
+        headers=admin_headers,
+    )
+    assert upd.status_code == 200
+    body = upd.json()
+    assert body["sfr_box_enabled"] is True
+    assert body["sfr_box_host"] == "192.168.1.1"
+    assert body["sfr_box_password_set"] is True
+    assert "sfr-secret-wifi-key" not in upd.text
+
+    # Viewer forbidden from triggering SFR Box test probe
+    assert client.post("/api/v1/host/sfr-box/test", headers=viewer_headers).status_code == 403
+
+    # Admin tests SFR Box -> NB6VAC mock data returned
+    probe = client.post("/api/v1/host/sfr-box/test", headers=admin_headers)
+    assert probe.status_code == 200
+    st = probe.json()
+    assert st["available"] is True
+    assert st["product_id"].startswith("NB6VAC")
+    assert st["throughput_source"] == "upnp_igd"
+    assert st["rx_bytes_per_sec"] > 0 and st["tx_bytes_per_sec"] > 0
+
+    # Live network snapshot & 24h history include `sfr_box`
+    net = client.get("/api/v1/host/network", headers=viewer_headers).json()
+    assert net["sfr_box"]["available"] is True
+    assert any(i["name"] == "sfr_box" and i["kind"] == "wan" for i in net["interfaces"])
+
+    hist = client.get("/api/v1/host/network/history?window=24h&interface=sfr_box", headers=viewer_headers)
+    assert hist.status_code == 200
+    assert len(hist.json()["points"]) >= 100
+    assert hist.json()["summary"]["total_rx_bytes"] > 0

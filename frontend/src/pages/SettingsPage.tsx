@@ -39,11 +39,14 @@ const FLUSH_PRESETS = [
 export const SettingsPage: React.FC = () => {
   const [section, setSection] = useState<SettingsSection>("telemetry");
 
-  // --- Telemetry / RAM / UPnP State ---
+  // --- Telemetry / RAM / UPnP / SFR Box State ---
   const [telemetry, setTelemetry] = useState<TelemetrySettings | null>(null);
+  const [sfrPassword, setSfrPassword] = useState("");
+  const [clearSfrPassword, setClearSfrPassword] = useState(false);
   const [savingTelemetry, setSavingTelemetry] = useState(false);
   const [flushing, setFlushing] = useState(false);
   const [discoveringUpnp, setDiscoveringUpnp] = useState(false);
+  const [testingSfr, setTestingSfr] = useState(false);
   const [telemetryToast, setTelemetryToast] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
 
   // --- Auth Settings State ---
@@ -84,8 +87,15 @@ export const SettingsPage: React.FC = () => {
         flush_on_shutdown: telemetry.flush_on_shutdown,
         upnp_enabled: telemetry.upnp_enabled,
         upnp_location_url: telemetry.upnp_location_url.trim(),
+        sfr_box_enabled: telemetry.sfr_box_enabled,
+        sfr_box_host: telemetry.sfr_box_host.trim() || "192.168.1.1",
+        sfr_box_username: telemetry.sfr_box_username.trim() || "admin",
+        sfr_box_password: sfrPassword.trim() ? sfrPassword.trim() : undefined,
+        clear_sfr_box_password: clearSfrPassword,
       });
       setTelemetry(updated);
+      setSfrPassword("");
+      setClearSfrPassword(false);
       setTelemetryToast({
         type: "ok",
         msg: updated.ram_only
@@ -129,6 +139,46 @@ export const SettingsPage: React.FC = () => {
       setTelemetryToast({ type: "err", msg: err?.message || "Erreur lors de la découverte UPnP." });
     } finally {
       setDiscoveringUpnp(false);
+    }
+  };
+
+  const handleTestSfrBox = async () => {
+    setTestingSfr(true);
+    setTelemetryToast(null);
+    try {
+      // Save current SFR host/enabled first if user just edited the field
+      if (telemetry) {
+        const saved = await api.updateTelemetrySettings({
+          retention_hours: telemetry.retention_hours,
+          ram_only: telemetry.ram_only,
+          flush_interval_minutes: telemetry.ram_only ? 0 : Math.max(1, telemetry.flush_interval_minutes || 60),
+          flush_on_shutdown: telemetry.flush_on_shutdown,
+          upnp_enabled: telemetry.upnp_enabled,
+          upnp_location_url: telemetry.upnp_location_url.trim(),
+          sfr_box_enabled: telemetry.sfr_box_enabled,
+          sfr_box_host: telemetry.sfr_box_host.trim() || "192.168.1.1",
+          sfr_box_username: telemetry.sfr_box_username.trim() || "admin",
+          sfr_box_password: sfrPassword.trim() ? sfrPassword.trim() : undefined,
+          clear_sfr_box_password: clearSfrPassword,
+        });
+        setTelemetry(saved);
+        setSfrPassword("");
+        setClearSfrPassword(false);
+      }
+      const st = await api.testSfrBox();
+      setTelemetry((prev) => (prev ? { ...prev, sfr_box_status: st } : prev));
+      setTelemetryToast({
+        type: st.available ? "ok" : "err",
+        msg: st.available
+          ? `SFR Box détectée : ${st.product_id || "NB6VAC"} (${st.net_infra?.toUpperCase() || "WAN"} ${
+              st.wan_status || "up"
+            }${st.throughput_source === "upnp_igd" ? " — débits temps réel UPnP actifs" : ""}).`
+          : st.message || "SFR Box NB6VAC injoignable.",
+      });
+    } catch (err: any) {
+      setTelemetryToast({ type: "err", msg: err?.message || "Erreur lors du test SFR Box NB6VAC." });
+    } finally {
+      setTestingSfr(false);
     }
   };
 
@@ -512,6 +562,145 @@ export const SettingsPage: React.FC = () => {
                         Note : la découverte multicast SSDP nécessite <span className="font-mono">network_mode: host</span>. En mode bridge Docker, renseignez simplement l&apos;URL XML locale de votre box (seules les IP/hôtes LAN privés sont autorisés, protection anti-SSRF).
                       </p>
                     </div>
+                  </div>
+                )}
+              </div>
+
+              {/* SFR Box NB6VAC Dedicated Card (Home Assistant sfr_box + miniupnpd style) */}
+              <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="rounded bg-rose-50 dark:bg-rose-950/50 p-2 text-rose-600 dark:text-rose-400">
+                      <Router className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Box SFR NB6VAC / Neufbox (API locale <span className="font-mono">/api/1.0/</span> + débits Upload/Download)
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Intégration dédiée façon Home Assistant (<span className="font-mono">sfr_box</span>) : lit modèle, firmware, température, état FTTH/DSL (<span className="font-mono">system.getInfo</span>, <span className="font-mono">wan.getInfo</span>, <span className="font-mono">dsl.getInfo</span>, <span className="font-mono">ftth.getInfo</span>) et interroge directement <span className="font-mono">miniupnpd</span> sur la box avec protection anti-pic/rollover 32 bits.
+                      </p>
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={telemetry.sfr_box_enabled}
+                      onChange={(e) => setTelemetry({ ...telemetry, sfr_box_enabled: e.target.checked })}
+                      className="h-4 w-4 accent-pf-blue"
+                    />
+                    <span>{telemetry.sfr_box_enabled ? "Activé" : "Désactivé"}</span>
+                  </label>
+                </div>
+
+                {telemetry.sfr_box_enabled && (
+                  <div className="space-y-3 border-t border-slate-200 dark:border-slate-700 pt-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-3 py-2">
+                      <div className="space-y-0.5">
+                        <div>
+                          <span className="text-slate-500">Statut NB6VAC : </span>
+                          {telemetry.sfr_box_status?.available ? (
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                              Connectée — {telemetry.sfr_box_status.product_id || "NB6VAC"}
+                              {telemetry.sfr_box_status.net_infra
+                                ? ` (${telemetry.sfr_box_status.net_infra.toUpperCase()})`
+                                : ""}
+                              {telemetry.sfr_box_status.firmware ? ` • ${telemetry.sfr_box_status.firmware}` : ""}
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-amber-600 dark:text-amber-400">
+                              {telemetry.sfr_box_status?.message || "Non testée / injoignable"}
+                            </span>
+                          )}
+                        </div>
+                        {telemetry.sfr_box_status?.available && (
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 flex flex-wrap gap-x-3 gap-y-0.5">
+                            {telemetry.sfr_box_status.wan_ip && <span>IP WAN : {telemetry.sfr_box_status.wan_ip}</span>}
+                            {telemetry.sfr_box_status.temperature_c != null && (
+                              <span>Temp : {telemetry.sfr_box_status.temperature_c}°C</span>
+                            )}
+                            <span>
+                              Source débit :{" "}
+                              {telemetry.sfr_box_status.throughput_source === "upnp_igd"
+                                ? "UPnP IGD (temps réel)"
+                                : telemetry.sfr_box_status.throughput_source === "dsl_sync"
+                                ? "Synchro DSL (/api/1.0/)"
+                                : "API seule (activez UPnP sur la NB6VAC)"}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleTestSfrBox}
+                        disabled={testingSfr}
+                        className="inline-flex items-center gap-1.5 rounded border border-rose-400 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/50 px-2.5 py-1 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60 disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${testingSfr ? "animate-spin" : ""}`} />
+                        {testingSfr ? "Test en cours..." : "Tester la box SFR"}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                          IP / Hôte LAN de la box SFR
+                        </label>
+                        <input
+                          type="text"
+                          required={telemetry.sfr_box_enabled}
+                          placeholder="192.168.1.1"
+                          value={telemetry.sfr_box_host}
+                          onChange={(e) => setTelemetry({ ...telemetry, sfr_box_host: e.target.value })}
+                          className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                          Identifiant box (optionnel)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="admin"
+                          value={telemetry.sfr_box_username}
+                          onChange={(e) => setTelemetry({ ...telemetry, sfr_box_username: e.target.value })}
+                          className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                          Mot de passe / Clé Wi-Fi {telemetry.sfr_box_password_set ? "(défini)" : "(optionnel)"}
+                        </label>
+                        <input
+                          type="password"
+                          placeholder={
+                            telemetry.sfr_box_password_set ? "•••••••• (laisser vide pour conserver)" : "Non requis pour les métriques publiques"
+                          }
+                          value={sfrPassword}
+                          onChange={(e) => {
+                            setSfrPassword(e.target.value);
+                            setClearSfrPassword(false);
+                          }}
+                          className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    {telemetry.sfr_box_password_set && (
+                      <label className="inline-flex items-center gap-2 text-amber-700 dark:text-amber-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={clearSfrPassword}
+                          onChange={(e) => setClearSfrPassword(e.target.checked)}
+                        />
+                        <span>Supprimer le mot de passe SFR Box enregistré</span>
+                      </label>
+                    )}
+
+                    <p className="text-[11px] text-slate-400">
+                      Astuce NB6VAC : l&apos;API publique (<span className="font-mono">/api/1.0/</span>) ne nécessite pas de mot de passe. Pour obtenir les débits temps réel Upload/Download sur Fibre (FTTH) ou DSL, vérifiez dans l&apos;interface de la box (<span className="font-mono">http://{telemetry.sfr_box_host || "192.168.1.1"}</span> → <em>Réseau V4 → NAT</em>) que <strong>UPnP est activé (ON)</strong>.
+                    </p>
                   </div>
                 )}
               </div>

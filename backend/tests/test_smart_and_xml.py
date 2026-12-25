@@ -5,6 +5,15 @@ from __future__ import annotations
 from app.core.security import hash_password, verify_password
 from app.services.fstab_service import parse_fstab_text, parse_proc_mounts_text
 from app.services.libvirt_service import build_snapshot_xml, parse_domain_console_xml, parse_snapshot_xml
+from app.services.sfr_box_service import (
+    compute_safe_counter_rate,
+    compute_sfr_auth_hash,
+    normalize_and_validate_sfr_host,
+    parse_sfr_dsl_xml,
+    parse_sfr_ftth_xml,
+    parse_sfr_system_xml,
+    parse_sfr_wan_xml,
+)
 from app.services.smart_service import parse_smartctl_payload
 from app.services.upnp_service import is_safe_lan_url, parse_upnp_device_xml
 
@@ -277,3 +286,68 @@ def test_snapshot_xml_build_and_parse() -> None:
     assert parsed.state == "running"
     assert parsed.parent == "snap-base"
     assert parsed.is_current is True
+
+
+def test_sfr_box_nb6vac_xml_parsers_hmac_rollover_and_security() -> None:
+    import pytest
+
+    sys_xml = (
+        '<rsp stat="ok" version="1.0">'
+        '<system product_id="NB6VAC-FXC-r1" net_infra="ftth" uptime="1635153" '
+        'version_mainfirmware="NB6VAC-MAIN-R4.0.45d" temperature="44366"/>'
+        "</rsp>"
+    )
+    sys_info = parse_sfr_system_xml(sys_xml)
+    assert sys_info is not None
+    assert sys_info["product_id"] == "NB6VAC-FXC-r1"
+    assert sys_info["net_infra"] == "ftth"
+    assert sys_info["temperature_c"] == 44.4
+
+    wan_xml = (
+        '<rsp stat="ok" version="1.0">'
+        '<wan status="up" uptime="948" ip_addr="92.184.1.2" infra="ftth" ipv6_addr="2a02::1"/>'
+        "</rsp>"
+    )
+    wan_info = parse_sfr_wan_xml(wan_xml)
+    assert wan_info is not None
+    assert wan_info["wan_status"] == "up"
+    assert wan_info["wan_ip"] == "92.184.1.2"
+
+    dsl_xml = (
+        '<rsp stat="ok" version="1.0">'
+        '<dsl status="up" linemode="VDSL2" rate_down="55000" rate_up="12000" noise_down="6.5" noise_up="6.2"/>'
+        "</rsp>"
+    )
+    dsl_info = parse_sfr_dsl_xml(dsl_xml)
+    assert dsl_info is not None
+    assert dsl_info["linemode"] == "VDSL2"
+    assert dsl_info["rate_down_kbps"] == 55000
+    assert dsl_info["rate_up_kbps"] == 12000
+
+    ftth_xml = '<rsp stat="ok" version="1.0"><ftth status="up" wanfibre="in"/></rsp>'
+    ftth_info = parse_sfr_ftth_xml(ftth_xml)
+    assert ftth_info == {"ftth_status": "up", "ftth_wanfibre": "in"}
+
+    # DTD / XXE rejection
+    xxe = '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><rsp stat="ok"/>'
+    assert parse_sfr_system_xml(xxe) is None
+    assert parse_upnp_device_xml("http://192.168.1.1:49152/gatedesc.xml", xxe) is None
+
+    # HMAC-SHA256 auth hash length (2 * 64 hex chars = 128)
+    auth_hash = compute_sfr_auth_hash("43f6168e635b9a90", "admin", "secret")
+    assert len(auth_hash) == 128
+
+    # Anti-SSRF host validation
+    assert normalize_and_validate_sfr_host("192.168.1.1") == "192.168.1.1"
+    assert normalize_and_validate_sfr_host("http://192.168.1.1") == "192.168.1.1"
+    for bad in ("8.8.8.8", "169.254.169.254", "0.0.0.0", "evil.com", "user:pass@192.168.1.1", "192.168.1.1/api"):
+        with pytest.raises(ValueError):
+            normalize_and_validate_sfr_host(bad)
+
+    # 32-bit genuine rollover vs NB6VAC mid-counter reset glitch
+    near_max = (1 << 32) - 2_000_000
+    rollover = compute_safe_counter_rate(near_max, 3_000_000, 2.0)
+    assert rollover is not None
+    assert rollover[1] == 5_000_000
+    # Sudden reset from 100 MB to 0 (not near 4 GiB boundary) MUST be dropped instead of causing a 4 GiB spike!
+    assert compute_safe_counter_rate(100_000_000, 1000, 2.0) is None

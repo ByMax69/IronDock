@@ -149,6 +149,35 @@ export interface UpnpBoxStatus {
   message?: string | null;
 }
 
+export interface SfrBoxStatus {
+  enabled: boolean;
+  available: boolean;
+  host: string;
+  product_id?: string | null;
+  firmware?: string | null;
+  net_infra?: string | null;
+  wan_status?: string | null;
+  wan_ip?: string | null;
+  wan_ipv6?: string | null;
+  uptime_seconds?: number | null;
+  temperature_c?: number | null;
+  dsl_linemode?: string | null;
+  dsl_rate_down_kbps?: number | null;
+  dsl_rate_up_kbps?: number | null;
+  dsl_noise_down_db?: number | null;
+  dsl_noise_up_db?: number | null;
+  ftth_status?: string | null;
+  ftth_wanfibre?: string | null;
+  throughput_source: "upnp_igd" | "dsl_sync" | "none";
+  max_downstream_mbps?: number | null;
+  max_upstream_mbps?: number | null;
+  rx_bytes_per_sec: number;
+  tx_bytes_per_sec: number;
+  rx_total_bytes: number;
+  tx_total_bytes: number;
+  message?: string | null;
+}
+
 export interface NetworkSnapshot {
   collected_at: string;
   total_rx_bytes_per_sec: number;
@@ -156,6 +185,7 @@ export interface NetworkSnapshot {
   containers_rx_bytes_per_sec?: number;
   containers_tx_bytes_per_sec?: number;
   upnp_box?: UpnpBoxStatus | null;
+  sfr_box?: SfrBoxStatus | null;
   total_history: NetworkSample[];
   interfaces: NetworkInterfaceStats[];
 }
@@ -195,10 +225,15 @@ export interface TelemetrySettings {
   flush_on_shutdown: boolean;
   upnp_enabled: boolean;
   upnp_location_url: string;
+  sfr_box_enabled: boolean;
+  sfr_box_host: string;
+  sfr_box_username: string;
+  sfr_box_password_set: boolean;
   last_disk_flush_at?: string | null;
   ram_points_count: number;
   dirty: boolean;
   upnp_status?: UpnpBoxStatus | null;
+  sfr_box_status?: SfrBoxStatus | null;
 }
 
 export interface TelemetrySettingsUpdate {
@@ -208,6 +243,11 @@ export interface TelemetrySettingsUpdate {
   flush_on_shutdown: boolean;
   upnp_enabled: boolean;
   upnp_location_url: string;
+  sfr_box_enabled: boolean;
+  sfr_box_host: string;
+  sfr_box_username: string;
+  sfr_box_password?: string | null;
+  clear_sfr_box_password?: boolean;
 }
 
 export interface ResourceCounters {
