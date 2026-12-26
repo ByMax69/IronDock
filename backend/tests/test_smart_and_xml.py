@@ -172,7 +172,7 @@ def test_network_collector_includes_br0_and_container_veth(tmp_path) -> None:
     svc = HostMetricsService(settings)
     svc.collect_network()  # prime baseline
 
-    # Simulate +10 MB on enp1s0 (slave of br0) and +4 MB RX / +2 MB TX on container veth (inverted!)
+    # Simulate +10 MB on enp1s0 (slave of br0), +4 MB RX / +2 MB TX on container veth, and +3 MB on virbr0
     svc._last_net_ts -= 2.0  # type: ignore[operator]
     dev_file.write_text(
         "Inter-|   Receive |  Transmit\n"
@@ -180,6 +180,7 @@ def test_network_collector_includes_br0_and_container_veth(tmp_path) -> None:
         "    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n"
         "   br0: 2000 10 0 0 0 0 0 0 1500 5 0 0 0 0 0 0\n"
         "enp1s0: 10010000 10 0 0 0 0 0 0 2005000 5 0 0 0 0 0 0\n"
+        "virbr0: 6000000 10 0 0 0 0 0 0 1000000 5 0 0 0 0 0 0\n"
         "docker0: 2000 10 0 0 0 0 0 0 1000 5 0 0 0 0 0 0\n"
         "veth1234abcd: 2003000 10 0 0 0 0 0 0 4006000 5 0 0 0 0 0 0\n",
         encoding="utf-8",
@@ -190,12 +191,15 @@ def test_network_collector_includes_br0_and_container_veth(tmp_path) -> None:
     assert "containers" in by_name and by_name["containers"].kind == "containers"
     # br0 reflects L2 traffic crossing its slave enp1s0 (~5 MB/s RX)
     assert by_name["br0"].rx_bytes_per_sec > 4_000_000
-    # containers reflects inverted veth traffic (~2 MB/s RX, ~1 MB/s TX)
+    # containers reflects inverted veth traffic (~2 MB/s RX, ~1 MB/s TX) for isolated viewing/comparison
     assert snap.containers_rx_bytes_per_sec > 1_500_000
     assert snap.containers_tx_bytes_per_sec > 800_000
-    # Total includes BOTH br0/host AND Docker containers without double-counting enp1s0!
-    assert snap.total_rx_bytes_per_sec > 6_000_000
-    assert snap.total_rx_bytes_per_sec < 8_000_000
+    # Global total counts ONLY br0 (no double-counting with enp1s0, virbr0, docker0 or veth*)!
+    assert snap.total_interfaces == ["br0"]
+    assert snap.total_rx_bytes_per_sec == by_name["br0"].rx_bytes_per_sec
+    assert snap.total_tx_bytes_per_sec == by_name["br0"].tx_bytes_per_sec
+    assert snap.total_rx_bytes == by_name["br0"].rx_total_bytes
+    assert snap.total_tx_bytes == by_name["br0"].tx_total_bytes
 
 
 def test_upnp_device_xml_parser_and_ssrf_guard() -> None:

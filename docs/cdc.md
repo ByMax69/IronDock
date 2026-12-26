@@ -54,7 +54,7 @@ Les administrateurs système et équipes DevOps exploitant des serveurs Linux hy
 
 | ID | Exigence | Description détaillée | Priorité |
 | :--- | :--- | :--- | :--- |
-| **F-SRC-01** | Recherche globale unifiée | Barre de recherche omniprésente dans l'en-tête (raccourci clavier `Ctrl+K` ou `/`) permettant de filtrer instantanément VMs et conteneurs par **nom**, **ID/UUID**, **image**, **tag/label** ou **état** (`UP` / `DOWN`). | Must |
+| **F-SRC-01** | Recherche globale unifiée & actions directes | Barre de recherche omniprésente dans l'en-tête (raccourci clavier `Ctrl+K`) permettant de filtrer instantanément VMs et conteneurs par **nom**, **ID/UUID**, **image**, **tag/label**, **URL Traefik** ou **état** (`UP` / `DOWN`), avec actions directes (**Démarrer / Redémarrer / Arrêter / Logs / URL Traefik** sur les conteneurs ; **Console** sur les VMs). | Must |
 | **F-SRC-02** | Filtrage contextuel par vue | Filtres rapides par statut (`Tous`, `UP`, `DOWN`) et champ de recherche dédié dans les onglets VMs et Conteneurs. | Must |
 
 ### 2.5. Authentification Multi-Fournisseurs, RBAC & PWA Mobile

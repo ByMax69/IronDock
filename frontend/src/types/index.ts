@@ -191,6 +191,9 @@ export interface NetworkSnapshot {
   collected_at: string;
   total_rx_bytes_per_sec: number;
   total_tx_bytes_per_sec: number;
+  total_rx_bytes?: number;
+  total_tx_bytes?: number;
+  total_interfaces?: string[];
   containers_rx_bytes_per_sec?: number;
   containers_tx_bytes_per_sec?: number;
   upnp_box?: UpnpBoxStatus | null;

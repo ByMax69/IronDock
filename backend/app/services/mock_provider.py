@@ -318,8 +318,9 @@ class MockInfrastructureState:
             self._tx_totals[name] += int(tx * 2)
             self._net_history[name].append(NetworkSample(timestamp=ts, rx_bytes_per_sec=rx, tx_bytes_per_sec=tx))
 
-        total_rx = round(br0_rx + virbr_rx + containers_rx, 1)
-        total_tx = round(br0_tx + virbr_tx + containers_tx, 1)
+        # br0 carries host + VM + container traffic (no double-counting!)
+        total_rx = round(br0_rx, 1)
+        total_tx = round(br0_tx, 1)
         self._net_history["all"].append(NetworkSample(timestamp=ts, rx_bytes_per_sec=total_rx, tx_bytes_per_sec=total_tx))
         return total_rx, total_tx, per_nic
 
@@ -350,6 +351,9 @@ class MockInfrastructureState:
             collected_at=now_iso,
             total_rx_bytes_per_sec=total_rx,
             total_tx_bytes_per_sec=total_tx,
+            total_rx_bytes=self._rx_totals["br0"],
+            total_tx_bytes=self._tx_totals["br0"],
+            total_interfaces=["br0"],
             containers_rx_bytes_per_sec=c_rx,
             containers_tx_bytes_per_sec=c_tx,
             total_history=list(self._net_history["all"]),

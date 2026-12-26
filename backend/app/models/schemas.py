@@ -216,6 +216,9 @@ class NetworkSnapshot(BaseModel):
     collected_at: str
     total_rx_bytes_per_sec: float
     total_tx_bytes_per_sec: float
+    total_rx_bytes: int = 0
+    total_tx_bytes: int = 0
+    total_interfaces: list[str] = Field(default_factory=list)
     containers_rx_bytes_per_sec: float = 0.0
     containers_tx_bytes_per_sec: float = 0.0
     upnp_box: UpnpBoxStatus | None = None

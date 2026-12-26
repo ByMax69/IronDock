@@ -81,12 +81,10 @@ cockpit/
 ### 2.2. Collecteur Métriques Hôte & Réseau (`services/host_service.py`)
 - **CPU** : Lecture via `psutil.cpu_percent(interval=None)`, `psutil.cpu_count(logical=True)`, `os.getloadavg()`. Si `HOST_PROC` est configuré, lecture de `/host/proc/stat` et `/host/proc/loadavg` pour refléter l'hôte réel.
 - **RAM & Stockage** : `mem_total_bytes`, `mem_used_bytes`, `mem_available_bytes`, `mem_percent`, partitions montées (filtrage des pseudo-FS `tmpfs`, `squashfs`, `overlay`).
-- **Réseau temps réel (RX/TX)** :
-  - Lecture de `{HOST_PROC}/net/dev` (ou `psutil.net_io_counters(pernic=True)`).
-  - Exclusion de l'interface loopback `lo` dans l'agrégat global (conservée sélectionnable si besoin).
-  - Calcul des débits :
-    $$\text{rx\_bps} = \max\left(0, \frac{\text{rx\_bytes}_t - \text{rx\_bytes}_{t-1}}{\Delta t}\right), \quad \text{tx\_bps} = \max\left(0, \frac{\text{tx\_bytes}_t - \text{tx\_bytes}_{t-1}}{\Delta t}\right)$$
-  - Conservation d'un `collections.deque(maxlen=60)` par interface et pour l'agrégat `all`.
+- **Réseau temps réel (RX/TX) sans doublons** :
+  - Lecture de `{HOST_PROC}/1/net/dev` (namespace réseau hôte) et inspection de `/host/sys/class/net/<nic>` (`master`, `bridge`, `operstate`).
+  - Lorsqu'un bridge hôte (ex. `br0`) porte les interfaces de la machine, son débit et son cumul effectifs sont `max(br0, sum(esclaves uplink))`, et le calcul global (`total_interfaces`, `total_rx_bytes_per_sec`, `total_tx_bytes_per_sec`, `total_rx_bytes`, `total_tx_bytes`) ne compte **que `br0`** (+ éventuelles NIC physiques `UP` indépendantes non rattachées à un bridge) — sans ré-additionner les esclaves physiques, `virbr0`, `docker0` ni `veth*`.
+  - Le trafic `containers` (`veth*` + bridges Docker), `virbr0`, `upnp_box` et `sfr_box` restent consultables et comparables individuellement sans gonfler le total serveur.
 
 ### 2.3. Collecteur Santé Disques SMART (`services/smart_service.py`)
 - **Découverte** : `smartctl --scan-open -j` (timeout `10 s`).

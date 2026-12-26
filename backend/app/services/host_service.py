@@ -303,8 +303,9 @@ class HostMetricsService:
             containers_rx = docker_rx * 1.45
             containers_tx = docker_tx * 1.42
 
-            tot_rx = br0_rx + virbr_rx + containers_rx
-            tot_tx = br0_tx + virbr_tx + containers_tx
+            # br0 carries host + VM + container external traffic (no double-counting!)
+            tot_rx = br0_rx
+            tot_tx = br0_tx
 
             # ISP Box UPnP WAN traffic (server + rest of home/office LAN)
             box_rx = tot_rx * 1.42 + max(300_000.0, 5_500_000 * diurnal + random.uniform(-700_000, 1_100_000))
@@ -719,6 +720,7 @@ class HostMetricsService:
         # Pre-compute metadata & per-interface rates
         parsed_meta: dict[str, tuple[bool, int | None, Literal["physical", "bridge", "docker", "kvm", "containers", "other"], str | None, float, float, int, int]] = {}
         bridge_slaves_rates: dict[str, list[tuple[float, float]]] = {}
+        bridge_slaves_totals: dict[str, list[tuple[int, int]]] = {}
 
         for name, (rx_total, tx_total) in sorted(raw.items()):
             if name == "lo":
@@ -743,23 +745,35 @@ class HostMetricsService:
                 veth_container_tx_total += rx_total
                 continue
 
-            if master and kind == "physical":
+            # Track uplink slaves attached to a host bridge (physical NICs, bonds, VLANs — excluding veth/vnet/tap)
+            if master and kind in {"physical", "other"} and not name.startswith(("vnet", "tap", "veth")):
                 bridge_slaves_rates.setdefault(master, []).append((rx_bps, tx_bps))
+                bridge_slaves_totals.setdefault(master, []).append((rx_total, tx_total))
+
+        host_bridges_ifaces: list[NetworkInterfaceStats] = []
+        standalone_physical_ifaces: list[NetworkInterfaceStats] = []
+        kvm_ifaces: list[NetworkInterfaceStats] = []
 
         for name, (is_up, speed_mbps, kind, master, rx_bps, tx_bps, rx_total, tx_total) in parsed_meta.items():
             if name.startswith("veth") or name.startswith("vnet"):
                 continue
 
-            # If this is a Linux host bridge (like br0) with physical slave(s) (like enp1s0),
-            # report effective bridge throughput as max(br0 self, sum(physical slaves)) so L2-forwarded
-            # VM/container traffic crossing br0 is accurately reflected on br0!
+            # If this is a Linux host bridge (like br0) with uplink slave(s) (like enp1s0/bond0),
+            # report effective bridge throughput & cumulative totals as max(br0 self, sum(uplink slaves))
+            # so L2-forwarded VM/container traffic crossing br0 is accurately reflected on br0!
             eff_rx_bps = rx_bps
             eff_tx_bps = tx_bps
+            eff_rx_total = rx_total
+            eff_tx_total = tx_total
             if kind == "bridge" and name in bridge_slaves_rates:
                 slaves_rx = sum(r for r, _ in bridge_slaves_rates[name])
                 slaves_tx = sum(t for _, t in bridge_slaves_rates[name])
                 eff_rx_bps = max(rx_bps, slaves_rx)
                 eff_tx_bps = max(tx_bps, slaves_tx)
+                slaves_rx_tot = sum(r for r, _ in bridge_slaves_totals.get(name, []))
+                slaves_tx_tot = sum(t for _, t in bridge_slaves_totals.get(name, []))
+                eff_rx_total = max(rx_total, slaves_rx_tot)
+                eff_tx_total = max(tx_total, slaves_tx_tot)
 
             if name not in self._history:
                 self._history[name] = deque(maxlen=self.settings.network_history_points)
@@ -772,39 +786,35 @@ class HostMetricsService:
             )
             self._record_24h_sample(name, eff_rx_bps, eff_tx_bps)
 
+            stat_obj = NetworkInterfaceStats(
+                name=name,
+                kind=kind,
+                master=master,
+                is_up=is_up,
+                speed_mbps=speed_mbps,
+                rx_bytes_per_sec=round(eff_rx_bps, 1),
+                tx_bytes_per_sec=round(eff_tx_bps, 1),
+                rx_total_bytes=eff_rx_total,
+                tx_total_bytes=eff_tx_total,
+                history=list(self._history[name]),
+            )
+
             if kind == "docker":
                 docker_bridge_rx_bps += eff_rx_bps
                 docker_bridge_tx_bps += eff_tx_bps
-                docker_bridge_rx_total += rx_total
-                docker_bridge_tx_total += tx_total
+                docker_bridge_rx_total += eff_rx_total
+                docker_bridge_tx_total += eff_tx_total
             elif kind == "bridge":
-                host_rx_bps += eff_rx_bps
-                host_tx_bps += eff_tx_bps
+                host_bridges_ifaces.append(stat_obj)
             elif kind == "physical":
-                # Avoid double-counting a physical NIC already rolled into its master bridge (e.g. br0)
                 if not master or master not in parsed_meta:
-                    host_rx_bps += eff_rx_bps
-                    host_tx_bps += eff_tx_bps
+                    standalone_physical_ifaces.append(stat_obj)
             elif kind == "kvm":
-                host_rx_bps += eff_rx_bps
-                host_tx_bps += eff_tx_bps
+                kvm_ifaces.append(stat_obj)
 
-            interfaces.append(
-                NetworkInterfaceStats(
-                    name=name,
-                    kind=kind,
-                    master=master,
-                    is_up=is_up,
-                    speed_mbps=speed_mbps,
-                    rx_bytes_per_sec=round(eff_rx_bps, 1),
-                    tx_bytes_per_sec=round(eff_tx_bps, 1),
-                    rx_total_bytes=rx_total,
-                    tx_total_bytes=tx_total,
-                    history=list(self._history[name]),
-                )
-            )
+            interfaces.append(stat_obj)
 
-        # Aggregate Docker container network traffic (prefer veth* which captures ALL container + inter-container traffic)
+        # Aggregate Docker container network traffic (for isolated viewing / comparison — NOT added on top of uplinks!)
         if veth_count > 0:
             containers_rx_bps = max(veth_container_rx_bps, docker_bridge_rx_bps)
             containers_tx_bps = max(veth_container_tx_bps, docker_bridge_tx_bps)
@@ -851,11 +861,41 @@ class HostMetricsService:
         if sfr_iface is not None:
             interfaces.append(sfr_iface)
 
-        # Total bandwidth = Host/Bridges (br0, physical NICs, KVM) + Docker Containers traffic
-        total_rx_bps = host_rx_bps + containers_rx_bps
-        total_tx_bps = host_tx_bps + containers_tx_bps
+        # Deduplicated Global Host Bandwidth calculation:
+        # 1. If a host bridge (e.g. br0) is present & UP, it already carries host + VM + NAT container traffic.
+        #    Only add standalone UP physical NICs that are NOT slaves of any bridge (never add docker0/veth/virbr0!).
+        # 2. Otherwise (no host bridge), sum only standalone UP physical NICs (never double-count docker0/veth/virbr0!).
+        # 3. Fallback (isolated container without host NICs): use containers or KVM bridges.
+        active_host_bridges = [b for b in host_bridges_ifaces if b.is_up]
+        active_standalone_phys = [p for p in standalone_physical_ifaces if p.is_up]
 
-        # Sort interfaces cleanly: WAN Box (UPnP), bridges (br0) & physical first, then containers, docker, kvm
+        if active_host_bridges:
+            # If br0 is the master virtual bridge taking charge of host interfaces, count host bridges
+            # (+ any genuinely independent active physical NIC not attached to a bridge) without any virtual duplicates
+            counted_ifaces = active_host_bridges + active_standalone_phys
+        elif active_standalone_phys:
+            counted_ifaces = active_standalone_phys
+        elif host_bridges_ifaces or standalone_physical_ifaces:
+            counted_ifaces = host_bridges_ifaces + standalone_physical_ifaces
+        elif kvm_ifaces:
+            counted_ifaces = kvm_ifaces
+        else:
+            counted_ifaces = []
+
+        if counted_ifaces:
+            total_rx_bps = sum(i.rx_bytes_per_sec for i in counted_ifaces)
+            total_tx_bps = sum(i.tx_bytes_per_sec for i in counted_ifaces)
+            total_rx_bytes = sum(i.rx_total_bytes for i in counted_ifaces)
+            total_tx_bytes = sum(i.tx_total_bytes for i in counted_ifaces)
+            total_iface_names = [i.name for i in counted_ifaces]
+        else:
+            total_rx_bps = containers_rx_bps
+            total_tx_bps = containers_tx_bps
+            total_rx_bytes = containers_rx_total
+            total_tx_bytes = containers_tx_total
+            total_iface_names = ["containers"] if (veth_count > 0 or docker_bridge_rx_total > 0) else []
+
+        # Sort interfaces cleanly: WAN Box (UPnP/SFR), bridges (br0) & physical first, then containers, docker, kvm
         order = {"wan": 0, "bridge": 1, "physical": 2, "containers": 3, "docker": 4, "kvm": 5, "other": 6}
         interfaces.sort(key=lambda x: (order.get(x.kind, 9), x.name))
 
@@ -875,6 +915,9 @@ class HostMetricsService:
             collected_at=now_iso,
             total_rx_bytes_per_sec=round(total_rx_bps, 1),
             total_tx_bytes_per_sec=round(total_tx_bps, 1),
+            total_rx_bytes=total_rx_bytes,
+            total_tx_bytes=total_tx_bytes,
+            total_interfaces=total_iface_names,
             containers_rx_bytes_per_sec=round(containers_rx_bps, 1),
             containers_tx_bytes_per_sec=round(containers_tx_bps, 1),
             upnp_box=upnp_status,

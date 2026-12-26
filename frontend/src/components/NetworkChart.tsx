@@ -30,7 +30,12 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const getInterfaceLabel = (name: string): string => {
-    if (name === "all") return "Serveur Global (Hôte + Bridges + Conteneurs)";
+    if (name === "all") {
+      const counted = network?.total_interfaces || [];
+      return counted.length > 0
+        ? `Serveur Global (${counted.join(" + ")})`
+        : "Serveur Global (sans doublons)";
+    }
     if (name === "containers") return "Conteneurs Docker (veth + bridges)";
     if (name === "upnp_box") {
       return `Box Internet UPnP${network?.upnp_box?.friendly_name ? ` — ${network.upnp_box.friendly_name}` : ""}`;
@@ -111,10 +116,12 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
     const liveTx = ifaceObj ? ifaceObj.tx_bytes_per_sec : network.total_tx_bytes_per_sec;
     const cumRx = ifaceObj
       ? ifaceObj.rx_total_bytes
-      : network.interfaces.filter((i) => i.kind !== "wan").reduce((acc, i) => acc + i.rx_total_bytes, 0);
+      : network.total_rx_bytes ??
+        network.interfaces.filter((i) => i.kind !== "wan").reduce((acc, i) => acc + i.rx_total_bytes, 0);
     const cumTx = ifaceObj
       ? ifaceObj.tx_total_bytes
-      : network.interfaces.filter((i) => i.kind !== "wan").reduce((acc, i) => acc + i.tx_total_bytes, 0);
+      : network.total_tx_bytes ??
+        network.interfaces.filter((i) => i.kind !== "wan").reduce((acc, i) => acc + i.tx_total_bytes, 0);
 
     if (windowRange !== "live" && hist) {
       return {
