@@ -73,6 +73,9 @@ PORT=8080 IRONDOCK_ADMIN_PASSWORD='MonMotDePasseFort!' docker compose up -d
   - Sur **VNC** et **SPICE**, le bouton **« Coller »** envoie le texte vers la VM par injection clavier synthétique (et synchronisation RFB sur VNC) : fonctionne même sans `qemu-guest-agent` ou sur console HAOS/TTY/GRUB.
   - En accès **HTTP local** ou sur **iOS**, utilisez le bouton **« Zone collage »** (`Ctrl+V` dans le champ puis *Envoyer vers la VM*).
   - Sur **Console Série**, utilisez `Ctrl+Shift+C` / `Ctrl+Shift+V` ou les boutons Copier/Coller.
+- **Calcul de la bande passante globale sans doublons (`br0`)** :
+  - Lorsqu'un bridge hôte (ex. `br0`) porte les interfaces de la machine, IronDock comptabilise uniquement `br0` (et d'éventuelles cartes physiques `UP` indépendantes non rattachées à un bridge) dans le calcul **Serveur Global (`br0`)** — sans ré-additionner les cartes esclaves, `virbr0`, `docker0` ni `veth*`.
+  - Le trafic des conteneurs (`containers`), `virbr0`, `docker0`, `upnp_box` et `sfr_box` reste consultable et comparable individuellement.
 - **Box SFR NB6VAC / Neufbox (style Home Assistant `sfr_box`)** :
   - Dans **Paramètres → Télémétrie, RAM & UPnP → Box SFR NB6VAC**, activez la supervision et vérifiez l'IP LAN de la box (`192.168.1.1` par défaut), puis cliquez sur **Tester la box SFR**.
   - IronDock interroge l'API XML locale publique (`/api/1.0/?method=system.getInfo`, `wan.getInfo`, `dsl.getInfo`, `ftth.getInfo`) sans mot de passe requis pour afficher modèle (`NB6VAC-FXC-*`), firmware, température interne, IP WAN, état FTTH (`wanfibre=in`) ou débits de synchronisation DSL (`rate_down` / `rate_up`).
@@ -90,14 +93,14 @@ PORT=8080 IRONDOCK_ADMIN_PASSWORD='MonMotDePasseFort!' docker compose up -d
   - Depuis l'onglet **Machines Virtuelles**, cliquez sur **Snapshots** pour lister, créer, restaurer ou supprimer les snapshots d'une VM.
   - Les snapshots internes complets (RAM + disque) requièrent des disques au format `qcow2`. Pour les VMs **UEFI/OVMF** (ex. Home Assistant OS) ou disques non-internes, cochez **« Disque uniquement (`--disk-only`) »**.
 
-### 2.3. Démarrage en mode Démonstration (sans KVM/Docker/SMART)
+### 2.4. Démarrage en mode Démonstration (sans KVM/Docker/SMART)
 Idéal pour tester l'UX, les graphiques, les alertes SMART et les consoles interactives simulées sur n'importe quelle machine :
 ```bash
 MOCK_MODE=true docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build
 ```
 Ou en définissant `MOCK_MODE=true` dans `.env`.
 
-### 2.4. Authentification Linux Native (OS), Keycloak SSO & Désactivation du compte local
+### 2.5. Authentification Linux Native (OS), Keycloak SSO & Désactivation du compte local
 
 Vous pouvez activer **un ou plusieurs fournisseurs** simultanément et **désactiver le compte local** soit via l'onglet **Authentification** dans l'interface Web (rôle `admin`), soit via la variable `AUTH_METHODS` dans `.env` :
 - `AUTH_METHODS=local` *(défaut)*
@@ -134,11 +137,12 @@ Un garde-fou anti-lockout empêche de désactiver simultanément les 3 fournisse
 - IronDock croise `/host/etc/fstab` et `/host/proc/mounts` pour remonter l'occupation réelle et alerter immédiatement si un montage `fstab` (`/`, `/dev/sda1`, `/dev/sdb1`, etc.) est **non monté**, basculé en **lecture seule (`ro`)** ou à ≥ 80% / ≥ 90% d'occupation.
 - Dans **Stockage & SMART**, chaque point de montage dispose d'un bouton **Inhiber** (`operator+`) permettant de masquer un FS volontairement non surveillé (ex. disque de sauvegarde amovible ou partition `/boot/efi`), de couper ses alertes et de le réactiver à tout moment depuis le filtre **Inhibés**.
 
-#### Visibilité et ouverture des URLs Traefik (Conteneurs Docker)
+#### Visibilité et ouverture des URLs Traefik & Recherche active (Conteneurs Docker)
 - Pour tout conteneur disposant de labels Traefik (`traefik.http.routers.<nom>.rule=Host(\`...\`)` sans `traefik.enable=false`), IronDock détecte automatiquement le protocole (`https://` si `tls=true`, `tls.certresolver` ou entrypoint `websecure`/`https`, sinon `http://`) ainsi que l'éventuel `PathPrefix(...)`.
 - Les URLs apparaissent en badges cliquables dans les vues **Cartes** et **Tableau** de la page **Conteneurs**, sont indexées dans la recherche globale (`Ctrl+K`) et s'ouvrent dans un nouvel onglet (`noopener noreferrer`).
+- Depuis la **recherche globale (`Ctrl+K`)**, les rôles `operator+` peuvent directement **Démarrer**, **Redémarrer**, **Arrêter** ou consulter les **Logs** des conteneurs filtrés sans quitter la modale.
 
-### 2.5. Build Multi-Architecture (`amd64` / `arm64`)
+### 2.6. Build Multi-Architecture (`amd64` / `arm64`)
 ```bash
 docker buildx create --use --name irondock-builder
 docker buildx build \
