@@ -8,6 +8,7 @@ import {
   Menu,
   Monitor,
   Moon,
+  Palette,
   RefreshCw,
   Search,
   Server,
@@ -19,10 +20,12 @@ import {
 } from "lucide-react";
 import { ContainerLogsDrawer } from "./components/ContainerLogsDrawer";
 import { GlobalSearchModal } from "./components/GlobalSearchModal";
+import { MatrixRainCanvas } from "./components/MatrixRainCanvas";
 import { VmConsoleDrawer } from "./components/VmConsoleDrawer";
 import { VmSnapshotsDrawer } from "./components/VmSnapshotsDrawer";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { RealtimeProvider, useRealtime } from "./context/RealtimeContext";
+import { UiConfigProvider, useUiConfig } from "./context/UiConfigContext";
 import { useAppUpdate } from "./hooks/useAppUpdate";
 import { ContainersPage } from "./pages/ContainersPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -30,7 +33,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StoragePage } from "./pages/StoragePage";
 import { VmsPage } from "./pages/VmsPage";
-import type { ContainerInfo, VmInfo } from "./types";
+import type { ContainerInfo, NavSectionId, VmInfo } from "./types";
 
 type NavTab = "dashboard" | "vms" | "containers" | "storage" | "settings";
 
@@ -42,6 +45,7 @@ interface BeforeInstallPromptEvent extends Event {
 const Shell: React.FC = () => {
   const { user, loading, canOperate, logout } = useAuth();
   const { connected, host, vms, containers } = useRealtime();
+  const { effectiveConfig, darkMode, setDarkMode, showMatrixRain } = useUiConfig();
   const {
     updateAvailable,
     currentBuildId,
@@ -57,17 +61,21 @@ const Shell: React.FC = () => {
   const [tab, setTab] = useState<NavTab>("dashboard");
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState<boolean>(() => localStorage.getItem("irondock_theme") === "dark");
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeConsoleVm, setActiveConsoleVm] = useState<VmInfo | null>(null);
   const [activeSnapshotsVm, setActiveSnapshotsVm] = useState<VmInfo | null>(null);
   const [activeLogsContainer, setActiveLogsContainer] = useState<ContainerInfo | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
+  const mods = effectiveConfig.modules;
+  const storageModuleEnabled = mods.smart || mods.storage_mounts || mods.tmpfs;
+
+  // Redirect back to dashboard if currently viewed module was disabled
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", darkMode);
-    localStorage.setItem("irondock_theme", darkMode ? "dark" : "light");
-  }, [darkMode]);
+    if (tab === "vms" && !mods.vms) setTab("dashboard");
+    else if (tab === "containers" && !mods.docker) setTab("dashboard");
+    else if (tab === "storage" && !storageModuleEnabled) setTab("dashboard");
+  }, [tab, mods.vms, mods.docker, storageModuleEnabled]);
 
   // Capture PWA install prompt (Android Chrome / Desktop Chrome / Edge)
   useEffect(() => {
@@ -112,26 +120,52 @@ const Shell: React.FC = () => {
     return <LoginPage />;
   }
 
-  const navItems: { id: NavTab; label: string; shortLabel: string; icon: React.ReactNode; badge?: string }[] = [
-    { id: "dashboard", label: "Vue d'ensemble", shortLabel: "Accueil", icon: <LayoutDashboard className="h-4 w-4" /> },
-    {
+  const navDefs: Record<
+    NavSectionId,
+    { id: NavTab; label: string; shortLabel: string; icon: React.ReactNode; badge?: string; enabled: boolean }
+  > = {
+    dashboard: {
+      id: "dashboard",
+      label: "Vue d'ensemble",
+      shortLabel: "Accueil",
+      icon: <LayoutDashboard className="h-4 w-4" />,
+      enabled: true,
+    },
+    vms: {
       id: "vms",
       label: "Machines Virtuelles",
       shortLabel: "VMs",
       icon: <Monitor className="h-4 w-4" />,
       badge: host ? `${host.counters.vms_up}/${host.counters.vms_total}` : undefined,
+      enabled: mods.vms,
     },
-    {
+    containers: {
       id: "containers",
       label: "Conteneurs Docker",
       shortLabel: "Docker",
       icon: <Box className="h-4 w-4" />,
       badge: host ? `${host.counters.containers_up}/${host.counters.containers_total}` : undefined,
+      enabled: mods.docker,
     },
-    { id: "storage", label: "Stockage & SMART", shortLabel: "Disques", icon: <HardDrive className="h-4 w-4" /> },
-    ...(user.role === "admin"
-      ? [{ id: "settings" as NavTab, label: "Paramètres", shortLabel: "Réglages", icon: <Settings className="h-4 w-4" /> }]
-      : []),
+    storage: {
+      id: "storage",
+      label: "Stockage & SMART",
+      shortLabel: "Disques",
+      icon: <HardDrive className="h-4 w-4" />,
+      enabled: storageModuleEnabled,
+    },
+  };
+
+  const navItems: { id: NavTab; label: string; shortLabel: string; icon: React.ReactNode; badge?: string }[] = [
+    ...effectiveConfig.nav_order
+      .map((id) => navDefs[id])
+      .filter((item) => item && item.enabled),
+    {
+      id: "settings" as NavTab,
+      label: user.role === "admin" ? "Paramètres" : "Affichage & Thèmes",
+      shortLabel: "Réglages",
+      icon: <Settings className="h-4 w-4" />,
+    },
   ];
 
   const selectTab = (next: NavTab) => {
@@ -140,10 +174,11 @@ const Shell: React.FC = () => {
   };
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-pf-surface dark:bg-pf-surface-dark">
+    <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-pf-surface dark:bg-pf-surface-dark">
+      <MatrixRainCanvas active={showMatrixRain} />
       {/* OpenShift-style Responsive Masthead (iOS safe-area aware) */}
       <header
-        className="shrink-0 bg-pf-masthead text-white border-b border-slate-800"
+        className="relative z-10 shrink-0 bg-pf-masthead text-white border-b border-slate-800"
         style={{ paddingTop: "env(safe-area-inset-top)" }}
       >
         <div className="flex h-14 items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4">
@@ -220,12 +255,22 @@ const Shell: React.FC = () => {
           </div>
 
           <button
-            onClick={() => setDarkMode((d) => !d)}
-            className="rounded p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
-            title={darkMode ? "Mode clair" : "Mode sombre"}
+            onClick={() => selectTab("settings")}
+            className="rounded p-2 text-slate-300 hover:bg-slate-800 hover:text-pf-blue-light"
+            title="Thèmes, formes, ordre d'affichage et modules"
           >
-            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            <Palette className="h-4 w-4" />
           </button>
+
+          {effectiveConfig.theme_id === "default" && (
+            <button
+              onClick={() => setDarkMode(!darkMode)}
+              className="rounded p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
+              title={darkMode ? "Mode clair" : "Mode sombre"}
+            >
+              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          )}
 
           <div className="hidden sm:flex flex-col text-right leading-tight">
             <span className="text-xs font-semibold text-white max-w-[140px] truncate">{user.display_name}</span>
@@ -276,7 +321,7 @@ const Shell: React.FC = () => {
       )}
 
       {/* Body: Desktop Sidebar + Mobile Slide-over Drawer + Main Workspace */}
-      <div className="relative flex flex-1 overflow-hidden">
+      <div className="relative z-10 flex flex-1 overflow-hidden">
         {/* Desktop Sidebar */}
         {desktopSidebarOpen && (
           <aside className="hidden lg:flex w-60 shrink-0 bg-pf-sidebar text-slate-200 border-r border-slate-800 flex-col justify-between overflow-y-auto">
@@ -394,15 +439,15 @@ const Shell: React.FC = () => {
 
         <main className="flex-1 overflow-y-auto p-3 sm:p-5 pb-20 lg:pb-5">
           {tab === "dashboard" && <DashboardPage onNavigate={selectTab} />}
-          {tab === "vms" && (
+          {tab === "vms" && mods.vms && (
             <VmsPage
               onOpenConsole={(vm) => setActiveConsoleVm(vm)}
               onOpenSnapshots={(vm) => setActiveSnapshotsVm(vm)}
             />
           )}
-          {tab === "containers" && <ContainersPage onOpenLogs={(c) => setActiveLogsContainer(c)} />}
-          {tab === "storage" && <StoragePage />}
-          {tab === "settings" && user.role === "admin" && <SettingsPage />}
+          {tab === "containers" && mods.docker && <ContainersPage onOpenLogs={(c) => setActiveLogsContainer(c)} />}
+          {tab === "storage" && storageModuleEnabled && <StoragePage />}
+          {tab === "settings" && <SettingsPage />}
         </main>
       </div>
 
@@ -440,8 +485,8 @@ const Shell: React.FC = () => {
       <GlobalSearchModal
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
-        vms={vms?.items || []}
-        containers={containers?.items || []}
+        vms={mods.vms ? vms?.items || [] : []}
+        containers={mods.docker ? containers?.items || [] : []}
         canOperate={canOperate}
         onSelectVm={() => selectTab("vms")}
         onOpenVmConsole={(vm) => setActiveConsoleVm(vm)}
@@ -459,9 +504,11 @@ const Shell: React.FC = () => {
 export const App: React.FC = () => {
   return (
     <AuthProvider>
-      <RealtimeProvider>
-        <Shell />
-      </RealtimeProvider>
+      <UiConfigProvider>
+        <RealtimeProvider>
+          <Shell />
+        </RealtimeProvider>
+      </UiConfigProvider>
     </AuthProvider>
   );
 };

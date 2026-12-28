@@ -43,6 +43,7 @@
 - **URLs Traefik (Conteneurs)** : validation stricte par regex des hostnames RFC et chemins `PathPrefix` (sans `..` ni caractères de contrôle), schémas restreints à `http://` et `https://` (rejet `javascript:` / `data:` côté backend et frontend), ouverture avec `rel="noopener noreferrer"` (anti-tabnabbing).
 - **Inhibition de File Systems (`fstab`)** : validation stricte du chemin (`/` absolu, sans caractères de contrôle, ≤ 256 car.), réservé aux rôles `operator+`, journalisé dans l'audit JSON.
 - **Mise à jour WebApp (PWA)** : Service Worker enregistré avec `updateViaCache: "none"`, ne mettant jamais en cache `/api/*`, `/ws/*` ni `/sw.js`, et purge complète des caches statiques lors de l'application d'une mise à jour.
+- **Modularité & Thèmes personnalisés (`/api/v1/ui/settings`)** : aucune feuille CSS arbitraire ni HTML n'est acceptée ; les thèmes personnalisés sont restreints à des couleurs hexadécimales strictes (`^#[0-9a-fA-F]{6}$`, converties en triplets RGB numériques via `parseInt`), des slugs alphanumériques (`^[a-z0-9][a-z0-9_-]{1,31}$`) ne pouvant pas écraser les thèmes natifs, max 10 thèmes, persistance `chmod 0600` et écriture serveur réservée au rôle `admin` (avec audit JSON).
 - **Audit log** : chaque connexion (locale, Linux, Keycloak), échec, action VM/Docker, planification SMART, création/démontage `tmpfs` et ouverture de console émet un événement JSON horodaté incluant acteur, rôle et IP.
 
 ---

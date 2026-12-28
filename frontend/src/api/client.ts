@@ -23,6 +23,7 @@ import type {
   TmpfsCreateRequest,
   TmpfsListResponse,
   TmpfsMountInfo,
+  UiSettings,
   UpnpBoxStatus,
   UserProfile,
   VmConsoleInfo,
@@ -215,4 +216,11 @@ export const api = {
     request<{ container_id: string; container_name: string; lines: string[] }>(
       `/api/v1/containers/${encodeURIComponent(containerId)}/logs?tail=${tail}`
     ),
+
+  getUiSettings: () => request<UiSettings>("/api/v1/ui/settings"),
+  updateUiSettings: (payload: UiSettings) =>
+    request<UiSettings>("/api/v1/ui/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
 };

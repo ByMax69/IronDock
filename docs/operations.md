@@ -92,6 +92,12 @@ PORT=8080 IRONDOCK_ADMIN_PASSWORD='MonMotDePasseFort!' docker compose up -d
 - **Snapshots VM (libvirt / QEMU / KVM)** :
   - Depuis l'onglet **Machines Virtuelles**, cliquez sur **Snapshots** pour lister, créer, restaurer ou supprimer les snapshots d'une VM.
   - Les snapshots internes complets (RAM + disque) requièrent des disques au format `qcow2`. Pour les VMs **UEFI/OVMF** (ex. Home Assistant OS) ou disques non-internes, cochez **« Disque uniquement (`--disk-only`) »**.
+- **Modularité, Ordre d'affichage, Thèmes (dont Matrix) & Styles de formes** :
+  - Cliquez sur l'icône **Palette** dans la barre supérieure (ou **Paramètres → Modules, Affichage & Thèmes**) :
+    - **Modules (Admin)** : activez ou désactivez indépendamment *VMs*, *Docker*, *Réseau*, *Points de montage*, *SMART* et *Disques RAM `tmpfs`*. Un module désactivé est masqué de l'interface et n'est plus interrogé par le serveur.
+    - **Ordre d'affichage** : réorganisez par glisser-déposer ou flèches ↑/↓ les blocs du Dashboard et les onglets du menu (sauvegardé localement par utilisateur ou globalement sur le serveur par l'admin).
+    - **Thèmes** : conservez **IronDock (Base OpenShift Clair/Sombre)**, activez **Matrix Terminal** (avec option *Pluie numérique Matrix*), **Ocean Deep**, ou créez vos propres thèmes personnalisés via le générateur intégré.
+    - **Styles de formes** : choisissez entre *Rectangle (Base)*, *Arrondi doux*, *Rond / Pill*, *Strict (90°)* et *Verre (Glass)*.
 
 ### 2.4. Démarrage en mode Démonstration (sans KVM/Docker/SMART)
 Idéal pour tester l'UX, les graphiques, les alertes SMART et les consoles interactives simulées sur n'importe quelle machine :

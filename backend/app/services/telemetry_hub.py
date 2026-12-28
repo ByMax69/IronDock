@@ -25,6 +25,7 @@ from app.services.fstab_service import FstabMountService
 from app.services.host_service import HostMetricsService
 from app.services.libvirt_service import LibvirtService
 from app.services.smart_service import SmartService
+from app.services.ui_settings_service import UiSettingsService
 
 logger = logging.getLogger("irondock.hub")
 
@@ -41,6 +42,7 @@ class TelemetryHub:
         smart_service: SmartService,
         libvirt_service: LibvirtService,
         docker_service: DockerService,
+        ui_settings_service: UiSettingsService | None = None,
     ) -> None:
         self.settings = settings
         self.host_service = host_service
@@ -48,6 +50,7 @@ class TelemetryHub:
         self.smart_service = smart_service
         self.libvirt_service = libvirt_service
         self.docker_service = docker_service
+        self.ui_settings_service = ui_settings_service
 
         self._clients: set[WebSocket] = set()
         self._task: asyncio.Task[None] | None = None
@@ -85,9 +88,17 @@ class TelemetryHub:
     def unregister(self, websocket: WebSocket) -> None:
         self._clients.discard(websocket)
 
+    def _enabled_modules(self):
+        if self.ui_settings_service:
+            return self.ui_settings_service.get_settings().modules
+        from app.models.schemas import ModulesConfig
+
+        return ModulesConfig()
+
     def _compute_alerts(self) -> list[HostAlert]:
+        mods = self._enabled_modules()
         alerts: list[HostAlert] = []
-        if self._latest_smart:
+        if mods.smart and self._latest_smart:
             for disk in self._latest_smart.disks:
                 if disk.alert_level in {"warning", "critical"}:
                     alerts.append(
@@ -99,7 +110,7 @@ class TelemetryHub:
                             message="; ".join(disk.alerts) or f"Statut SMART {disk.smart_status}",
                         )
                     )
-        if self._latest_mounts:
+        if mods.storage_mounts and self._latest_mounts:
             for m in self._latest_mounts.items:
                 if m.ignored:
                     continue
@@ -134,7 +145,7 @@ class TelemetryHub:
                         message=f"RAM utilisée à {self._latest_host.mem_percent}%",
                     )
                 )
-        if self._latest_vms and not self._latest_vms.available:
+        if mods.vms and self._latest_vms and not self._latest_vms.available:
             alerts.append(
                 HostAlert(
                     id="libvirt-offline",
@@ -144,7 +155,7 @@ class TelemetryHub:
                     message=self._latest_vms.message or "Vérifiez le montage /var/run/libvirt/libvirt-sock.",
                 )
             )
-        if self._latest_containers and not self._latest_containers.available:
+        if mods.docker and self._latest_containers and not self._latest_containers.available:
             alerts.append(
                 HostAlert(
                     id="docker-offline",
@@ -157,19 +168,23 @@ class TelemetryHub:
         return alerts
 
     async def refresh_all(self, force_inventory: bool = False) -> None:
+        mods = self._enabled_modules()
         now = time.monotonic()
         need_inventory = (
             force_inventory
-            or self._latest_vms is None
-            or self._latest_containers is None
+            or (mods.vms and self._latest_vms is None)
+            or (mods.docker and self._latest_containers is None)
             or (now - self._last_inventory_ts) >= self.settings.inventory_refresh_interval_seconds
         )
         if need_inventory:
+            async def _noop():
+                return None
+
             vms, containers, smart, mounts = await asyncio.gather(
-                self.libvirt_service.list_vms(),
-                self.docker_service.list_containers(include_stats=True),
-                self.smart_service.get_smart_data(force_refresh=False),
-                asyncio.to_thread(self.fstab_service.collect_mounts),
+                self.libvirt_service.list_vms() if mods.vms else _noop(),
+                self.docker_service.list_containers(include_stats=True) if mods.docker else _noop(),
+                self.smart_service.get_smart_data(force_refresh=False) if mods.smart else _noop(),
+                asyncio.to_thread(self.fstab_service.collect_mounts) if mods.storage_mounts else _noop(),
             )
             self._latest_vms = vms
             self._latest_containers = containers

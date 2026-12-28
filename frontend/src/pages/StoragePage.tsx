@@ -16,6 +16,7 @@ import { api } from "../api/client";
 import { SmartDiskCard } from "../components/SmartDiskCard";
 import { useAuth } from "../context/AuthContext";
 import { useRealtime } from "../context/RealtimeContext";
+import { useUiConfig } from "../context/UiConfigContext";
 import type {
   SmartFrequency,
   SmartSchedule,
@@ -30,6 +31,8 @@ const DAYS_FR = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "D
 export const StoragePage: React.FC = () => {
   const { smart, host, mounts, triggerRefresh } = useRealtime();
   const { user, canOperate } = useAuth();
+  const { effectiveConfig } = useUiConfig();
+  const mods = effectiveConfig.modules;
   const isAdmin = user?.role === "admin";
   const [mountFilter, setMountFilter] = useState<"ACTIVE" | "FSTAB" | "ALERTS" | "IGNORED" | "ALL">("ACTIVE");
   const [busyMount, setBusyMount] = useState<string | null>(null);
@@ -234,7 +237,7 @@ export const StoragePage: React.FC = () => {
             Supervision SMART, planification des tests disques, partitions hôtes et création de volumes RAM tmpfs
           </p>
         </div>
-        {canOperate && (
+        {canOperate && mods.smart && (
           <button
             onClick={handleRefreshSmart}
             disabled={refreshing}
@@ -259,7 +262,7 @@ export const StoragePage: React.FC = () => {
       )}
 
       {/* 1. SMART Health Disks */}
-      {smart && smart.disks.length > 0 ? (
+      {mods.smart && (smart && smart.disks.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           {smart.disks.map((disk) => (
             <SmartDiskCard key={disk.device} disk={disk} />
@@ -269,9 +272,10 @@ export const StoragePage: React.FC = () => {
         <div className="rounded border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-xs text-slate-500">
           {smart?.message || "Aucun disque SMART détecté."}
         </div>
-      )}
+      ))}
 
       {/* 2. SMART Check Scheduler */}
+      {mods.smart && (
       <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-4">
         <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
           <CalendarClock className="h-4 w-4 text-pf-blue dark:text-pf-blue-light" />
@@ -530,8 +534,10 @@ export const StoragePage: React.FC = () => {
           </div>
         )}
       </div>
+      )}
 
       {/* 3. RAM Disks (tmpfs) */}
+      {mods.tmpfs && (
       <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
           <div className="flex items-center gap-2">
@@ -704,8 +710,10 @@ export const StoragePage: React.FC = () => {
           </table>
         </div>
       </div>
+      )}
 
       {/* 4. Host /etc/fstab & HDD Mount Points Surveillance */}
+      {mods.storage_mounts && (
       <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark shadow-sm overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 px-4 py-3">
           <div>
@@ -893,6 +901,7 @@ export const StoragePage: React.FC = () => {
           </table>
         </div>
       </div>
+      )}
     </div>
   );
 };

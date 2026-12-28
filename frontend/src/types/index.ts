@@ -523,3 +523,41 @@ export interface TelemetryPayload {
   containers: ContainerListResponse | null;
   alerts: HostAlert[];
 }
+
+export type ShapeStyle = "rectangle" | "rounded" | "pill" | "sharp" | "glass";
+export type DashboardSectionId = "resources" | "network" | "mounts" | "smart";
+export type NavSectionId = "dashboard" | "vms" | "containers" | "storage";
+
+export interface ModulesConfig {
+  vms: boolean;
+  docker: boolean;
+  network: boolean;
+  storage_mounts: boolean;
+  smart: boolean;
+  tmpfs: boolean;
+}
+
+export interface CustomThemeDefinition {
+  id: string;
+  name: string;
+  base_mode: "dark" | "light";
+  primary: string;
+  accent: string;
+  surface: string;
+  card: string;
+  masthead: string;
+  sidebar: string;
+  border: string;
+  monospace: boolean;
+  matrix_rain: boolean;
+}
+
+export interface UiSettings {
+  modules: ModulesConfig;
+  dashboard_order: DashboardSectionId[];
+  nav_order: NavSectionId[];
+  theme_id: string;
+  shape_style: ShapeStyle;
+  matrix_rain_enabled: boolean;
+  custom_themes: CustomThemeDefinition[];
+}

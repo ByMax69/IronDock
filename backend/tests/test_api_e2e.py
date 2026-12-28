@@ -481,3 +481,93 @@ def test_fs_inhibition_traefik_urls_and_health_build_id(client: TestClient) -> N
     assert unign.status_code == 200
     assert unign.json()["ignored_count"] == 0
     assert unign.json()["alerts_count"] == 1
+
+
+def test_ui_settings_modules_order_themes_shapes_and_security(client: TestClient) -> None:
+    admin_headers = _auth_headers(client, "admin", "admin123!")
+    viewer_headers = _auth_headers(client, "viewer", "viewer123!")
+
+    # 1. Default modular UI settings readable by any authenticated role
+    res = client.get("/api/v1/ui/settings", headers=viewer_headers)
+    assert res.status_code == 200
+    cfg = res.json()
+    assert cfg["theme_id"] == "default"
+    assert cfg["shape_style"] == "rectangle"
+    assert cfg["modules"]["vms"] is True and cfg["modules"]["docker"] is True
+
+    # 2. Viewer cannot mutate global UI settings (403)
+    assert client.put("/api/v1/ui/settings", json=cfg, headers=viewer_headers).status_code == 403
+
+    # 3. Anti-CSS-injection & validation checks on custom themes (422)
+    malicious_theme = {
+        **cfg,
+        "custom_themes": [
+            {
+                "id": "evil-theme",
+                "name": "Evil",
+                "base_mode": "dark",
+                "primary": "red; background: url(https://evil.example)",
+                "accent": "#00ff41",
+                "surface": "#000000",
+                "card": "#111111",
+                "masthead": "#000000",
+                "sidebar": "#111111",
+                "border": "#222222",
+                "monospace": False,
+                "matrix_rain": False,
+            }
+        ],
+    }
+    assert client.put("/api/v1/ui/settings", json=malicious_theme, headers=admin_headers).status_code == 422
+
+    bad_shape = {**cfg, "shape_style": "invalid_shape"}
+    assert client.put("/api/v1/ui/settings", json=bad_shape, headers=admin_headers).status_code == 422
+
+    # 4. Valid update: Matrix theme, Pill shape, custom theme, custom order, disable SMART & VMs
+    updated_payload = {
+        "modules": {
+            "vms": False,
+            "docker": True,
+            "network": True,
+            "storage_mounts": True,
+            "smart": False,
+            "tmpfs": True,
+        },
+        "dashboard_order": ["network", "smart", "mounts", "resources"],
+        "nav_order": ["dashboard", "containers", "storage", "vms"],
+        "theme_id": "matrix",
+        "shape_style": "pill",
+        "matrix_rain_enabled": True,
+        "custom_themes": [
+            {
+                "id": "cyber-amber",
+                "name": "Cyber Amber",
+                "base_mode": "dark",
+                "primary": "#d97706",
+                "accent": "#fbbf24",
+                "surface": "#120d06",
+                "card": "#1f160a",
+                "masthead": "#0d0904",
+                "sidebar": "#171007",
+                "border": "#78350f",
+                "monospace": True,
+                "matrix_rain": False,
+            }
+        ],
+    }
+    upd = client.put("/api/v1/ui/settings", json=updated_payload, headers=admin_headers)
+    assert upd.status_code == 200
+    body = upd.json()
+    assert body["theme_id"] == "matrix"
+    assert body["shape_style"] == "pill"
+    assert body["dashboard_order"] == ["network", "smart", "mounts", "resources"]
+    assert body["modules"]["vms"] is False and body["modules"]["smart"] is False
+    assert len(body["custom_themes"]) == 1
+
+    # 5. Disabled modules stop producing alerts in WS telemetry
+    ticket = client.post("/api/v1/auth/ws-ticket", headers=admin_headers).json()["ticket"]
+    with client.websocket_connect(f"/ws/metrics?ticket={ticket}") as ws:
+        snap = ws.receive_json()
+        assert snap["vms"] is None
+        assert snap["smart"] is None
+        assert all(a["source"] != "smart" for a in snap["alerts"])

@@ -32,6 +32,7 @@ from app.models.schemas import (
     TmpfsCreateRequest,
     TmpfsListResponse,
     TmpfsMountInfo,
+    UiSettings,
     UpnpBoxStatus,
 )
 from app.services.container import ServiceContainer, get_services
@@ -412,3 +413,32 @@ async def delete_tmpfs_mount(
         client_ip=extract_client_ip(request),
     )
     return {"status": "unmounted", "mountpoint": mountpoint}
+
+
+# --- Modular UI, Layout Order, Themes & Shape Styles ---
+@router.get("/ui/settings", response_model=UiSettings)
+async def get_ui_settings(
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> UiSettings:
+    return services.ui_settings_service.get_settings()
+
+
+@router.put("/ui/settings", response_model=UiSettings)
+async def update_ui_settings(
+    body: UiSettings,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("admin")),
+    services: ServiceContainer = Depends(get_services),
+) -> UiSettings:
+    updated = await asyncio.to_thread(services.ui_settings_service.update_settings, body)
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="ui.settings.update",
+        target=f"theme={updated.theme_id} shape={updated.shape_style} modules={updated.modules.model_dump()}",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    await services.telemetry_hub.broadcast_now(force_inventory=True)
+    return updated

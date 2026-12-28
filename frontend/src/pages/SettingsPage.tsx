@@ -7,6 +7,7 @@ import {
   Database,
   HardDriveDownload,
   KeyRound,
+  Palette,
   RefreshCw,
   Router,
   Save,
@@ -15,9 +16,11 @@ import {
   User,
 } from "lucide-react";
 import { api } from "../api/client";
+import { AppearanceSettingsPanel } from "../components/AppearanceSettingsPanel";
+import { useAuth } from "../context/AuthContext";
 import type { AuthSettings, TelemetrySettings } from "../types";
 
-type SettingsSection = "telemetry" | "auth";
+type SettingsSection = "appearance" | "telemetry" | "auth";
 
 const RETENTION_PRESETS = [
   { hours: 6, label: "6h" },
@@ -37,7 +40,9 @@ const FLUSH_PRESETS = [
 ];
 
 export const SettingsPage: React.FC = () => {
-  const [section, setSection] = useState<SettingsSection>("telemetry");
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const [section, setSection] = useState<SettingsSection>("appearance");
 
   // --- Telemetry / RAM / UPnP / SFR Box State ---
   const [telemetry, setTelemetry] = useState<TelemetrySettings | null>(null);
@@ -60,6 +65,7 @@ export const SettingsPage: React.FC = () => {
   const callbackUrl = `${window.location.origin}/api/v1/auth/keycloak/callback`;
 
   useEffect(() => {
+    if (!isAdmin) return;
     api
       .getTelemetrySettings()
       .then((res) => setTelemetry(res))
@@ -72,7 +78,7 @@ export const SettingsPage: React.FC = () => {
       .catch((err: any) =>
         setAuthToast({ type: "err", msg: err?.message || "Impossible de charger les paramètres d'authentification." })
       );
-  }, []);
+  }, [isAdmin]);
 
   const handleSaveTelemetry = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -248,38 +254,59 @@ export const SettingsPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="inline-flex rounded border border-pf-border dark:border-pf-border-dark bg-white dark:bg-pf-card-dark p-0.5 text-xs">
+        <div className="inline-flex flex-wrap rounded border border-pf-border dark:border-pf-border-dark bg-white dark:bg-pf-card-dark p-0.5 text-xs">
           <button
             type="button"
-            onClick={() => setSection("telemetry")}
+            onClick={() => setSection("appearance")}
             className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-semibold transition ${
-              section === "telemetry"
+              section === "appearance"
                 ? "bg-pf-blue text-white"
                 : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             }`}
           >
-            <Activity className="h-3.5 w-3.5" />
-            Télémétrie, RAM &amp; UPnP
+            <Palette className="h-3.5 w-3.5" />
+            Modules, Affichage &amp; Thèmes
           </button>
-          <button
-            type="button"
-            onClick={() => setSection("auth")}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-semibold transition ${
-              section === "auth"
-                ? "bg-pf-blue text-white"
-                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-            }`}
-          >
-            <Shield className="h-3.5 w-3.5" />
-            Authentification &amp; SSO
-          </button>
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSection("telemetry")}
+                className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-semibold transition ${
+                  section === "telemetry"
+                    ? "bg-pf-blue text-white"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5" />
+                Télémétrie, RAM &amp; Box
+              </button>
+              <button
+                type="button"
+                onClick={() => setSection("auth")}
+                className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-semibold transition ${
+                  section === "auth"
+                    ? "bg-pf-blue text-white"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                <Shield className="h-3.5 w-3.5" />
+                Authentification &amp; SSO
+              </button>
+            </>
+          )}
         </div>
       </div>
 
       {/* ============================================================
+          SECTION 0 : MODULES, LAYOUT ORDER, THEMES & SHAPES
+         ============================================================ */}
+      {section === "appearance" && <AppearanceSettingsPanel />}
+
+      {/* ============================================================
           SECTION 1 : TELEMETRY RETENTION, RAM-ONLY / DELAYED FLUSH & UPNP
          ============================================================ */}
-      {section === "telemetry" && (
+      {isAdmin && section === "telemetry" && (
         <>
           {!telemetry ? (
             <div className="p-6 text-xs text-slate-500">
@@ -712,7 +739,7 @@ export const SettingsPage: React.FC = () => {
       {/* ============================================================
           SECTION 2 : AUTHENTICATION & SSO SETTINGS
          ============================================================ */}
-      {section === "auth" && (
+      {isAdmin && section === "auth" && (
         <>
           {!settings ? (
             <div className="p-6 text-xs text-slate-500">

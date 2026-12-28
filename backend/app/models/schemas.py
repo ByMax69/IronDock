@@ -614,3 +614,47 @@ class HealthResponse(BaseModel):
     version: str
     build_id: str = ""
     connectors: ConnectorHealth
+
+
+# --- Modular UI, Layout Order, Themes & Shapes ---
+ShapeStyle = Literal["rectangle", "rounded", "pill", "sharp", "glass"]
+DashboardSectionId = Literal["resources", "network", "mounts", "smart"]
+NavSectionId = Literal["dashboard", "vms", "containers", "storage"]
+
+
+class ModulesConfig(BaseModel):
+    vms: bool = True
+    docker: bool = True
+    network: bool = True
+    storage_mounts: bool = True
+    smart: bool = True
+    tmpfs: bool = True
+
+
+class CustomThemeDefinition(BaseModel):
+    id: str = Field(min_length=2, max_length=32, pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
+    name: str = Field(min_length=2, max_length=40)
+    base_mode: Literal["dark", "light"] = "dark"
+    primary: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    accent: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    surface: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    card: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    masthead: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    sidebar: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    border: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    monospace: bool = False
+    matrix_rain: bool = False
+
+
+class UiSettings(BaseModel):
+    modules: ModulesConfig = Field(default_factory=ModulesConfig)
+    dashboard_order: list[DashboardSectionId] = Field(
+        default_factory=lambda: ["resources", "network", "mounts", "smart"]
+    )
+    nav_order: list[NavSectionId] = Field(
+        default_factory=lambda: ["dashboard", "vms", "containers", "storage"]
+    )
+    theme_id: str = Field(default="default", min_length=2, max_length=32, pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
+    shape_style: ShapeStyle = "rectangle"
+    matrix_rain_enabled: bool = True
+    custom_themes: list[CustomThemeDefinition] = Field(default_factory=list, max_length=10)

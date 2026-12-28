@@ -2,12 +2,168 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  /* Default IronDock (OpenShift / PatternFly 5) RGB palette */
+  --pf-blue: 0 102 204;
+  --pf-blue-hover: 0 64 128;
+  --pf-blue-light: 43 154 243;
+  --pf-masthead: 21 21 21;
+  --pf-sidebar: 33 36 39;
+  --pf-sidebar-hover: 43 47 51;
+  --pf-surface: 240 240 240;
+  --pf-surface-dark: 27 29 33;
+  --pf-card: 255 255 255;
+  --pf-card-dark: 35 38 43;
+  --pf-border: 210 210 210;
+  --pf-border-dark: 56 61 69;
+  --pf-success: 62 134 53;
+  --pf-warning: 240 171 0;
+  --pf-danger: 201 25 11;
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
   }
+}
+
+/* ============================================================================
+ * THEME : MATRIX TERMINAL (phosphor green CRT / dark monospace aesthetic)
+ * ============================================================================ */
+html[data-theme="matrix"] {
+  --pf-blue: 0 184 76;
+  --pf-blue-hover: 0 140 58;
+  --pf-blue-light: 0 255 65;
+  --pf-masthead: 2 10 4;
+  --pf-sidebar: 4 14 7;
+  --pf-sidebar-hover: 9 32 16;
+  --pf-surface: 2 8 3;
+  --pf-surface-dark: 2 8 3;
+  --pf-card: 6 20 9;
+  --pf-card-dark: 6 20 9;
+  --pf-border: 22 101 52;
+  --pf-border-dark: 22 101 52;
+  --pf-success: 0 230 118;
+  --pf-warning: 234 179 8;
+  --pf-danger: 239 68 68;
+  color-scheme: dark;
+}
+
+html[data-theme="matrix"] body,
+html[data-theme-mono="true"] body {
+  font-family: "JetBrains Mono", "Red Hat Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html[data-theme="matrix"] body {
+  color: #bbf7d0;
+  background-color: #020803;
+}
+
+html[data-theme="matrix"] .bg-pf-card,
+html[data-theme="matrix"] .dark\:bg-pf-card-dark {
+  background-color: rgba(6, 20, 9, 0.86) !important;
+  box-shadow: 0 0 14px rgba(0, 255, 65, 0.08), inset 0 0 0 1px rgba(0, 255, 65, 0.12);
+}
+
+html[data-theme="matrix"] header.bg-pf-masthead {
+  box-shadow: 0 1px 14px rgba(0, 255, 65, 0.16);
+}
+
+html[data-theme="matrix"] .text-white,
+html[data-theme="matrix"] .dark\:text-white {
+  color: #d9f99d;
+  text-shadow: 0 0 6px rgba(0, 255, 65, 0.28);
+}
+
+html[data-theme="matrix"] .bg-pf-blue {
+  box-shadow: 0 0 10px rgba(0, 255, 65, 0.25);
+}
+
+/* ============================================================================
+ * THEME : OCEAN DEEP (Midnight cyan/indigo infrastructure theme)
+ * ============================================================================ */
+html[data-theme="ocean"] {
+  --pf-blue: 2 132 199;
+  --pf-blue-hover: 3 105 161;
+  --pf-blue-light: 56 189 248;
+  --pf-masthead: 8 15 30;
+  --pf-sidebar: 12 22 42;
+  --pf-sidebar-hover: 20 36 66;
+  --pf-surface: 10 18 34;
+  --pf-surface-dark: 10 18 34;
+  --pf-card: 16 28 52;
+  --pf-card-dark: 16 28 52;
+  --pf-border: 30 58 95;
+  --pf-border-dark: 30 58 95;
+  --pf-success: 16 185 129;
+  --pf-warning: 245 158 11;
+  --pf-danger: 244 63 94;
+  color-scheme: dark;
+}
+
+/* ============================================================================
+ * SHAPE STYLES : rectangle (base) | rounded | pill | sharp | glass
+ * ============================================================================ */
+
+/* 1. Rounded (modern soft corners) */
+html[data-shape="rounded"] .rounded,
+html[data-shape="rounded"] .rounded-md {
+  border-radius: 0.875rem !important;
+}
+html[data-shape="rounded"] button.rounded,
+html[data-shape="rounded"] input.rounded,
+html[data-shape="rounded"] select.rounded,
+html[data-shape="rounded"] textarea.rounded,
+html[data-shape="rounded"] a.rounded {
+  border-radius: 0.625rem !important;
+}
+
+/* 2. Pill / Rond (very round cards, fully circular pill buttons, inputs & badges) */
+html[data-shape="pill"] .rounded,
+html[data-shape="pill"] .rounded-md {
+  border-radius: 1.25rem !important;
+}
+html[data-shape="pill"] button.rounded,
+html[data-shape="pill"] input.rounded,
+html[data-shape="pill"] select.rounded,
+html[data-shape="pill"] a.rounded,
+html[data-shape="pill"] span.rounded {
+  border-radius: 9999px !important;
+}
+html[data-shape="pill"] textarea.rounded {
+  border-radius: 1rem !important;
+}
+
+/* 3. Sharp (strict 90° industrial corners) */
+html[data-shape="sharp"] .rounded,
+html[data-shape="sharp"] .rounded-md,
+html[data-shape="sharp"] .rounded-lg,
+html[data-shape="sharp"] .rounded-full {
+  border-radius: 0px !important;
+}
+
+/* 4. Glass (Glassmorphism translucent cards with backdrop blur) */
+html[data-shape="glass"] .rounded,
+html[data-shape="glass"] .rounded-md {
+  border-radius: 1rem !important;
+}
+html[data-shape="glass"] button.rounded,
+html[data-shape="glass"] input.rounded,
+html[data-shape="glass"] select.rounded,
+html[data-shape="glass"] a.rounded {
+  border-radius: 0.75rem !important;
+}
+html[data-shape="glass"] .bg-pf-card {
+  background-color: rgb(var(--pf-card) / 0.72) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+html.dark[data-shape="glass"] .dark\:bg-pf-card-dark {
+  background-color: rgb(var(--pf-card-dark) / 0.68) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 /* Ensure noVNC internal viewport & canvas always get concrete dimensions on iOS Safari/WebKit */
