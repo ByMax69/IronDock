@@ -29,6 +29,12 @@ import {
 } from "lucide-react";
 import { api, buildWsUrl } from "../api/client";
 import type { VmConsoleInfo, VmInfo } from "../types";
+import {
+  type ConsoleKeymap,
+  getDefaultConsoleKeymap,
+  mapCharToPhysicalKey,
+  saveConsoleKeymap,
+} from "../utils/consoleKeymap";
 import { StatusBadge } from "./StatusBadge";
 
 export type ConsoleTab = "vnc" | "spice" | "serial";
@@ -60,6 +66,7 @@ const KEYSYM_DOWN = 0xff54;
 const KEYSYM_SHIFT_L = 0xffe1;
 const KEYSYM_CTRL_L = 0xffe3;
 const KEYSYM_ALT_L = 0xffe9;
+const KEYSYM_ALT_GR = 0xfe03;
 const KEYSYM_SUPER_L = 0xffeb;
 const KEYSYM_F1 = 0xffbe;
 const KEYSYM_F2 = 0xffbf;
@@ -74,66 +81,6 @@ function charToKeysym(ch: string): number | null {
   if (cp >= 0x20 && cp <= 0x7e) return cp;
   if (cp >= 0xa0 && cp <= 0xff) return cp;
   return 0x01000000 | cp;
-}
-
-interface SpiceKeySpec {
-  keyCode: number;
-  shiftKey: boolean;
-  key: string;
-}
-
-const SPICE_SYMBOL_MAP: Record<string, { keyCode: number; shiftKey: boolean }> = {
-  " ": { keyCode: 32, shiftKey: false },
-  "!": { keyCode: 49, shiftKey: true },
-  "@": { keyCode: 50, shiftKey: true },
-  "#": { keyCode: 51, shiftKey: true },
-  "$": { keyCode: 52, shiftKey: true },
-  "%": { keyCode: 53, shiftKey: true },
-  "^": { keyCode: 54, shiftKey: true },
-  "&": { keyCode: 55, shiftKey: true },
-  "*": { keyCode: 56, shiftKey: true },
-  "(": { keyCode: 57, shiftKey: true },
-  ")": { keyCode: 48, shiftKey: true },
-  ";": { keyCode: 186, shiftKey: false },
-  ":": { keyCode: 186, shiftKey: true },
-  "=": { keyCode: 187, shiftKey: false },
-  "+": { keyCode: 187, shiftKey: true },
-  ",": { keyCode: 188, shiftKey: false },
-  "<": { keyCode: 188, shiftKey: true },
-  "-": { keyCode: 189, shiftKey: false },
-  "_": { keyCode: 189, shiftKey: true },
-  ".": { keyCode: 190, shiftKey: false },
-  ">": { keyCode: 190, shiftKey: true },
-  "/": { keyCode: 191, shiftKey: false },
-  "?": { keyCode: 191, shiftKey: true },
-  "`": { keyCode: 192, shiftKey: false },
-  "~": { keyCode: 192, shiftKey: true },
-  "[": { keyCode: 219, shiftKey: false },
-  "{": { keyCode: 219, shiftKey: true },
-  "\\": { keyCode: 220, shiftKey: false },
-  "|": { keyCode: 220, shiftKey: true },
-  "]": { keyCode: 221, shiftKey: false },
-  "}": { keyCode: 221, shiftKey: true },
-  "'": { keyCode: 222, shiftKey: false },
-  '"': { keyCode: 222, shiftKey: true },
-};
-
-// Normalize accented characters for AT-scancode SPICE fallback (prevents spice-html5 unmapped alert)
-function stripDiacriticsIfNeeded(ch: string): string {
-  const n = ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  return n.length > 0 ? n[0] : ch;
-}
-
-function charToSpiceKeySpec(ch: string): SpiceKeySpec | null {
-  if (ch === "\n" || ch === "\r") return { keyCode: 13, shiftKey: false, key: "Enter" };
-  if (ch === "\t") return { keyCode: 9, shiftKey: false, key: "Tab" };
-  const base = ch.charCodeAt(0) > 127 ? stripDiacriticsIfNeeded(ch) : ch;
-  if (base >= "a" && base <= "z") return { keyCode: base.toUpperCase().charCodeAt(0), shiftKey: false, key: base };
-  if (base >= "A" && base <= "Z") return { keyCode: base.charCodeAt(0), shiftKey: true, key: base };
-  if (base >= "0" && base <= "9") return { keyCode: base.charCodeAt(0), shiftKey: false, key: base };
-  const sym = SPICE_SYMBOL_MAP[base];
-  if (sym) return { keyCode: sym.keyCode, shiftKey: sym.shiftKey, key: base };
-  return null;
 }
 
 function createSyntheticKeyEvent(
@@ -233,18 +180,18 @@ type SpecialKeyName =
 
 const SPECIAL_KEY_MAP: Record<
   SpecialKeyName,
-  { keysym: number; spiceCode: number; serialSeq: string; key: string }
+  { keysym: number; code: string; spiceCode: number; serialSeq: string; key: string }
 > = {
-  Escape: { keysym: KEYSYM_ESCAPE, spiceCode: 27, serialSeq: "\x1b", key: "Escape" },
-  Tab: { keysym: KEYSYM_TAB, spiceCode: 9, serialSeq: "\t", key: "Tab" },
-  Enter: { keysym: KEYSYM_RETURN, spiceCode: 13, serialSeq: "\r", key: "Enter" },
-  Backspace: { keysym: KEYSYM_BACKSPACE, spiceCode: 8, serialSeq: "\x7f", key: "Backspace" },
-  Delete: { keysym: KEYSYM_DELETE, spiceCode: 46, serialSeq: "\x1b[3~", key: "Delete" },
-  ArrowUp: { keysym: KEYSYM_UP, spiceCode: 38, serialSeq: "\x1b[A", key: "ArrowUp" },
-  ArrowDown: { keysym: KEYSYM_DOWN, spiceCode: 40, serialSeq: "\x1b[B", key: "ArrowDown" },
-  ArrowLeft: { keysym: KEYSYM_LEFT, spiceCode: 37, serialSeq: "\x1b[D", key: "ArrowLeft" },
-  ArrowRight: { keysym: KEYSYM_RIGHT, spiceCode: 39, serialSeq: "\x1b[C", key: "ArrowRight" },
-  Super: { keysym: KEYSYM_SUPER_L, spiceCode: 91, serialSeq: "", key: "Meta" },
+  Escape: { keysym: KEYSYM_ESCAPE, code: "Escape", spiceCode: 27, serialSeq: "\x1b", key: "Escape" },
+  Tab: { keysym: KEYSYM_TAB, code: "Tab", spiceCode: 9, serialSeq: "\t", key: "Tab" },
+  Enter: { keysym: KEYSYM_RETURN, code: "Enter", spiceCode: 13, serialSeq: "\r", key: "Enter" },
+  Backspace: { keysym: KEYSYM_BACKSPACE, code: "Backspace", spiceCode: 8, serialSeq: "\x7f", key: "Backspace" },
+  Delete: { keysym: KEYSYM_DELETE, code: "Delete", spiceCode: 46, serialSeq: "\x1b[3~", key: "Delete" },
+  ArrowUp: { keysym: KEYSYM_UP, code: "ArrowUp", spiceCode: 38, serialSeq: "\x1b[A", key: "ArrowUp" },
+  ArrowDown: { keysym: KEYSYM_DOWN, code: "ArrowDown", spiceCode: 40, serialSeq: "\x1b[B", key: "ArrowDown" },
+  ArrowLeft: { keysym: KEYSYM_LEFT, code: "ArrowLeft", spiceCode: 37, serialSeq: "\x1b[D", key: "ArrowLeft" },
+  ArrowRight: { keysym: KEYSYM_RIGHT, code: "ArrowRight", spiceCode: 39, serialSeq: "\x1b[C", key: "ArrowRight" },
+  Super: { keysym: KEYSYM_SUPER_L, code: "MetaLeft", spiceCode: 91, serialSeq: "", key: "Meta" },
 };
 
 function detectTouchDevice(): boolean {
@@ -295,9 +242,10 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
   const [sendingKeys, setSendingKeys] = useState(false);
 
-  // Mobile / iOS Virtual Keyboard, Special Keys, Trackpad & Zoom state
+  // Mobile / iOS Virtual Keyboard, Special Keys, Keymap (AZERTY/QWERTY), Trackpad & Zoom state
   const [mobileBarOpen, setMobileBarOpen] = useState(isTouchDevice);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [keymap, setKeymap] = useState<ConsoleKeymap>(getDefaultConsoleKeymap);
   const [stickyCtrl, setStickyCtrl] = useState(false);
   const [stickyAlt, setStickyAlt] = useState(false);
   const [mouseMode, setMouseMode] = useState<"direct" | "trackpad">("direct");
@@ -331,8 +279,18 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
   stickyCtrlRef.current = stickyCtrl;
   const stickyAltRef = useRef(stickyAlt);
   stickyAltRef.current = stickyAlt;
+  const keymapRef = useRef(keymap);
+  keymapRef.current = keymap;
   const clipboardAllowedRef = useRef(clipboardAllowed);
   clipboardAllowedRef.current = clipboardAllowed;
+
+  const toggleKeymap = useCallback(() => {
+    setKeymap((prev) => {
+      const next: ConsoleKeymap = prev === "fr" ? "us" : "fr";
+      saveConsoleKeymap(next);
+      return next;
+    });
+  }, []);
 
   const spiceScreenId = vm ? `irondock-spice-screen-${vm.id.replace(/[^a-zA-Z0-9_-]/g, "")}` : "irondock-spice-screen";
 
@@ -479,32 +437,63 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
     [getActiveGraphicsCanvas]
   );
 
-  /** Send a single character across VNC, SPICE or Serial, honoring sticky Ctrl/Alt modifiers. */
+  /** Send a character to noVNC using exact physical XT scancode for the active VM keymap (AZERTY FR / QWERTY US). */
+  const sendVncChar = useCallback(
+    (ch: string, opts: { ctrl?: boolean; alt?: boolean } = {}) => {
+      const rfb = rfbRef.current;
+      if (!rfb) return;
+      const stroke = mapCharToPhysicalKey(ch, keymapRef.current);
+      const useCtrl = Boolean(opts.ctrl);
+      const useAlt = Boolean(opts.alt);
+
+      if (stroke) {
+        const useShift = Boolean(stroke.shift) && !useCtrl;
+        const useAltGr = Boolean(stroke.altGr) && !useCtrl && !useAlt;
+        if (useCtrl) rfb.sendKey(KEYSYM_CTRL_L, "ControlLeft", true);
+        if (useAlt) rfb.sendKey(KEYSYM_ALT_L, "AltLeft", true);
+        if (useAltGr) rfb.sendKey(KEYSYM_ALT_GR, "AltRight", true);
+        if (useShift) rfb.sendKey(KEYSYM_SHIFT_L, "ShiftLeft", true);
+
+        rfb.sendKey(stroke.usKeysym, stroke.code, true);
+        rfb.sendKey(stroke.usKeysym, stroke.code, false);
+
+        if (useShift) rfb.sendKey(KEYSYM_SHIFT_L, "ShiftLeft", false);
+        if (useAltGr) rfb.sendKey(KEYSYM_ALT_GR, "AltRight", false);
+        if (useAlt) rfb.sendKey(KEYSYM_ALT_L, "AltLeft", false);
+        if (useCtrl) rfb.sendKey(KEYSYM_CTRL_L, "ControlLeft", false);
+        return;
+      }
+
+      // Fallback to raw Unicode keysym if character has no physical key mapping
+      const ks = charToKeysym(ch);
+      if (ks === null) return;
+      if (useCtrl) rfb.sendKey(KEYSYM_CTRL_L, "ControlLeft", true);
+      if (useAlt) rfb.sendKey(KEYSYM_ALT_L, "AltLeft", true);
+      rfb.sendKey(ks, null, true);
+      rfb.sendKey(ks, null, false);
+      if (useAlt) rfb.sendKey(KEYSYM_ALT_L, "AltLeft", false);
+      if (useCtrl) rfb.sendKey(KEYSYM_CTRL_L, "ControlLeft", false);
+    },
+    []
+  );
+
+  /** Send a single character across VNC, SPICE or Serial, honoring active AZERTY/QWERTY layout & sticky Ctrl/Alt. */
   const sendCharacterToConsole = useCallback(
     (ch: string, consumeSticky = true) => {
       const useCtrl = stickyCtrlRef.current;
       const useAlt = stickyAltRef.current;
 
       if (tab === "vnc") {
-        const rfb = rfbRef.current;
-        if (!rfb) return;
-        const ks = charToKeysym(ch);
-        if (ks === null) return;
-        if (useCtrl) rfb.sendKey(KEYSYM_CTRL_L, null, true);
-        if (useAlt) rfb.sendKey(KEYSYM_ALT_L, null, true);
-        rfb.sendKey(ks, null, true);
-        rfb.sendKey(ks, null, false);
-        if (useAlt) rfb.sendKey(KEYSYM_ALT_L, null, false);
-        if (useCtrl) rfb.sendKey(KEYSYM_CTRL_L, null, false);
+        sendVncChar(ch, { ctrl: useCtrl, alt: useAlt });
       } else if (tab === "spice") {
-        const spec = charToSpiceKeySpec(ch);
-        if (!spec) return;
+        const stroke = mapCharToPhysicalKey(ch, keymapRef.current);
+        if (!stroke || stroke.spiceCode === 0) return;
         dispatchSpiceKey({
-          keyCode: spec.keyCode,
-          key: spec.key,
-          shiftKey: spec.shiftKey && !useCtrl,
-          ctrlKey: useCtrl,
-          altKey: useAlt,
+          keyCode: stroke.spiceCode,
+          key: ch,
+          shiftKey: Boolean(stroke.shift) && !useCtrl,
+          ctrlKey: useCtrl || Boolean(stroke.altGr),
+          altKey: useAlt || Boolean(stroke.altGr),
         });
       } else if (tab === "serial") {
         const ws = serialWsRef.current;
@@ -526,7 +515,7 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
         if (useAlt) setStickyAlt(false);
       }
     },
-    [tab, dispatchSpiceKey]
+    [tab, sendVncChar, dispatchSpiceKey]
   );
 
   /** Send a named special key (Esc, Tab, Enter, Backspace, Delete, Arrows, Super) with sticky Ctrl/Alt support. */
@@ -539,12 +528,12 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
       if (tab === "vnc") {
         const rfb = rfbRef.current;
         if (!rfb) return;
-        if (useCtrl) rfb.sendKey(KEYSYM_CTRL_L, null, true);
-        if (useAlt) rfb.sendKey(KEYSYM_ALT_L, null, true);
-        rfb.sendKey(def.keysym, null, true);
-        rfb.sendKey(def.keysym, null, false);
-        if (useAlt) rfb.sendKey(KEYSYM_ALT_L, null, false);
-        if (useCtrl) rfb.sendKey(KEYSYM_CTRL_L, null, false);
+        if (useCtrl) rfb.sendKey(KEYSYM_CTRL_L, "ControlLeft", true);
+        if (useAlt) rfb.sendKey(KEYSYM_ALT_L, "AltLeft", true);
+        rfb.sendKey(def.keysym, def.code, true);
+        rfb.sendKey(def.keysym, def.code, false);
+        if (useAlt) rfb.sendKey(KEYSYM_ALT_L, "AltLeft", false);
+        if (useCtrl) rfb.sendKey(KEYSYM_CTRL_L, "ControlLeft", false);
       } else if (tab === "spice") {
         // Note: Super/Meta (91) may not be in older spice-html5 AT tables; send Ctrl+Esc as safe Start menu fallback
         if (name === "Super") {
@@ -575,10 +564,10 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
     if (tab === "vnc") {
       const rfb = rfbRef.current;
       if (!rfb) return;
-      rfb.sendKey(KEYSYM_CTRL_L, null, true);
-      rfb.sendKey(0x63, null, true);
-      rfb.sendKey(0x63, null, false);
-      rfb.sendKey(KEYSYM_CTRL_L, null, false);
+      rfb.sendKey(KEYSYM_CTRL_L, "ControlLeft", true);
+      rfb.sendKey(0x63, "KeyC", true);
+      rfb.sendKey(0x63, "KeyC", false);
+      rfb.sendKey(KEYSYM_CTRL_L, "ControlLeft", false);
     } else if (tab === "spice") {
       dispatchSpiceKey({ keyCode: 67, key: "c", ctrlKey: true });
     } else if (tab === "serial") {
@@ -885,19 +874,15 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
         }
         const normalized = text.replace(/\r\n/g, "\n");
         for (const ch of normalized) {
-          const ks = charToKeysym(ch);
-          if (ks !== null) {
-            rfb.sendKey(ks, null, true);
-            rfb.sendKey(ks, null, false);
-            await new Promise((r) => setTimeout(r, 8));
-          }
+          sendVncChar(ch);
+          await new Promise((r) => setTimeout(r, 12));
         }
-        showFeedback(`${normalized.length} caractère(s) collé(s) dans la VM`);
+        showFeedback(`${normalized.length} caractère(s) collé(s) (${keymapRef.current === "fr" ? "AZERTY" : "QWERTY"})`);
       } finally {
         setSendingKeys(false);
       }
     },
-    [showFeedback]
+    [sendVncChar, showFeedback]
   );
 
   const pasteTextIntoSerial = useCallback(
@@ -918,13 +903,19 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
         const normalized = text.replace(/\r\n/g, "\n");
         let sent = 0;
         for (const ch of normalized) {
-          const spec = charToSpiceKeySpec(ch);
-          if (!spec) continue;
-          dispatchSpiceKey(spec);
+          const stroke = mapCharToPhysicalKey(ch, keymapRef.current);
+          if (!stroke || stroke.spiceCode === 0) continue;
+          dispatchSpiceKey({
+            keyCode: stroke.spiceCode,
+            key: ch,
+            shiftKey: Boolean(stroke.shift),
+            ctrlKey: Boolean(stroke.altGr),
+            altKey: Boolean(stroke.altGr),
+          });
           sent += 1;
-          await new Promise((r) => setTimeout(r, 12));
+          await new Promise((r) => setTimeout(r, 14));
         }
-        showFeedback(`${sent} caractère(s) collé(s) dans la VM SPICE`);
+        showFeedback(`${sent} caractère(s) collé(s) en SPICE (${keymapRef.current === "fr" ? "AZERTY" : "QWERTY"})`);
       } finally {
         setSendingKeys(false);
       }
@@ -1504,6 +1495,22 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
               <span className="hidden xs:inline sm:inline">Clavier</span>
             </button>
 
+            {/* VM Guest Keyboard Layout Selector (AZERTY FR / QWERTY US) for VNC & SPICE */}
+            {(tab === "vnc" || tab === "spice") && (
+              <button
+                type="button"
+                onClick={toggleKeymap}
+                className={`inline-flex items-center rounded border px-2 py-1.5 font-mono text-[11px] font-bold transition ${
+                  keymap === "fr"
+                    ? "border-emerald-500/70 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/70"
+                    : "border-amber-500/70 bg-amber-950/60 text-amber-200 hover:bg-amber-900/70"
+                }`}
+                title="Disposition clavier de la VM invitée (basculer entre AZERTY FR et QWERTY US pour clavier mobile et collage)"
+              >
+                {keymap === "fr" ? "AZERTY" : "QWERTY"}
+              </button>
+            )}
+
             {/* Toggle mobile special-keys & touch toolbar */}
             <button
               type="button"
@@ -1905,6 +1912,19 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
 
               {(tab === "vnc" || tab === "spice") && (
                 <>
+                  <button
+                    type="button"
+                    onClick={toggleKeymap}
+                    className={`shrink-0 rounded border px-2 py-1.5 font-mono font-bold transition ${
+                      keymap === "fr"
+                        ? "border-emerald-500/80 bg-emerald-950/70 text-emerald-200"
+                        : "border-amber-500/80 bg-amber-950/70 text-amber-200"
+                    }`}
+                    title="Disposition clavier de la VM (AZERTY / QWERTY)"
+                  >
+                    {keymap === "fr" ? "FR AZERTY" : "US QWERTY"}
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setMouseMode((m) => (m === "direct" ? "trackpad" : "direct"))}
