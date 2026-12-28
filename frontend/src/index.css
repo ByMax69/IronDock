@@ -327,6 +327,84 @@ html[data-theme="dmc"] header.bg-pf-masthead {
 }
 
 /* ============================================================================
+ * THEME : FINAL FANTASY VII — CLOUD (Midgar Mako Emerald / Cyan Lifestream)
+ * ============================================================================ */
+html[data-theme="ff7_cloud"] {
+  --pf-blue: 13 148 136;
+  --pf-blue-hover: 15 118 110;
+  --pf-blue-light: 45 212 191;
+  --pf-masthead: 5 16 15;
+  --pf-sidebar: 8 22 20;
+  --pf-sidebar-hover: 14 42 38;
+  --pf-surface: 6 17 16;
+  --pf-surface-dark: 6 17 16;
+  --pf-card: 11 27 25;
+  --pf-card-dark: 11 27 25;
+  --pf-border: 19 78 74;
+  --pf-border-dark: 19 78 74;
+  --pf-success: 52 211 153;
+  --pf-warning: 251 191 36;
+  --pf-danger: 248 113 113;
+  color-scheme: dark;
+}
+html[data-theme="ff7_cloud"] .bg-pf-card,
+html[data-theme="ff7_cloud"] .dark\:bg-pf-card-dark {
+  background-color: rgba(10, 26, 24, 0.78) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 20px rgba(13, 148, 136, 0.16), inset 0 1px 0 rgba(45, 212, 191, 0.18);
+}
+html[data-theme="ff7_cloud"] header.bg-pf-masthead {
+  background-color: rgba(5, 16, 15, 0.86) !important;
+  backdrop-filter: blur(10px);
+  border-bottom-color: rgba(45, 212, 191, 0.45);
+  box-shadow: 0 2px 16px rgba(13, 148, 136, 0.25);
+}
+html[data-theme="ff7_cloud"] aside.bg-pf-sidebar {
+  background-color: rgba(7, 20, 18, 0.84) !important;
+  backdrop-filter: blur(10px);
+}
+
+/* ============================================================================
+ * THEME : FINAL FANTASY VII — SEPHIROTH (Nibelheim Flames & Masamune Silver)
+ * ============================================================================ */
+html[data-theme="ff7_sephiroth"] {
+  --pf-blue: 234 88 12;
+  --pf-blue-hover: 194 65 12;
+  --pf-blue-light: 251 146 60;
+  --pf-masthead: 16 7 6;
+  --pf-sidebar: 24 11 9;
+  --pf-sidebar-hover: 48 20 15;
+  --pf-surface: 18 8 7;
+  --pf-surface-dark: 18 8 7;
+  --pf-card: 29 14 12;
+  --pf-card-dark: 29 14 12;
+  --pf-border: 124 45 18;
+  --pf-border-dark: 124 45 18;
+  --pf-success: 74 222 128;
+  --pf-warning: 251 191 36;
+  --pf-danger: 239 68 68;
+  color-scheme: dark;
+}
+html[data-theme="ff7_sephiroth"] .bg-pf-card,
+html[data-theme="ff7_sephiroth"] .dark\:bg-pf-card-dark {
+  background-color: rgba(26, 12, 10, 0.78) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 20px rgba(234, 88, 12, 0.18), inset 0 1px 0 rgba(251, 146, 60, 0.22);
+}
+html[data-theme="ff7_sephiroth"] header.bg-pf-masthead {
+  background-color: rgba(16, 7, 6, 0.86) !important;
+  backdrop-filter: blur(10px);
+  border-bottom-color: rgba(251, 146, 60, 0.5);
+  box-shadow: 0 2px 18px rgba(234, 88, 12, 0.28);
+}
+html[data-theme="ff7_sephiroth"] aside.bg-pf-sidebar {
+  background-color: rgba(22, 10, 8, 0.84) !important;
+  backdrop-filter: blur(10px);
+}
+
+/* ============================================================================
  * THEME : OCEAN DEEP (Midnight cyan/indigo infrastructure theme)
  * ============================================================================ */
 html[data-theme="ocean"] {

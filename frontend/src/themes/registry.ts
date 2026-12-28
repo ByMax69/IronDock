@@ -1,7 +1,17 @@
 import type { CustomThemeDefinition, DashboardSectionId, NavSectionId, ShapeStyle, UiSettings } from "../types";
 
 export interface BuiltinThemeMeta {
-  id: "default" | "matrix" | "ocean" | "apple" | "debian" | "suse" | "fma" | "dmc";
+  id:
+    | "default"
+    | "matrix"
+    | "ocean"
+    | "apple"
+    | "debian"
+    | "suse"
+    | "fma"
+    | "dmc"
+    | "ff7_cloud"
+    | "ff7_sephiroth";
   name: string;
   description: string;
   forcedMode?: "dark" | "light";
@@ -58,7 +68,7 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
   {
     id: "debian",
     name: "Debian Linux",
-    description: "Logo spirale officielle Debian (#d70a53) en emblème & filigrane sur fond sombre charbon sobre et lisible.",
+    description: "Vrai logo officiel Debian (#d70a53) en emblème & filigrane sur fond sombre charbon sobre et lisible.",
     forcedMode: "dark",
     preview: {
       bg: "#141013",
@@ -71,7 +81,7 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
   {
     id: "suse",
     name: "SUSE Linux (Chameleon)",
-    description: "Logo caméléon Geeko openSUSE / SUSE Pine (#30ba78 & #73ba25) en emblème & filigrane sur fond forêt sombre.",
+    description: "Vrai logo officiel caméléon SUSE (#30ba78 & #73ba25) en emblème & filigrane sur fond forêt sombre.",
     forcedMode: "dark",
     preview: {
       bg: "#0c1b17",
@@ -84,7 +94,7 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
   {
     id: "fma",
     name: "Fullmetal Alchemist: Brotherhood",
-    description: "Croix de Flamel en emblème + cercle de transmutation alchimique rotatif animé, rouge carmin et or d'Amestris.",
+    description: "Croix de Flamel + véritable cercle de transmutation humaine vectorisé en rotation animée, rouge carmin et or d'Amestris.",
     forcedMode: "dark",
     preview: {
       bg: "#14100d",
@@ -105,6 +115,32 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
       primary: "#dc2626",
       accent: "#38bdf8",
       border: "#5b1a36",
+    },
+  },
+  {
+    id: "ff7_cloud",
+    name: "Final Fantasy VII — Cloud",
+    description: "Option Cloud Strife : véritable visuel Midgar & Buster Sword, énergie Mako émeraude/cyan et particules de la Rivière de la Vie.",
+    forcedMode: "dark",
+    preview: {
+      bg: "#061110",
+      card: "#0c1e1c",
+      primary: "#0d9488",
+      accent: "#2dd4bf",
+      border: "#115e59",
+    },
+  },
+  {
+    id: "ff7_sephiroth",
+    name: "Final Fantasy VII — Sephiroth",
+    description: "Option Sephiroth : véritable visuel flammes de Nibelheim & Masamune, braises incandescentes animées et contraste argent/obsidienne.",
+    forcedMode: "dark",
+    preview: {
+      bg: "#120807",
+      card: "#1d0e0c",
+      primary: "#ea580c",
+      accent: "#fb923c",
+      border: "#7c2d12",
     },
   },
   {

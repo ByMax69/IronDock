@@ -6,48 +6,49 @@ interface ThemeLogoProps {
   className?: string;
 }
 
-/** Crisp inline SVG emblems representing each built-in theme (Debian, SUSE, FMA, DMC, Apple, Matrix). */
+/** Theme emblems using official logos/artworks (Debian, SUSE, FF7 Cloud & Sephiroth) and crisp SVGs (FMA, DMC, Apple, Matrix). */
 export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-5 w-5" }) => {
   if (themeId === "debian") {
-    // Classic Debian red open spiral swirl
     return (
-      <svg viewBox="0 0 64 64" className={className} fill="none" aria-label="Logo Debian">
-        <path
-          d="M36.5 41.5c-4.5 1.8-9.8.6-12.5-3.1-3-4.1-2-10.3 2.1-13.5 4.9-3.9 12.2-2.9 16 2.1 4.4 5.8 3.2 14.5-2.7 19-6.9 5.3-17.2 3.8-22.4-3.3C11 34.8 12.8 22.8 21 16.8c9.3-6.8 22.6-4.7 29.3 4.8 5.4 7.7 5.3 18.2.2 25.8"
-          stroke="#d70a53"
-          strokeWidth="4.6"
-          strokeLinecap="round"
-        />
-        <circle cx="33" cy="33" r="2.6" fill="#fb7185" />
-      </svg>
+      <img
+        src="/themes/debian-logo.png"
+        alt="Logo officiel Debian"
+        className={`${className} object-contain select-none`}
+        draggable={false}
+      />
     );
   }
 
   if (themeId === "suse") {
-    // Stylized openSUSE / SUSE Geeko Chameleon silhouette
     return (
-      <svg viewBox="0 0 64 64" className={className} fill="none" aria-label="Logo SUSE Linux">
-        <path
-          d="M14 40c0-11 9-20 22-20 8 0 15 4 19 10 2 3 1 6-2 7l-7 1c-2 0-4 2-5 4-2 4-6 6-11 6-9 0-16-3-16-8z"
-          fill="#30ba78"
-          fillOpacity="0.22"
-          stroke="#30ba78"
-          strokeWidth="3.2"
-          strokeLinejoin="round"
-        />
-        {/* Curled chameleon tail */}
-        <path
-          d="M15 39c-5 0-8 4-7 9 1 4 5 6 9 5 3-1 4-4 3-6"
-          stroke="#73ba25"
-          strokeWidth="3.2"
-          strokeLinecap="round"
-        />
-        {/* Iconic Geeko round eye */}
-        <circle cx="43" cy="29" r="5" fill="#0c1b17" stroke="#73ba25" strokeWidth="2.6" />
-        <circle cx="44" cy="29" r="1.9" fill="#bbf7d0" />
-        {/* Smile line */}
-        <path d="M48 35c3 0 5-1 6-2" stroke="#73ba25" strokeWidth="2.4" strokeLinecap="round" />
-      </svg>
+      <img
+        src="/themes/suse-logo.png"
+        alt="Logo officiel SUSE Linux"
+        className={`${className} object-contain select-none`}
+        draggable={false}
+      />
+    );
+  }
+
+  if (themeId === "ff7_cloud") {
+    return (
+      <img
+        src="/themes/ff7-cloud-avatar.webp"
+        alt="Final Fantasy VII — Cloud Strife"
+        className={`${className} rounded-full object-cover ring-1 ring-emerald-400/80 select-none`}
+        draggable={false}
+      />
+    );
+  }
+
+  if (themeId === "ff7_sephiroth") {
+    return (
+      <img
+        src="/themes/ff7-sephiroth-avatar.webp"
+        alt="Final Fantasy VII — Sephiroth"
+        className={`${className} rounded-full object-cover ring-1 ring-orange-400/80 select-none`}
+        draggable={false}
+      />
     );
   }
 
@@ -55,9 +56,7 @@ export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-
     // Fullmetal Alchemist: Brotherhood — Flamel Cross (winged & crowned cross with serpent)
     return (
       <svg viewBox="0 0 64 64" className={className} fill="none" aria-label="Logo Fullmetal Alchemist">
-        {/* Crown */}
         <path d="M25 13l3-5 4 4 4-4 3 5z" fill="#eab308" />
-        {/* Wings */}
         <path
           d="M32 22c-7-4-15-5-21-2 4 4 9 7 15 8M32 22c7-4 15-5 21-2-4 4-9 7-15 8"
           stroke="#eab308"
@@ -65,9 +64,7 @@ export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        {/* Cross */}
         <path d="M32 15v41M22 27h20" stroke="#ef4444" strokeWidth="3.4" strokeLinecap="round" />
-        {/* Serpent coiling around the cross */}
         <path
           d="M27 21c6 2 8 6 2 10-6 4-6 8 2 11 6 2 6 7-1 10"
           stroke="#facc15"
@@ -82,7 +79,6 @@ export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-
     // Devil May Cry — Crossed Rebellion (crimson) & Yamato (electric cyan) blades + demon crest
     return (
       <svg viewBox="0 0 64 64" className={className} fill="none" aria-label="Logo Devil May Cry">
-        {/* Demon wing silhouette */}
         <path
           d="M32 18l-18-6 5 12-9 6 12 4M32 18l18-6-5 12 9 6-12 4"
           stroke="#dc2626"
@@ -90,20 +86,16 @@ export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-
           strokeWidth="2.2"
           strokeLinejoin="round"
         />
-        {/* Rebellion Blade (Crimson) */}
         <path d="M16 14l32 36" stroke="#ef4444" strokeWidth="3.6" strokeLinecap="round" />
         <path d="M19 25l8-7" stroke="#f87171" strokeWidth="2.8" strokeLinecap="round" />
-        {/* Yamato Katana (Vergil Electric Blue) */}
         <path d="M48 14L16 50" stroke="#38bdf8" strokeWidth="3.2" strokeLinecap="round" />
         <path d="M38 20l8 7" stroke="#bae6fd" strokeWidth="2.6" strokeLinecap="round" />
-        {/* Center ruby gem */}
         <polygon points="32,27 36,32 32,37 28,32" fill="#dc2626" stroke="#fca5a5" strokeWidth="1.5" />
       </svg>
     );
   }
 
   if (themeId === "apple") {
-    // Minimalist Apple Liquid Glass emblem
     return (
       <svg viewBox="0 0 64 64" className={className} fill="none" aria-label="Logo Apple Liquid Glass">
         <defs>
@@ -113,10 +105,7 @@ export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-
             <stop offset="100%" stopColor="#f472b6" />
           </linearGradient>
         </defs>
-        <path
-          d="M35 16c2-4 6-6 9-6-1 4-4 8-9 9-1-1-1-2 0-3z"
-          fill="url(#appleGlassGrad)"
-        />
+        <path d="M35 16c2-4 6-6 9-6-1 4-4 8-9 9-1-1-1-2 0-3z" fill="url(#appleGlassGrad)" />
         <path
           d="M44 23c-4 0-7 2-9 2s-5-2-9-2c-7 0-13 6-13 15 0 10 7 20 13 20 3 0 5-2 9-2s6 2 9 2c5 0 11-8 12-15-5-2-8-6-8-11 0-4 2-7 5-9-3-2-6 0-9 0z"
           fill="url(#appleGlassGrad)"
@@ -141,53 +130,136 @@ export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-
   return null;
 };
 
-/** Fullmetal Alchemist: Brotherhood animated glowing transmutation circle overlay */
+/** Fullmetal Alchemist: Brotherhood — Authentic Human Transmutation Circle rotating backdrop */
 const FmaTransmutationBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
   return (
     <div
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-0 overflow-hidden flex items-center justify-center"
     >
-      <svg
-        viewBox="0 0 500 500"
-        className={`w-[580px] h-[580px] max-w-[92vw] max-h-[92vh] opacity-[0.14] ${
+      <img
+        src="/themes/fma-circle.png"
+        alt=""
+        draggable={false}
+        className={`w-[620px] h-[620px] max-w-[92vw] max-h-[92vh] object-contain opacity-[0.20] drop-shadow-[0_0_18px_rgba(234,179,8,0.45)] select-none ${
           animated ? "irondock-fma-spin" : ""
         }`}
-        fill="none"
-      >
-        {/* Outer rings */}
-        <circle cx="250" cy="250" r="232" stroke="#eab308" strokeWidth="2.5" />
-        <circle cx="250" cy="250" r="218" stroke="#b91c1c" strokeWidth="1.8" strokeDasharray="10 6" />
-        <circle cx="250" cy="250" r="196" stroke="#eab308" strokeWidth="2" />
-        {/* Hexagram (dual equilateral triangles — Brotherhood alchemical geometry) */}
-        <polygon points="250,54 420,348 80,348" stroke="#eab308" strokeWidth="2.2" />
-        <polygon points="250,446 420,152 80,152" stroke="#dc2626" strokeWidth="2.2" />
-        {/* Inner transmutation rings & square */}
-        <rect
-          x="152"
-          y="152"
-          width="196"
-          height="196"
-          transform="rotate(45 250 250)"
-          stroke="#f59e0b"
-          strokeWidth="1.6"
-        />
-        <circle cx="250" cy="250" r="98" stroke="#38bdf8" strokeWidth="1.8" strokeDasharray="6 4" />
-        <circle cx="250" cy="250" r="54" stroke="#eab308" strokeWidth="2" />
-        {/* Node medallions */}
-        {[0, 60, 120, 180, 240, 300].map((deg) => {
-          const rad = (deg * Math.PI) / 180;
-          const cx = 250 + 196 * Math.cos(rad);
-          const cy = 250 + 196 * Math.sin(rad);
-          return <circle key={deg} cx={cx} cy={cy} r="14" stroke="#eab308" strokeWidth="1.8" fill="#14100d" />;
-        })}
-        {/* Central Flamel cross silhouette */}
-        <path d="M250 206v88M228 232h44" stroke="#ef4444" strokeWidth="3.5" strokeLinecap="round" />
-      </svg>
-      {/* Subtle Brotherhood blue transmutation spark glow */}
+      />
       {animated && (
-        <div className="absolute h-72 w-72 rounded-full bg-sky-400/10 blur-3xl irondock-fma-pulse" />
+        <div className="absolute h-80 w-80 rounded-full bg-sky-400/12 blur-3xl irondock-fma-pulse" />
       )}
+    </div>
+  );
+};
+
+/** Final Fantasy VII — Authentic Cloud (Midgar Mako) or Sephiroth (Nibelheim Flames) backdrop + ambient particles */
+const Ff7Backdrop: React.FC<{ variant: "cloud" | "sephiroth"; animated: boolean }> = ({
+  variant,
+  animated,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    if (!animated) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    interface Particle {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      r: number;
+      alpha: number;
+      phase: number;
+      alt: boolean;
+    }
+
+    let particles: Particle[] = [];
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      particles = Array.from({ length: 44 }, () => ({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        vx: (Math.random() - 0.5) * 0.45,
+        vy: -(0.35 + Math.random() * (variant === "sephiroth" ? 1.35 : 0.85)),
+        r: 1.3 + Math.random() * 2.6,
+        alpha: 0.25 + Math.random() * 0.55,
+        phase: Math.random() * Math.PI * 2,
+        alt: Math.random() > 0.72,
+      }));
+    };
+
+    resize();
+    window.addEventListener("resize", resize);
+
+    let rafId = 0;
+    let lastTs = 0;
+    const draw = (ts: number) => {
+      rafId = window.requestAnimationFrame(draw);
+      if (ts - lastTs < 45) return;
+      lastTs = ts;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      for (const p of particles) {
+        p.x += p.vx + Math.sin(ts / 1100 + p.phase) * 0.35;
+        p.y += p.vy;
+        if (p.y < -12) {
+          p.y = canvas.height + 12;
+          p.x = Math.random() * canvas.width;
+        }
+        const glow = p.alpha * (0.75 + 0.25 * Math.sin(ts / 500 + p.phase));
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        if (variant === "cloud") {
+          // Lifestream Mako emerald & cyan motes
+          ctx.fillStyle = p.alt
+            ? `rgba(110, 231, 183, ${glow})`
+            : `rgba(45, 212, 191, ${glow})`;
+        } else {
+          // Nibelheim flame embers & Masamune silver sparks
+          ctx.fillStyle = p.alt
+            ? `rgba(254, 215, 170, ${glow})`
+            : `rgba(249, 115, 22, ${glow})`;
+        }
+        ctx.fill();
+      }
+    };
+
+    rafId = window.requestAnimationFrame(draw);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", resize);
+    };
+  }, [variant, animated]);
+
+  const bgSrc = variant === "cloud" ? "/themes/ff7-cloud-bg.webp" : "/themes/ff7-sephiroth-bg.webp";
+
+  return (
+    <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none">
+      <img
+        src={bgSrc}
+        alt=""
+        draggable={false}
+        className={`h-full w-full object-cover ${
+          variant === "cloud" ? "object-right opacity-[0.30]" : "object-center opacity-[0.30]"
+        }`}
+      />
+      {/* Soft atmospheric vignette preserving maximum UI contrast */}
+      <div
+        className={
+          variant === "cloud"
+            ? "absolute inset-0 bg-gradient-to-br from-[#05100f]/88 via-[#071614]/60 to-[#04231f]/42"
+            : "absolute inset-0 bg-gradient-to-br from-[#120706]/88 via-[#190a08]/58 to-[#311108]/40"
+        }
+      />
+      {animated && <canvas ref={canvasRef} className="absolute inset-0 w-full h-full opacity-70" />}
     </div>
   );
 };
@@ -261,7 +333,6 @@ const DmcEmbersBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
         ctx.fill();
       }
 
-      // Occasional subtle Rebellion / Yamato diagonal blade flash
       slashTimer += 1;
       if (slashTimer > 95 && !activeSlash) {
         slashTimer = 0;
@@ -304,7 +375,6 @@ const DmcEmbersBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
       {animated && <canvas ref={canvasRef} className="w-full h-full opacity-55" />}
-      {/* Subtle DMC Style Rank watermark in bottom-right corner */}
       <div className="fixed bottom-16 lg:bottom-5 right-5 select-none text-right opacity-15">
         <div className="font-black italic tracking-tighter text-5xl text-red-500 drop-shadow-[0_0_12px_rgba(220,38,38,0.8)]">
           SSS
@@ -340,13 +410,16 @@ const AppleLiquidGlassBackdrop: React.FC<{ animated: boolean }> = ({ animated })
   );
 };
 
-/** Subtle distribution watermark for Debian & SUSE Linux */
+/** Authentic distribution watermark for Debian & SUSE Linux */
 const DistroWatermark: React.FC<{ themeId: "debian" | "suse" }> = ({ themeId }) => (
   <div
     aria-hidden="true"
-    className="pointer-events-none fixed bottom-16 lg:bottom-5 right-5 z-0 opacity-[0.11] select-none"
+    className="pointer-events-none fixed bottom-16 lg:bottom-5 right-5 z-0 opacity-[0.14] select-none"
   >
-    <ThemeEmblem themeId={themeId} className="h-36 w-36" />
+    <ThemeEmblem
+      themeId={themeId}
+      className={themeId === "suse" ? "w-52 h-auto" : "h-36 w-36"}
+    />
   </div>
 );
 
@@ -372,6 +445,12 @@ export const ThemeBackdrop: React.FC<ThemeBackdropProps> = ({
   }
   if (themeId === "dmc") {
     return <DmcEmbersBackdrop animated={animationsEnabled} />;
+  }
+  if (themeId === "ff7_cloud") {
+    return <Ff7Backdrop variant="cloud" animated={animationsEnabled} />;
+  }
+  if (themeId === "ff7_sephiroth") {
+    return <Ff7Backdrop variant="sephiroth" animated={animationsEnabled} />;
   }
   if (themeId === "debian" || themeId === "suse") {
     return <DistroWatermark themeId={themeId} />;

@@ -572,8 +572,8 @@ def test_ui_settings_modules_order_themes_shapes_and_security(client: TestClient
         assert snap["smart"] is None
         assert all(a["source"] != "smart" for a in snap["alerts"])
 
-    # 6. All newly added built-in themes (apple, debian, suse, fma, dmc) are accepted and cannot be shadowed
-    for theme_id in ("apple", "debian", "suse", "fma", "dmc"):
+    # 6. All newly added built-in themes (apple, debian, suse, fma, dmc, ff7_cloud, ff7_sephiroth) are accepted
+    for theme_id in ("apple", "debian", "suse", "fma", "dmc", "ff7_cloud", "ff7_sephiroth"):
         resp = client.put(
             "/api/v1/ui/settings",
             json={**updated_payload, "theme_id": theme_id},

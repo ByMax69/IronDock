@@ -192,8 +192,8 @@ Format : `application/json` (UTF-8)
 | `GET` | `/host/tmpfs` | `viewer+` | Liste les volumes RAM `tmpfs` (gérés + système visibles) et le plafond RAM recommandé. |
 | `POST` | `/host/tmpfs` | `admin` | Monte un nouveau `tmpfs` RAM sous `TMPFS_BASE_DIR` (`name`, `size_mb`, `mode`, `noexec`, `nosuid`, `nodev`). |
 | `DELETE` | `/host/tmpfs/{name}` | `admin` | Démonte proprement un `tmpfs` géré sous `TMPFS_BASE_DIR`. |
-| `GET` | `/ui/settings` | `viewer+` | Lit la configuration modulaire (`modules`, `dashboard_order`, `nav_order`, `theme_id`, `shape_style`, `matrix_rain_enabled`, `custom_themes`). |
-| `PUT` | `/ui/settings` | `admin` | Met à jour et persiste (`/data/ui_settings.json` `0600`) les modules actifs, l'ordre, le thème (validation stricte `#RRGGBB` anti-injection CSS) et le style de formes. |
+| `GET` | `/ui/settings` | `viewer+` | Lit la configuration modulaire (`modules`, `dashboard_order`, `nav_order`, `theme_id` parmi `default`/`matrix`/`ocean`/`apple`/`debian`/`suse`/`fma`/`dmc`/`ff7_cloud`/`ff7_sephiroth` ou custom, `shape_style`, `matrix_rain_enabled`, `custom_themes`). |
+| `PUT` | `/ui/settings` | `admin` | Met à jour et persiste (`/data/ui_settings.json` `0600`) les modules actifs, l'ordre, le thème (validation stricte `#RRGGBB` anti-injection CSS, protection anti-shadowing des IDs intégrés) et le style de formes. |
 
 **Exemple de payload `GET /api/v1/host/smart`** :
 ```json

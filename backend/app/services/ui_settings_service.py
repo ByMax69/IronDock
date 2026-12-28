@@ -16,7 +16,18 @@ from app.models.schemas import (
 
 logger = logging.getLogger("irondock.ui_settings")
 
-BUILTIN_THEME_IDS = {"default", "matrix", "ocean", "apple", "debian", "suse", "fma", "dmc"}
+BUILTIN_THEME_IDS = {
+    "default",
+    "matrix",
+    "ocean",
+    "apple",
+    "debian",
+    "suse",
+    "fma",
+    "dmc",
+    "ff7_cloud",
+    "ff7_sephiroth",
+}
 DEFAULT_DASHBOARD_ORDER: list[DashboardSectionId] = ["resources", "network", "mounts", "smart"]
 DEFAULT_NAV_ORDER: list[NavSectionId] = ["dashboard", "vms", "containers", "storage"]
 

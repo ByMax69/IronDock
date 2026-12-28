@@ -1,7 +1,7 @@
 /* IronDock PWA Service Worker — caches ONLY public static app shell assets.
  * Security rule: NEVER cache /api/*, /ws/*, /sw.js, or authenticated responses. */
 
-const CACHE_NAME = "irondock-shell-v3";
+const CACHE_NAME = "irondock-shell-v4";
 const STATIC_ASSETS = [
   "/",
   "/manifest.webmanifest",
@@ -64,7 +64,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith("/assets/") || STATIC_ASSETS.includes(url.pathname)) {
+  if (
+    url.pathname.startsWith("/assets/") ||
+    url.pathname.startsWith("/themes/") ||
+    STATIC_ASSETS.includes(url.pathname)
+  ) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;

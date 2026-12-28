@@ -576,9 +576,9 @@ export const AppearanceSettingsPanel: React.FC = () => {
           )}
         </div>
 
-        {/* Built-in Themes */}
+        {/* Built-in Themes (non-FF7) + Unified Final Fantasy VII card with Cloud / Sephiroth options */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          {BUILTIN_THEMES.map((t) => {
+          {BUILTIN_THEMES.filter((t) => t.id !== "ff7_cloud" && t.id !== "ff7_sephiroth").map((t) => {
             const active = draft.theme_id === t.id;
             return (
               <button
@@ -617,6 +617,105 @@ export const AppearanceSettingsPanel: React.FC = () => {
               </button>
             );
           })}
+
+          {/* Dedicated Final Fantasy VII Theme Card with Cloud & Sephiroth Options */}
+          {(() => {
+            const isCloud = draft.theme_id === "ff7_cloud";
+            const isSephiroth = draft.theme_id === "ff7_sephiroth";
+            const isFf7Active = isCloud || isSephiroth;
+            const previewBg = isSephiroth ? "/themes/ff7-sephiroth-bg.webp" : "/themes/ff7-cloud-bg.webp";
+            const activeMeta = BUILTIN_THEMES.find(
+              (t) => t.id === (isSephiroth ? "ff7_sephiroth" : "ff7_cloud")
+            )!;
+            return (
+              <div
+                onClick={() => {
+                  if (!isFf7Active) applyImmediate({ ...draft, theme_id: "ff7_cloud" });
+                }}
+                className={`cursor-pointer rounded border p-3.5 transition space-y-2.5 flex flex-col justify-between ${
+                  isFf7Active
+                    ? "border-pf-blue ring-2 ring-pf-blue/30 bg-pf-blue/5"
+                    : "border-pf-border dark:border-pf-border-dark hover:border-pf-blue"
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ThemeEmblem
+                        themeId={isSephiroth ? "ff7_sephiroth" : "ff7_cloud"}
+                        className="h-6 w-6 shrink-0"
+                      />
+                      <span className="font-bold text-slate-900 dark:text-white truncate">
+                        Final Fantasy VII
+                      </span>
+                    </div>
+                    {isFf7Active && (
+                      <span className="rounded-full bg-pf-blue px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
+                        {isSephiroth ? "Sephiroth" : "Cloud"}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Real artwork mini preview */}
+                  <div className="relative h-16 w-full overflow-hidden rounded border border-slate-500/30">
+                    <img
+                      src={previewBg}
+                      alt={isSephiroth ? "Aperçu FF7 Sephiroth" : "Aperçu FF7 Cloud"}
+                      className="h-full w-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                    <span className="absolute bottom-1 left-2 text-[10px] font-semibold text-white drop-shadow">
+                      {isSephiroth ? "Nibelheim • Masamune" : "Midgar • Buster Sword & Mako"}
+                    </span>
+                  </div>
+
+                  {/* Option switcher: Cloud vs Sephiroth */}
+                  <div className="grid grid-cols-2 gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => applyImmediate({ ...draft, theme_id: "ff7_cloud" })}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded border px-2 py-1.5 text-[11px] font-semibold transition ${
+                        isCloud
+                          ? "border-teal-400 bg-teal-600 text-white shadow-sm"
+                          : "border-slate-300 dark:border-slate-600 bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:border-teal-400"
+                      }`}
+                    >
+                      <ThemeEmblem themeId="ff7_cloud" className="h-4 w-4 shrink-0" />
+                      <span>Cloud</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyImmediate({ ...draft, theme_id: "ff7_sephiroth" })}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded border px-2 py-1.5 text-[11px] font-semibold transition ${
+                        isSephiroth
+                          ? "border-orange-400 bg-orange-600 text-white shadow-sm"
+                          : "border-slate-300 dark:border-slate-600 bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:border-orange-400"
+                      }`}
+                    >
+                      <ThemeEmblem themeId="ff7_sephiroth" className="h-4 w-4 shrink-0" />
+                      <span>Sephiroth</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  {[
+                    activeMeta.preview.bg,
+                    activeMeta.preview.card,
+                    activeMeta.preview.primary,
+                    activeMeta.preview.accent,
+                    activeMeta.preview.border,
+                  ].map((col, i) => (
+                    <span
+                      key={i}
+                      className="h-4 w-6 rounded border border-slate-500/40"
+                      style={{ backgroundColor: col }}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Custom Themes */}
           {draft.custom_themes.map((ct) => {
@@ -681,7 +780,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
           />
           <Sparkles className="h-4 w-4 text-emerald-500 shrink-0" />
           <span>
-            Activer les <strong>animations d&apos;arrière-plan des thèmes</strong> (pluie Matrix, cercle de transmutation FMA, braises &amp; entailles DMC, orbes Apple Liquid Glass)
+            Activer les <strong>animations d&apos;arrière-plan des thèmes</strong> (pluie Matrix, cercle de transmutation FMA, braises &amp; entailles DMC, particules FF7 Mako/Nibelheim, orbes Apple Liquid Glass)
           </span>
         </label>
 
