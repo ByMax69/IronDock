@@ -128,23 +128,12 @@ export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-
 
   if (themeId === "apple") {
     return (
-      <svg viewBox="0 0 64 64" className={className} fill="none" aria-label="Logo Apple Liquid Glass">
-        <defs>
-          <linearGradient id="appleGlassGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#60a5fa" />
-            <stop offset="50%" stopColor="#818cf8" />
-            <stop offset="100%" stopColor="#f472b6" />
-          </linearGradient>
-        </defs>
-        <path d="M35 16c2-4 6-6 9-6-1 4-4 8-9 9-1-1-1-2 0-3z" fill="url(#appleGlassGrad)" />
-        <path
-          d="M44 23c-4 0-7 2-9 2s-5-2-9-2c-7 0-13 6-13 15 0 10 7 20 13 20 3 0 5-2 9-2s6 2 9 2c5 0 11-8 12-15-5-2-8-6-8-11 0-4 2-7 5-9-3-2-6 0-9 0z"
-          fill="url(#appleGlassGrad)"
-          fillOpacity="0.88"
-          stroke="rgba(255,255,255,0.85)"
-          strokeWidth="1.8"
-        />
-      </svg>
+      <img
+        src="/themes/apple-logo.png"
+        alt="Logo Apple Liquid Glass"
+        className={`${className} object-contain select-none`}
+        draggable={false}
+      />
     );
   }
 
@@ -838,6 +827,14 @@ const AppleLiquidGlassBackdrop: React.FC<{ animated: boolean }> = ({ animated })
           animated ? "irondock-liquid-float" : ""
         }`}
       />
+      <div className="fixed bottom-16 lg:bottom-5 right-5 opacity-[0.12] select-none">
+        <img
+          src="/themes/apple-logo.png"
+          alt=""
+          draggable={false}
+          className="h-32 w-32 object-contain"
+        />
+      </div>
     </div>
   );
 };
