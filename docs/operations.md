@@ -95,8 +95,8 @@ PORT=8080 IRONDOCK_ADMIN_PASSWORD='MonMotDePasseFort!' docker compose up -d
 - **Modularité, Ordre d'affichage, Thèmes (dont Matrix) & Styles de formes** :
   - Cliquez sur l'icône **Palette** dans la barre supérieure (ou **Paramètres → Modules, Affichage & Thèmes**) :
     - **Modules (Admin)** : activez ou désactivez indépendamment *VMs*, *Docker*, *Réseau*, *Points de montage*, *SMART* et *Disques RAM `tmpfs`*. Un module désactivé est masqué de l'interface et n'est plus interrogé par le serveur.
-    - **Ordre d'affichage** : réorganisez par glisser-déposer ou flèches ↑/↓ les blocs du Dashboard et les onglets du menu (sauvegardé localement par utilisateur ou globalement sur le serveur par l'admin).
-    - **Thèmes** : conservez **IronDock (Base OpenShift Clair/Sombre)** ou activez **Matrix Terminal** (avec option *Pluie numérique Matrix*), **Apple (macOS Cupertino)**, **Debian Linux**, **SUSE Linux (Chameleon)**, **Fullmetal Alchemist**, **Devil May Cry**, **Ocean Deep**, ou créez vos propres thèmes personnalisés via le générateur intégré.
+    - **Ordre d'affichage** : réorganisez en direct par **glisser-déposer à la souris** (ou au doigt sur smartphone) les blocs du Dashboard et les onglets du menu (sauvegardé localement par utilisateur ou globalement sur le serveur par l'admin).
+    - **Thèmes, logos & animations** : conservez **IronDock (Base OpenShift Clair/Sombre)** ou activez **Matrix Terminal** (pluie numérique), **Apple Liquid Glass** (verre translucide flouté + orbes pastel), **Debian Linux** (logo spirale), **SUSE Linux** (logo caméléon Geeko), **Fullmetal Alchemist: Brotherhood** (Croix de Flamel + cercle de transmutation rotatif), **Devil May Cry** (épées Rebellion/Yamato + braises/entailles animées + rang `SSS`), **Ocean Deep**, ou créez vos propres thèmes personnalisés. Une case permet d'activer/désactiver à tout moment les animations d'arrière-plan.
     - **Styles de formes** : choisissez entre *Rectangle (Base)*, *Arrondi doux*, *Rond / Pill*, *Strict (90°)* et *Verre (Glass)*.
 
 ### 2.4. Démarrage en mode Démonstration (sans KVM/Docker/SMART)

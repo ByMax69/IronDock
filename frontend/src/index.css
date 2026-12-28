@@ -82,21 +82,21 @@ html[data-theme="matrix"] .bg-pf-blue {
 }
 
 /* ============================================================================
- * THEME : APPLE (macOS Cupertino clean light design)
+ * THEME : APPLE LIQUID GLASS (iOS 26 / macOS Tahoe translucent glass aesthetic)
  * ============================================================================ */
 html[data-theme="apple"] {
   --pf-blue: 0 113 227;
   --pf-blue-hover: 0 94 191;
-  --pf-blue-light: 41 151 255;
-  --pf-masthead: 29 29 31;
-  --pf-sidebar: 40 40 43;
-  --pf-sidebar-hover: 58 58 62;
-  --pf-surface: 245 245 247;
-  --pf-surface-dark: 245 245 247;
+  --pf-blue-light: 0 122 255;
+  --pf-masthead: 255 255 255;
+  --pf-sidebar: 255 255 255;
+  --pf-sidebar-hover: 226 238 255;
+  --pf-surface: 235 242 252;
+  --pf-surface-dark: 235 242 252;
   --pf-card: 255 255 255;
   --pf-card-dark: 255 255 255;
-  --pf-border: 210 210 215;
-  --pf-border-dark: 210 210 215;
+  --pf-border: 255 255 255;
+  --pf-border-dark: 255 255 255;
   --pf-success: 40 205 65;
   --pf-warning: 255 159 10;
   --pf-danger: 255 59 48;
@@ -104,15 +104,117 @@ html[data-theme="apple"] {
 }
 html[data-theme="apple"] body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.012em;
+  color: #1d1d1f;
+  background: linear-gradient(135deg, #e0f2fe 0%, #ede9fe 48%, #fce7f3 100%) fixed;
 }
-html[data-theme="apple"] .bg-pf-card {
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.04);
+html[data-theme="apple"] .bg-pf-surface {
+  background: linear-gradient(135deg, #e0f2fe 0%, #ede9fe 48%, #fce7f3 100%) !important;
 }
 html[data-theme="apple"] header.bg-pf-masthead {
-  background-color: rgba(29, 29, 31, 0.92);
-  backdrop-filter: saturate(180%) blur(14px);
-  -webkit-backdrop-filter: saturate(180%) blur(14px);
+  background: rgba(255, 255, 255, 0.56) !important;
+  color: #1d1d1f !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.75) !important;
+  backdrop-filter: saturate(200%) blur(24px);
+  -webkit-backdrop-filter: saturate(200%) blur(24px);
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+html[data-theme="apple"] header.bg-pf-masthead .text-white,
+html[data-theme="apple"] header.bg-pf-masthead .text-slate-300,
+html[data-theme="apple"] header.bg-pf-masthead .text-slate-400 {
+  color: #1d1d1f !important;
+}
+html[data-theme="apple"] header.bg-pf-masthead button[class*="bg-[#212427]"] {
+  background: rgba(255, 255, 255, 0.65) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #475569 !important;
+}
+html[data-theme="apple"] aside.bg-pf-sidebar {
+  background: rgba(255, 255, 255, 0.48) !important;
+  color: #1d1d1f !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.72) !important;
+  backdrop-filter: saturate(200%) blur(24px);
+  -webkit-backdrop-filter: saturate(200%) blur(24px);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.65);
+}
+html[data-theme="apple"] aside.bg-pf-sidebar .text-slate-300,
+html[data-theme="apple"] aside.bg-pf-sidebar .text-slate-400,
+html[data-theme="apple"] aside.bg-pf-sidebar .text-slate-200 {
+  color: #334155 !important;
+}
+html[data-theme="apple"] aside.bg-pf-sidebar button[class*="bg-[#2b2f33]"] {
+  background: rgba(0, 113, 227, 0.14) !important;
+  color: #0071e3 !important;
+  font-weight: 700;
+}
+html[data-theme="apple"] aside.bg-pf-sidebar .bg-slate-800 {
+  background: rgba(15, 23, 42, 0.08) !important;
+  color: #334155 !important;
+}
+html[data-theme="apple"] nav[aria-label="Navigation mobile"] {
+  background: rgba(255, 255, 255, 0.68) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.85) !important;
+  color: #1d1d1f !important;
+  backdrop-filter: saturate(200%) blur(24px);
+  -webkit-backdrop-filter: saturate(200%) blur(24px);
+}
+html[data-theme="apple"] .bg-pf-card {
+  background: rgba(255, 255, 255, 0.56) !important;
+  border: 1px solid rgba(255, 255, 255, 0.78) !important;
+  backdrop-filter: saturate(190%) blur(22px);
+  -webkit-backdrop-filter: saturate(190%) blur(22px);
+  box-shadow:
+    0 8px 30px rgba(31, 38, 135, 0.08),
+    inset 0 1px 1px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.35);
+}
+html[data-theme="apple"][data-shape="rectangle"] .rounded,
+html[data-theme="apple"][data-shape="rectangle"] .rounded-md {
+  border-radius: 1rem;
+}
+html[data-theme="apple"] .bg-pf-blue {
+  background: linear-gradient(180deg, #1b88ff 0%, #0071e3 100%) !important;
+  box-shadow: 0 4px 14px rgba(0, 113, 227, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+/* Keyframe animations for FMA Transmutation Circle & Apple Liquid Glass ambient orbs */
+@keyframes irondockFmaSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes irondockFmaPulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.75;
+    transform: scale(1.08);
+  }
+}
+@keyframes irondockLiquidFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(26px, 18px, 0) scale(1.06);
+  }
+}
+.irondock-fma-spin {
+  animation: irondockFmaSpin 55s linear infinite;
+}
+.irondock-fma-pulse {
+  animation: irondockFmaPulse 5.5s ease-in-out infinite;
+}
+.irondock-liquid-float {
+  animation: irondockLiquidFloat 16s ease-in-out infinite;
+}
+.irondock-liquid-float-alt {
+  animation: irondockLiquidFloat 21s ease-in-out infinite reverse;
 }
 
 /* ============================================================================

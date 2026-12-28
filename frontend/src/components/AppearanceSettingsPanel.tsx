@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
   Box,
   CheckCircle2,
   GripVertical,
@@ -19,6 +17,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { ThemeEmblem } from "./ThemeBackdropAndEmblem";
 import { useAuth } from "../context/AuthContext";
 import { useUiConfig } from "../context/UiConfigContext";
 import {
@@ -105,8 +104,8 @@ export const AppearanceSettingsPanel: React.FC = () => {
   const [draft, setDraft] = useState<UiSettings>(effectiveConfig);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
-  const [dragDashIdx, setDragDashIdx] = useState<number | null>(null);
-  const [dragNavIdx, setDragNavIdx] = useState<number | null>(null);
+  const [draggingDashId, setDraggingDashId] = useState<DashboardSectionId | null>(null);
+  const [draggingNavId, setDraggingNavId] = useState<NavSectionId | null>(null);
 
   // Custom Theme Builder state
   const [builderOpen, setBuilderOpen] = useState(false);
@@ -380,7 +379,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
       </div>
 
       {/* ================================================================
-          2. ORDRE D'AFFICHAGE PERSONNALISABLE (DRAG & DROP + ↑ / ↓)
+          2. ORDRE D'AFFICHAGE PERSONNALISABLE (GLISSER-DÉPOSER FLUIDE)
          ================================================================ */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Dashboard Sections Order */}
@@ -388,12 +387,13 @@ export const AppearanceSettingsPanel: React.FC = () => {
           <div className="border-b border-slate-200 dark:border-slate-700 pb-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">Ordre des blocs du Dashboard</h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Glissez-déposez ou utilisez les flèches ↑ / ↓ pour choisir votre ordre d&apos;affichage.
+              Maintenez et glissez un bloc avec la souris (ou le doigt) pour le déplacer en direct.
             </p>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-2 select-none">
             {draft.dashboard_order.map((secId: DashboardSectionId, idx: number) => {
               const meta = DASHBOARD_SECTION_LABELS[secId];
+              const isDragging = draggingDashId === secId;
               const isOff =
                 (secId === "network" && !draft.modules.network) ||
                 (secId === "mounts" && !draft.modules.storage_mounts) ||
@@ -401,24 +401,57 @@ export const AppearanceSettingsPanel: React.FC = () => {
               return (
                 <div
                   key={secId}
+                  data-drag-dash={secId}
                   draggable
-                  onDragStart={() => setDragDashIdx(idx)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => {
-                    if (dragDashIdx !== null && dragDashIdx !== idx) {
-                      applyImmediate({
-                        ...draft,
-                        dashboard_order: moveItem(draft.dashboard_order, dragDashIdx, idx),
-                      });
-                    }
-                    setDragDashIdx(null);
+                  onDragStart={(e) => {
+                    setDraggingDashId(secId);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", secId);
                   }}
-                  className={`flex items-center justify-between gap-2 rounded border border-pf-border dark:border-pf-border-dark bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2 text-xs cursor-grab active:cursor-grabbing ${
-                    isOff ? "opacity-50" : ""
-                  }`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (draggingDashId && draggingDashId !== secId) {
+                      const from = draft.dashboard_order.indexOf(draggingDashId);
+                      if (from !== -1 && from !== idx) {
+                        applyImmediate({
+                          ...draft,
+                          dashboard_order: moveItem(draft.dashboard_order, from, idx),
+                        });
+                      }
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDraggingDashId(null);
+                  }}
+                  onDragEnd={() => setDraggingDashId(null)}
+                  onTouchStart={() => setDraggingDashId(secId)}
+                  onTouchMove={(e) => {
+                    if (!draggingDashId) return;
+                    const touch = e.touches[0];
+                    const el = document.elementFromPoint(touch.clientX, touch.clientY)?.closest("[data-drag-dash]");
+                    const overId = el?.getAttribute("data-drag-dash") as DashboardSectionId | null;
+                    if (overId && overId !== draggingDashId) {
+                      const from = draft.dashboard_order.indexOf(draggingDashId);
+                      const to = draft.dashboard_order.indexOf(overId);
+                      if (from !== -1 && to !== -1 && from !== to) {
+                        applyImmediate({
+                          ...draft,
+                          dashboard_order: moveItem(draft.dashboard_order, from, to),
+                        });
+                      }
+                    }
+                  }}
+                  onTouchEnd={() => setDraggingDashId(null)}
+                  className={`flex items-center justify-between gap-2 rounded border px-3 py-2.5 text-xs transition-all cursor-grab active:cursor-grabbing ${
+                    isDragging
+                      ? "border-pf-blue ring-2 ring-pf-blue/40 bg-pf-blue/10 shadow-md scale-[1.01]"
+                      : "border-pf-border dark:border-pf-border-dark bg-slate-50/70 dark:bg-slate-800/50 hover:border-pf-blue"
+                  } ${isOff ? "opacity-50" : ""}`}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <GripVertical className="h-4 w-4 text-slate-400 shrink-0" />
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <GripVertical className="h-4 w-4 text-pf-blue dark:text-pf-blue-light shrink-0" />
                     <span className="font-mono text-[11px] font-bold text-pf-blue dark:text-pf-blue-light w-4">
                       {idx + 1}.
                     </span>
@@ -429,36 +462,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
                       <div className="text-[10px] text-slate-500 truncate">{meta.subtitle}</div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() =>
-                        applyImmediate({
-                          ...draft,
-                          dashboard_order: moveItem(draft.dashboard_order, idx, idx - 1),
-                        })
-                      }
-                      className="rounded border border-slate-300 dark:border-slate-600 p-1 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-30"
-                      title="Monter"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === draft.dashboard_order.length - 1}
-                      onClick={() =>
-                        applyImmediate({
-                          ...draft,
-                          dashboard_order: moveItem(draft.dashboard_order, idx, idx + 1),
-                        })
-                      }
-                      className="rounded border border-slate-300 dark:border-slate-600 p-1 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-30"
-                      title="Descendre"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0 hidden sm:inline">glisser</span>
                 </div>
               );
             })}
@@ -470,11 +474,12 @@ export const AppearanceSettingsPanel: React.FC = () => {
           <div className="border-b border-slate-200 dark:border-slate-700 pb-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">Ordre du menu de navigation</h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Réorganise la barre latérale desktop ainsi que la barre tactile smartphone.
+              Glissez les onglets à la souris pour réorganiser le menu latéral et la barre mobile.
             </p>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-2 select-none">
             {draft.nav_order.map((navId: NavSectionId, idx: number) => {
+              const isDragging = draggingNavId === navId;
               const isOff =
                 (navId === "vms" && !draft.modules.vms) ||
                 (navId === "containers" && !draft.modules.docker) ||
@@ -482,24 +487,57 @@ export const AppearanceSettingsPanel: React.FC = () => {
               return (
                 <div
                   key={navId}
+                  data-drag-nav={navId}
                   draggable
-                  onDragStart={() => setDragNavIdx(idx)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => {
-                    if (dragNavIdx !== null && dragNavIdx !== idx) {
-                      applyImmediate({
-                        ...draft,
-                        nav_order: moveItem(draft.nav_order, dragNavIdx, idx),
-                      });
-                    }
-                    setDragNavIdx(null);
+                  onDragStart={(e) => {
+                    setDraggingNavId(navId);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", navId);
                   }}
-                  className={`flex items-center justify-between gap-2 rounded border border-pf-border dark:border-pf-border-dark bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2.5 text-xs cursor-grab active:cursor-grabbing ${
-                    isOff ? "opacity-50" : ""
-                  }`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (draggingNavId && draggingNavId !== navId) {
+                      const from = draft.nav_order.indexOf(draggingNavId);
+                      if (from !== -1 && from !== idx) {
+                        applyImmediate({
+                          ...draft,
+                          nav_order: moveItem(draft.nav_order, from, idx),
+                        });
+                      }
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDraggingNavId(null);
+                  }}
+                  onDragEnd={() => setDraggingNavId(null)}
+                  onTouchStart={() => setDraggingNavId(navId)}
+                  onTouchMove={(e) => {
+                    if (!draggingNavId) return;
+                    const touch = e.touches[0];
+                    const el = document.elementFromPoint(touch.clientX, touch.clientY)?.closest("[data-drag-nav]");
+                    const overId = el?.getAttribute("data-drag-nav") as NavSectionId | null;
+                    if (overId && overId !== draggingNavId) {
+                      const from = draft.nav_order.indexOf(draggingNavId);
+                      const to = draft.nav_order.indexOf(overId);
+                      if (from !== -1 && to !== -1 && from !== to) {
+                        applyImmediate({
+                          ...draft,
+                          nav_order: moveItem(draft.nav_order, from, to),
+                        });
+                      }
+                    }
+                  }}
+                  onTouchEnd={() => setDraggingNavId(null)}
+                  className={`flex items-center justify-between gap-2 rounded border px-3 py-3 text-xs transition-all cursor-grab active:cursor-grabbing ${
+                    isDragging
+                      ? "border-pf-blue ring-2 ring-pf-blue/40 bg-pf-blue/10 shadow-md scale-[1.01]"
+                      : "border-pf-border dark:border-pf-border-dark bg-slate-50/70 dark:bg-slate-800/50 hover:border-pf-blue"
+                  } ${isOff ? "opacity-50" : ""}`}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <GripVertical className="h-4 w-4 text-slate-400 shrink-0" />
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <GripVertical className="h-4 w-4 text-pf-blue dark:text-pf-blue-light shrink-0" />
                     <span className="font-mono text-[11px] font-bold text-pf-blue dark:text-pf-blue-light w-4">
                       {idx + 1}.
                     </span>
@@ -507,36 +545,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
                       {NAV_SECTION_LABELS[navId]} {isOff ? "(désactivé)" : ""}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() =>
-                        applyImmediate({
-                          ...draft,
-                          nav_order: moveItem(draft.nav_order, idx, idx - 1),
-                        })
-                      }
-                      className="rounded border border-slate-300 dark:border-slate-600 p-1 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-30"
-                      title="Monter"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === draft.nav_order.length - 1}
-                      onClick={() =>
-                        applyImmediate({
-                          ...draft,
-                          nav_order: moveItem(draft.nav_order, idx, idx + 1),
-                        })
-                      }
-                      className="rounded border border-slate-300 dark:border-slate-600 p-1 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-30"
-                      title="Descendre"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0 hidden sm:inline">glisser</span>
                 </div>
               );
             })}
@@ -583,9 +592,12 @@ export const AppearanceSettingsPanel: React.FC = () => {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-900 dark:text-white">{t.name}</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ThemeEmblem themeId={t.id} className="h-6 w-6 shrink-0" />
+                    <span className="font-bold text-slate-900 dark:text-white truncate">{t.name}</span>
+                  </div>
                   {active && (
-                    <span className="rounded-full bg-pf-blue px-2 py-0.5 text-[10px] font-bold text-white">
+                    <span className="rounded-full bg-pf-blue px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
                       Actif
                     </span>
                   )}
@@ -669,7 +681,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
           />
           <Sparkles className="h-4 w-4 text-emerald-500 shrink-0" />
           <span>
-            Activer l&apos;animation <strong>pluie numérique Matrix</strong> en arrière-plan (lorsque le thème Matrix ou un thème compatible est actif)
+            Activer les <strong>animations d&apos;arrière-plan des thèmes</strong> (pluie Matrix, cercle de transmutation FMA, braises &amp; entailles DMC, orbes Apple Liquid Glass)
           </span>
         </label>
 

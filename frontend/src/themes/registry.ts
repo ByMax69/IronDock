@@ -44,21 +44,21 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
   },
   {
     id: "apple",
-    name: "Apple (macOS Cupertino)",
-    description: "Design minimaliste clair inspiré macOS / SF Pro, bleu système #0071e3, surfaces blanches épurées et ombres douces.",
+    name: "Apple Liquid Glass",
+    description: "Design Liquid Glass (macOS / iOS) : surfaces verre translucide flouté, reflets spéculaires, menu clair et orbes pastel flottants.",
     forcedMode: "light",
     preview: {
-      bg: "#f5f5f7",
+      bg: "#e0f2fe",
       card: "#ffffff",
       primary: "#0071e3",
-      accent: "#2997ff",
-      border: "#d2d2d7",
+      accent: "#a78bfa",
+      border: "#fbcfe8",
     },
   },
   {
     id: "debian",
     name: "Debian Linux",
-    description: "Hommage à la distribution universelle : rouge spirale #d70a53 sur fond sombre sobre et lisible.",
+    description: "Logo spirale officielle Debian (#d70a53) en emblème & filigrane sur fond sombre charbon sobre et lisible.",
     forcedMode: "dark",
     preview: {
       bg: "#141013",
@@ -71,7 +71,7 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
   {
     id: "suse",
     name: "SUSE Linux (Chameleon)",
-    description: "Vert caméléon officiel openSUSE / SUSE Pine (#30ba78 & #73ba25) sur fond forêt sombre.",
+    description: "Logo caméléon Geeko openSUSE / SUSE Pine (#30ba78 & #73ba25) en emblème & filigrane sur fond forêt sombre.",
     forcedMode: "dark",
     preview: {
       bg: "#0c1b17",
@@ -83,8 +83,8 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
   },
   {
     id: "fma",
-    name: "Fullmetal Alchemist",
-    description: "Alchimiste d'État d'Amestris : rouge carmin du manteau d'Edward et or alchimique sur obsidienne sombre.",
+    name: "Fullmetal Alchemist: Brotherhood",
+    description: "Croix de Flamel en emblème + cercle de transmutation alchimique rotatif animé, rouge carmin et or d'Amestris.",
     forcedMode: "dark",
     preview: {
       bg: "#14100d",
@@ -97,7 +97,7 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
   {
     id: "dmc",
     name: "Devil May Cry",
-    description: "Style gothique cramoisi de Dante (#dc2626) et éclats bleu Yamato de Vergil sur noir abyssal.",
+    description: "Épées Rebellion & Yamato, braises cramoisies, éclairs/entailles bleu électrique animés et filigrane rang SSS.",
     forcedMode: "dark",
     preview: {
       bg: "#0b090e",

@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { ContainerLogsDrawer } from "./components/ContainerLogsDrawer";
 import { GlobalSearchModal } from "./components/GlobalSearchModal";
-import { MatrixRainCanvas } from "./components/MatrixRainCanvas";
+import { ThemeBackdrop, ThemeEmblem } from "./components/ThemeBackdropAndEmblem";
 import { VmConsoleDrawer } from "./components/VmConsoleDrawer";
 import { VmSnapshotsDrawer } from "./components/VmSnapshotsDrawer";
 import { AuthProvider, useAuth } from "./context/AuthContext";
@@ -175,7 +175,11 @@ const Shell: React.FC = () => {
 
   return (
     <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-pf-surface dark:bg-pf-surface-dark">
-      <MatrixRainCanvas active={showMatrixRain} />
+      <ThemeBackdrop
+        themeId={effectiveConfig.theme_id}
+        showMatrixRain={showMatrixRain}
+        animationsEnabled={effectiveConfig.matrix_rain_enabled}
+      />
       {/* OpenShift-style Responsive Masthead (iOS safe-area aware) */}
       <header
         className="relative z-10 shrink-0 bg-pf-masthead text-white border-b border-slate-800"
@@ -197,9 +201,15 @@ const Shell: React.FC = () => {
             <Menu className="h-5 w-5" />
           </button>
           <div className="flex items-center gap-2 min-w-0">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-pf-blue text-white">
-              <Server className="h-4 w-4" />
-            </div>
+            {["debian", "suse", "fma", "dmc", "apple", "matrix"].includes(effectiveConfig.theme_id) ? (
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-white/10 ring-1 ring-white/15">
+                <ThemeEmblem themeId={effectiveConfig.theme_id} className="h-6 w-6" />
+              </div>
+            ) : (
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-pf-blue text-white">
+                <Server className="h-4 w-4" />
+              </div>
+            )}
             <div className="leading-tight flex items-center gap-2 min-w-0">
               <span className="text-sm font-bold tracking-tight truncate">IronDock</span>
               <span className="hidden lg:inline text-xs font-medium text-slate-300 truncate">
