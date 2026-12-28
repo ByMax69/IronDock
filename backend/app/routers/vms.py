@@ -42,8 +42,8 @@ async def vm_console_manifest(
     safe_proto = proto.lower() if proto.lower() in _ALLOWED_PROTOS else "vnc"
 
     # Personalize name ONLY when a valid authenticated session cookie is present (never leak VM names unauthenticated)
-    app_name = "IronDock VM Console"
-    short_name = "VM Console"
+    app_name = f"Console {safe_proto.upper()} — IronDock"
+    short_name = f"VM {safe_proto.upper()}"
     cookie_token = request.cookies.get(store.settings.cookie_name)
     if cookie_token:
         try:
@@ -51,27 +51,27 @@ async def vm_console_manifest(
             vm = await services.libvirt_service.get_vm(vm_id)
             clean_name = vm.name.strip()[:40]
             if clean_name:
-                app_name = f"IronDock — {clean_name} ({safe_proto.upper()})"
+                app_name = f"{clean_name} ({safe_proto.upper()})"
                 short_name = clean_name[:18]
         except Exception:
             pass
 
     start_url = f"/console/{vm_id}?proto={safe_proto}"
     manifest = {
-        "id": f"/console/{vm_id}",
+        "id": f"/console/{vm_id}?proto={safe_proto}",
         "name": app_name,
         "short_name": short_name,
-        "description": "Console interactive dédiée (VNC / SPICE / Série) pour machine virtuelle IronDock.",
+        "description": f"WebApp console {safe_proto.upper()} dédiée pour machine virtuelle.",
         "start_url": start_url,
-        "scope": "/",
+        "scope": f"/console/{vm_id}",
         "display": "standalone",
         "orientation": "any",
         "background_color": "#111418",
-        "theme_color": "#151515",
+        "theme_color": "#0f172a",
         "icons": [
-            {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
-            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
-            {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"},
+            {"src": "/console-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+            {"src": "/console-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+            {"src": "/console-icon.svg", "sizes": "any", "type": "image/svg+xml"},
         ],
     }
     return JSONResponse(content=manifest, media_type="application/manifest+json")

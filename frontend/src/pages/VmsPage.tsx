@@ -155,7 +155,7 @@ export const VmsPage: React.FC<VmsPageProps> = ({ onOpenConsole, onOpenSnapshots
                     title="Ouvrir cette VM en WebApp dédiée plein écran (installable sur iOS/Android)"
                   >
                     <Smartphone className="h-3.5 w-3.5" />
-                    WebApp
+                    WebApp {vm.console.vnc_available ? "VNC" : vm.console.spice_available ? "SPICE" : "TTY"}
                   </a>
                 )}
                 <button
@@ -289,7 +289,7 @@ export const VmsPage: React.FC<VmsPageProps> = ({ onOpenConsole, onOpenSnapshots
                             className="inline-flex items-center gap-1 rounded border border-indigo-400 dark:border-indigo-500 px-2 py-1 font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white transition"
                           >
                             <Smartphone className="h-3.5 w-3.5" />
-                            WebApp
+                            WebApp {vm.console.vnc_available ? "VNC" : vm.console.spice_available ? "SPICE" : "TTY"}
                           </a>
                         )}
                       </div>

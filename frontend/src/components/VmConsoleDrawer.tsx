@@ -1636,10 +1636,19 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
                   WebApp dédiée — {vm.name} ({activeProto.toUpperCase()})
                 </div>
                 <p className="text-[11px] text-slate-300 leading-relaxed">
-                  Ouvrez ce lien direct pour accéder uniquement à la console de <strong>{vm.name}</strong> en plein écran.
-                  {isIos
-                    ? " Sur iPhone / iPad (Safari) : ouvrez la page dédiée puis touchez Partager (↑) → « Sur l'écran d'accueil » pour créer une icône WebApp dédiée à cette VM."
-                    : " Sur Android / Chrome / Edge : installez la page dédiée comme application autonome (PWA) pour ouvrir cette VM en 1 clic."}
+                  {!standalone ? (
+                    <>
+                      Pour installer la WebApp <strong>{vm.name} ({activeProto.toUpperCase()})</strong> (et non celle d&apos;IronDock), ouvrez d&apos;abord sa page dédiée ci-dessous : le serveur charge alors son propre manifeste PWA et sa propre icône VNC.
+                    </>
+                  ) : isIos ? (
+                    <>
+                      Vous êtes sur la page dédiée de <strong>{vm.name} ({activeProto.toUpperCase()})</strong>. Dans Safari, touchez <strong>Partager (↑) → « Sur l&apos;écran d&apos;accueil »</strong> : l&apos;icône ouvrira directement la console {activeProto.toUpperCase()} de cette VM.
+                    </>
+                  ) : (
+                    <>
+                      Vous êtes sur la page dédiée de <strong>{vm.name} ({activeProto.toUpperCase()})</strong>. Installez cette page pour créer une icône WebApp autonome qui ouvre directement la console {activeProto.toUpperCase()} de cette VM.
+                    </>
+                  )}
                 </p>
               </div>
               <button
@@ -1668,7 +1677,7 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
                   className="inline-flex items-center gap-1 rounded bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-500"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  Ouvrir en WebApp dédiée
+                  Ouvrir la page WebApp {activeProto.toUpperCase()}
                 </a>
               )}
               {standalone && installPrompt && onInstallPwa && (
@@ -1678,7 +1687,7 @@ export const VmConsoleDrawer: React.FC<VmConsoleDrawerProps> = ({
                   className="inline-flex items-center gap-1 rounded bg-pf-blue px-3 py-1.5 font-semibold text-white hover:bg-pf-blue-hover"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Installer l&apos;icône VM
+                  Installer WebApp {vm.name} ({activeProto.toUpperCase()})
                 </button>
               )}
             </div>

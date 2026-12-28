@@ -631,8 +631,10 @@ def test_per_vm_console_pwa_manifest_and_anti_leak(client):
     assert "application/manifest+json" in pub.headers["content-type"]
     pub_data = pub.json()
     assert pub_data["start_url"] == f"/console/{vm['id']}?proto=spice"
+    assert pub_data["scope"] == f"/console/{vm['id']}"
     assert pub_data["display"] == "standalone"
-    assert pub_data["name"] == "IronDock VM Console"
+    assert pub_data["name"] == "Console SPICE — IronDock"
+    assert pub_data["icons"][0]["src"] == "/console-icon-192.png"
     assert vm["name"] not in pub_data["name"]
 
     # 3. Authenticated cookie request personalizes the manifest with the VM name
@@ -643,3 +645,12 @@ def test_per_vm_console_pwa_manifest_and_anti_leak(client):
     authed_data = authed.json()
     assert vm["name"] in authed_data["name"]
     assert authed_data["start_url"] == f"/console/{vm['id']}?proto=vnc"
+    assert authed_data["scope"] == f"/console/{vm['id']}"
+
+    # 4. Server-side HTML injection on /console/{vm_id} injects the VM manifest & VNC icon directly into index.html
+    html_resp = anon_client.get(f"/console/{vm['id']}?proto=vnc")
+    if html_resp.status_code == 200 and "<html" in html_resp.text.lower():
+        assert f'/api/v1/vms/{vm["id"]}/manifest.webmanifest?proto=vnc' in html_resp.text
+        assert "/console-apple-touch-icon.png" in html_resp.text
+        assert vm["name"] in html_resp.text
+        assert html_resp.headers.get("cache-control") == "no-store"

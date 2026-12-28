@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import html
 from pathlib import Path
+import re
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -137,6 +139,67 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         assets_dir = static_path / "assets"
         if assets_dir.exists():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        safe_console_vm_id_re = re.compile(r"^[a-zA-Z0-9._-]{1,128}$")
+        allowed_console_protos = {"vnc", "spice", "serial"}
+
+        @app.api_route("/console/{vm_id}", methods=["GET", "HEAD"], include_in_schema=False)
+        async def serve_vm_console_webapp(
+            vm_id: str,
+            request: Request,
+            proto: str = Query(default="vnc"),
+        ):
+            """Serve index.html with server-side injected per-VM PWA manifest, title & icon.
+
+            Browsers (iOS Safari 'Add to Home Screen' and Chrome/Android 'beforeinstallprompt')
+            read <link rel='manifest'>, <title>, <meta apple-mobile-web-app-title> and
+            <link apple-touch-icon> from the initial HTML response before JS executes.
+            """
+            raw_html = (static_path / "index.html").read_text(encoding="utf-8")
+            if not safe_console_vm_id_re.match(vm_id):
+                return HTMLResponse(content=raw_html, headers={"Cache-Control": "no-store"})
+
+            safe_proto = proto.lower() if proto.lower() in allowed_console_protos else "vnc"
+            proto_upper = safe_proto.upper()
+
+            # Personalize title ONLY when authenticated via valid session cookie (anti-leak)
+            page_title = f"Console {proto_upper} — IronDock"
+            ios_title = f"VM {proto_upper}"
+            cookie_token = request.cookies.get(settings.cookie_name)
+            if cookie_token:
+                try:
+                    auth_store.decode_token(cookie_token)
+                    vm = await services.libvirt_service.get_vm(vm_id)
+                    clean_name = vm.name.strip()[:40]
+                    if clean_name:
+                        page_title = f"{clean_name} ({proto_upper}) — Console"
+                        ios_title = clean_name[:18]
+                except Exception:
+                    pass
+
+            manifest_href = f"/api/v1/vms/{vm_id}/manifest.webmanifest?proto={safe_proto}"
+            patched = raw_html
+            patched = patched.replace(
+                '<link rel="manifest" href="/manifest.webmanifest" />',
+                f'<link rel="manifest" href="{html.escape(manifest_href, quote=True)}" crossorigin="use-credentials" />',
+            )
+            patched = patched.replace(
+                '<meta name="apple-mobile-web-app-title" content="IronDock" />',
+                f'<meta name="apple-mobile-web-app-title" content="{html.escape(ios_title, quote=True)}" />',
+            )
+            patched = patched.replace(
+                '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />',
+                '<link rel="apple-touch-icon" href="/console-apple-touch-icon.png" />',
+            )
+            patched = patched.replace(
+                '<link rel="icon" type="image/svg+xml" href="/icon.svg" />',
+                '<link rel="icon" type="image/svg+xml" href="/console-icon.svg" />',
+            )
+            patched = patched.replace(
+                "<title>IronDock - Unified Linux Host Control Plane</title>",
+                f"<title>{html.escape(page_title, quote=False)}</title>",
+            )
+            return HTMLResponse(content=patched, headers={"Cache-Control": "no-store"})
 
         @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
         async def serve_spa(full_path: str):

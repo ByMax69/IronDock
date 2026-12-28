@@ -226,7 +226,7 @@ Format : `application/json` (UTF-8)
 | `GET` | `/vms/{vm_id}` | `viewer+` | Détail d'une VM (ressources, IPs, consoles disponibles). |
 | `POST` | `/vms/{vm_id}/action` | `operator+` | Corps `{"action": "start" \| "shutdown" \| "destroy" \| "reboot" \| "reset"}`. |
 | `GET` | `/vms/{vm_id}/console-info` | `operator+` | Retourne les protocoles disponibles (`vnc`, `serial`, `spice`), le token console multi-canaux scopé à la VM et les URLs WS. |
-| `GET` | `/vms/{vm_id}/manifest.webmanifest` | Public / Cookie | Génère un manifeste PWA dédié (`start_url: /console/{vm_id}?proto=...`) pour installer une WebApp VNC/SPICE directement sur une VM ; ne personnalise le nom de la VM que si le cookie de session `HttpOnly` est valide (anti-fuite d'inventaire). |
+| `GET` | `/vms/{vm_id}/manifest.webmanifest` | Public / Cookie | Génère un manifeste PWA dédié isolé (`scope: /console/{vm_id}`, `start_url: /console/{vm_id}?proto=...`, icônes VNC `/console-icon-*.png`) et injecté côté serveur dans le HTML de `/console/{vm_id}` (évite toute collision avec la WebApp IronDock `/` ; ne personnalise le nom qu'avec un cookie `HttpOnly` valide). |
 | `GET` | `/vms/{vm_id}/snapshots` | `viewer+` | Liste les snapshots libvirt de la VM (nom, description, date, état, parent, indicateur `is_current`). |
 | `POST` | `/vms/{vm_id}/snapshots` | `operator+` | Crée un snapshot (`name` validé par regex `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`, `description` échappée XML, `disk_only`). |
 | `POST` | `/vms/{vm_id}/snapshots/{snap_name}/revert` | `operator+` | Restaure la VM à l'état du snapshot spécifié (`VIR_DOMAIN_SNAPSHOT_REVERT_FORCE`). |
