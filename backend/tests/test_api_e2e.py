@@ -609,3 +609,37 @@ def test_ui_settings_modules_order_themes_shapes_and_security(client: TestClient
     )
     assert shadow_resp.status_code == 200
     assert shadow_resp.json()["custom_themes"] == []
+
+
+def test_per_vm_console_pwa_manifest_and_anti_leak(client):
+    """Per-VM WebApp manifest works for standalone VNC/SPICE consoles without leaking VM names unauthenticated."""
+    admin_headers = _auth_headers(client, "admin", "admin123!")
+    vms = client.get("/api/v1/vms", headers=admin_headers).json()["items"]
+    assert len(vms) > 0
+    vm = vms[0]
+
+    # 1. Invalid VM ID (path traversal / injection chars) rejected with 400
+    bad = client.get("/api/v1/vms/..%2Fetc%2Fpasswd/manifest.webmanifest")
+    assert bad.status_code in (400, 404)
+    bad2 = client.get("/api/v1/vms/bad$id;rm/manifest.webmanifest")
+    assert bad2.status_code == 400
+
+    # 2. Unauthenticated request returns valid generic PWA manifest without leaking internal VM name
+    anon_client = TestClient(client.app)
+    pub = anon_client.get(f"/api/v1/vms/{vm['id']}/manifest.webmanifest?proto=spice")
+    assert pub.status_code == 200
+    assert "application/manifest+json" in pub.headers["content-type"]
+    pub_data = pub.json()
+    assert pub_data["start_url"] == f"/console/{vm['id']}?proto=spice"
+    assert pub_data["display"] == "standalone"
+    assert pub_data["name"] == "IronDock VM Console"
+    assert vm["name"] not in pub_data["name"]
+
+    # 3. Authenticated cookie request personalizes the manifest with the VM name
+    login_resp = anon_client.post("/api/v1/auth/login", json={"username": "admin", "password": "admin123!"})
+    assert login_resp.status_code == 200
+    authed = anon_client.get(f"/api/v1/vms/{vm['id']}/manifest.webmanifest?proto=vnc")
+    assert authed.status_code == 200
+    authed_data = authed.json()
+    assert vm["name"] in authed_data["name"]
+    assert authed_data["start_url"] == f"/console/{vm['id']}?proto=vnc"

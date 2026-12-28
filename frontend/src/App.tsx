@@ -18,10 +18,11 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import { api } from "./api/client";
 import { ContainerLogsDrawer } from "./components/ContainerLogsDrawer";
 import { GlobalSearchModal } from "./components/GlobalSearchModal";
 import { ThemeBackdrop, ThemeEmblem } from "./components/ThemeBackdropAndEmblem";
-import { VmConsoleDrawer } from "./components/VmConsoleDrawer";
+import { VmConsoleDrawer, type ConsoleTab } from "./components/VmConsoleDrawer";
 import { VmSnapshotsDrawer } from "./components/VmSnapshotsDrawer";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { RealtimeProvider, useRealtime } from "./context/RealtimeContext";
@@ -40,6 +41,17 @@ type NavTab = "dashboard" | "vms" | "containers" | "storage" | "settings";
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
+function parseStandaloneConsoleRoute(): { vmId: string; proto: ConsoleTab | null } | null {
+  if (typeof window === "undefined") return null;
+  const m = window.location.pathname.match(/^\/console\/([^/]+)\/?$/);
+  if (!m) return null;
+  const vmId = decodeURIComponent(m[1]);
+  const protoParam = new URLSearchParams(window.location.search).get("proto");
+  const proto: ConsoleTab | null =
+    protoParam === "vnc" || protoParam === "spice" || protoParam === "serial" ? protoParam : null;
+  return { vmId, proto };
 }
 
 const Shell: React.FC = () => {
@@ -67,8 +79,85 @@ const Shell: React.FC = () => {
   const [activeLogsContainer, setActiveLogsContainer] = useState<ContainerInfo | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
+  // Dedicated standalone per-VM Console WebApp route (/console/<vm_id>?proto=vnc|spice|serial)
+  const [standaloneRoute, setStandaloneRoute] = useState<{ vmId: string; proto: ConsoleTab | null } | null>(() =>
+    parseStandaloneConsoleRoute()
+  );
+  const [standaloneVm, setStandaloneVm] = useState<VmInfo | null>(null);
+  const [standaloneVmError, setStandaloneVmError] = useState<string | null>(null);
+
   const mods = effectiveConfig.modules;
   const storageModuleEnabled = mods.smart || mods.storage_mounts || mods.tmpfs;
+
+  // Listen for browser back/forward navigation on /console/<vm_id>
+  useEffect(() => {
+    const onPopState = () => setStandaloneRoute(parseStandaloneConsoleRoute());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  // Load target VM in standalone console WebApp mode & bind dynamic per-VM PWA manifest + iOS title
+  useEffect(() => {
+    if (!standaloneRoute || !user) {
+      setStandaloneVm(null);
+      setStandaloneVmError(null);
+      return;
+    }
+
+    const fromRealtime = vms?.items.find((v) => v.id === standaloneRoute.vmId || v.name === standaloneRoute.vmId);
+    if (fromRealtime) {
+      setStandaloneVm(fromRealtime);
+      setStandaloneVmError(null);
+    } else {
+      let cancelled = false;
+      api
+        .getVm(standaloneRoute.vmId)
+        .then((vm) => {
+          if (!cancelled) {
+            setStandaloneVm(vm);
+            setStandaloneVmError(null);
+          }
+        })
+        .catch((err: any) => {
+          if (!cancelled) {
+            setStandaloneVmError(err?.message || "Machine virtuelle introuvable.");
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [standaloneRoute, user, vms]);
+
+  useEffect(() => {
+    const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const iosTitleMeta = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+
+    if (standaloneRoute) {
+      const vmTitle = standaloneVm?.name || standaloneRoute.vmId;
+      const proto = standaloneRoute.proto || (standaloneVm?.console.vnc_available ? "vnc" : standaloneVm?.console.spice_available ? "spice" : "serial");
+      document.title = `${vmTitle} — IronDock Console`;
+      if (iosTitleMeta) iosTitleMeta.content = vmTitle;
+      if (manifestLink) {
+        manifestLink.crossOrigin = "use-credentials";
+        manifestLink.href = `/api/v1/vms/${encodeURIComponent(standaloneRoute.vmId)}/manifest.webmanifest?proto=${proto}`;
+      }
+    } else {
+      document.title = "IronDock - Unified Linux Host Control Plane";
+      if (iosTitleMeta) iosTitleMeta.content = "IronDock";
+      if (manifestLink) {
+        manifestLink.removeAttribute("crossorigin");
+        manifestLink.href = "/manifest.webmanifest";
+      }
+    }
+  }, [standaloneRoute, standaloneVm]);
+
+  const exitStandaloneConsole = () => {
+    window.history.pushState({}, "", "/");
+    setStandaloneRoute(null);
+    setStandaloneVm(null);
+    setTab("vms");
+  };
 
   // Redirect back to dashboard if currently viewed module was disabled
   useEffect(() => {
@@ -118,6 +207,47 @@ const Shell: React.FC = () => {
 
   if (!user) {
     return <LoginPage />;
+  }
+
+  // Standalone full-screen VM Console WebApp (/console/<vm_id>?proto=vnc|spice|serial)
+  if (standaloneRoute) {
+    if (standaloneVmError) {
+      return (
+        <div className="flex h-[100dvh] flex-col items-center justify-center bg-[#111418] p-6 text-center text-slate-200 space-y-4">
+          <Monitor className="h-10 w-10 text-amber-400" />
+          <div className="space-y-1">
+            <h1 className="text-base font-bold text-white">Console VM introuvable</h1>
+            <p className="text-xs text-slate-400">{standaloneVmError}</p>
+          </div>
+          <button
+            onClick={exitStandaloneConsole}
+            className="rounded bg-pf-blue px-4 py-2 text-xs font-semibold text-white hover:bg-pf-blue-hover"
+          >
+            Retourner sur IronDock
+          </button>
+        </div>
+      );
+    }
+
+    if (!standaloneVm) {
+      return (
+        <div className="flex h-[100dvh] flex-col items-center justify-center bg-[#111418] text-xs text-slate-300 gap-3">
+          <RefreshCw className="h-6 w-6 animate-spin text-pf-blue-light" />
+          <span>Chargement de la console dédiée...</span>
+        </div>
+      );
+    }
+
+    return (
+      <VmConsoleDrawer
+        vm={standaloneVm}
+        standalone={true}
+        initialProtocol={standaloneRoute.proto}
+        installPrompt={installPrompt}
+        onInstallPwa={handleInstallPwa}
+        onClose={exitStandaloneConsole}
+      />
+    );
   }
 
   const navDefs: Record<
@@ -504,7 +634,12 @@ const Shell: React.FC = () => {
         onOpenContainerLogs={(c) => setActiveLogsContainer(c)}
       />
 
-      <VmConsoleDrawer vm={activeConsoleVm} onClose={() => setActiveConsoleVm(null)} />
+      <VmConsoleDrawer
+        vm={activeConsoleVm}
+        installPrompt={installPrompt}
+        onInstallPwa={handleInstallPwa}
+        onClose={() => setActiveConsoleVm(null)}
+      />
       <VmSnapshotsDrawer vm={activeSnapshotsVm} onClose={() => setActiveSnapshotsVm(null)} />
       <ContainerLogsDrawer container={activeLogsContainer} onClose={() => setActiveLogsContainer(null)} />
     </div>

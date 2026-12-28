@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request
+import re
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 
 from app.core.audit import record_audit_event
 from app.core.security import AuthenticatedUser, AuthStore, extract_client_ip, get_auth_store, require_role
@@ -20,6 +23,58 @@ from app.models.schemas import (
 from app.services.container import ServiceContainer, get_services
 
 router = APIRouter(prefix="/api/v1/vms", tags=["vms"])
+
+_SAFE_VM_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{1,128}$")
+_ALLOWED_PROTOS = {"vnc", "spice", "serial"}
+
+
+@router.get("/{vm_id}/manifest.webmanifest", include_in_schema=False)
+async def vm_console_manifest(
+    vm_id: str,
+    request: Request,
+    proto: str = Query(default="vnc"),
+    store: AuthStore = Depends(get_auth_store),
+    services: ServiceContainer = Depends(get_services),
+) -> JSONResponse:
+    """Dynamic per-VM PWA Web Manifest allowing 1-tap standalone VNC/SPICE console WebApp."""
+    if not _SAFE_VM_ID_RE.match(vm_id):
+        raise HTTPException(status_code=400, detail="Identifiant de VM invalide.")
+    safe_proto = proto.lower() if proto.lower() in _ALLOWED_PROTOS else "vnc"
+
+    # Personalize name ONLY when a valid authenticated session cookie is present (never leak VM names unauthenticated)
+    app_name = "IronDock VM Console"
+    short_name = "VM Console"
+    cookie_token = request.cookies.get(store.settings.cookie_name)
+    if cookie_token:
+        try:
+            store.decode_token(cookie_token)
+            vm = await services.libvirt_service.get_vm(vm_id)
+            clean_name = vm.name.strip()[:40]
+            if clean_name:
+                app_name = f"IronDock — {clean_name} ({safe_proto.upper()})"
+                short_name = clean_name[:18]
+        except Exception:
+            pass
+
+    start_url = f"/console/{vm_id}?proto={safe_proto}"
+    manifest = {
+        "id": f"/console/{vm_id}",
+        "name": app_name,
+        "short_name": short_name,
+        "description": "Console interactive dédiée (VNC / SPICE / Série) pour machine virtuelle IronDock.",
+        "start_url": start_url,
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "any",
+        "background_color": "#111418",
+        "theme_color": "#151515",
+        "icons": [
+            {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+            {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"},
+        ],
+    }
+    return JSONResponse(content=manifest, media_type="application/manifest+json")
 
 
 @router.get("", response_model=VmListResponse)

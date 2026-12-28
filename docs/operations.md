@@ -229,6 +229,11 @@ Avant toute mise en production, valider chaque point ci-dessous :
 4. **Mot de passe VNC / SPICE** : si la VM définit un `passwd` dans libvirt, IronDock affiche automatiquement une invite de déverrouillage dans la console.
 5. Vérifier dans le reverse-proxy Nginx que `proxy_http_version 1.1`, `Upgrade`, `Connection "upgrade"` et `proxy_read_timeout 3600s` sont actifs sur `/ws/`.
 
+### 5.3b. Utilisation de la console VNC / SPICE sur smartphone (iOS / Android) & WebApp dédiée par VM
+1. **Clavier sur iPhone / iPad (iOS Safari / PWA)** : touchez le bouton **Clavier** (en haut ou dans la barre inférieure tactile) pour ouvrir le clavier natif iOS directement sur VNC, SPICE ou Série. La fenêtre s'ajuste automatiquement au-dessus du clavier (`visualViewport`) et la barre inférieure donne accès aux touches `Ctrl` / `Alt` (rémanentes : touchez `Ctrl` puis `c` sur le clavier), `Esc`, `Tab`, `Entrée`, `⌫`, flèches, `Suppr`, `Ctrl+C` et `Ctrl+Alt+Del`.
+2. **Souris tactile & précision** : en mode **Tactile** (par défaut), un appui court fait un clic gauche, un appui long (0,5 s) ou un tap à 2 doigts fait un clic droit et un glisser à 2 doigts fait défiler la molette (y compris sur SPICE). Activez **Pavé** pour piloter le curseur comme un trackpad de PC portable avec boutons `Clic G`, `Clic D`, `2×Clic` et zoom jusqu'à `250%`.
+3. **WebApp dédiée à une VM spécifique** : cliquez sur **WebApp** à côté d'une VM (ou **WebApp VM** dans la console) pour ouvrir `/console/<vm_id>?proto=vnc` (ou `spice`/`serial`) en plein écran dédié. Sur **iOS Safari**, touchez *Partager (↑) → Sur l'écran d'accueil* pour créer une icône WebApp pointant directement sur cette VM ; sur **Android / Chrome**, utilisez le bouton *Installer l'icône VM*.
+
 ### 5.4. La console série reste noire après connexion
 La VM invitée doit exposer un terminal `ttyS0` au noyau Linux :
 ```bash

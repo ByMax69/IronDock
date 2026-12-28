@@ -7,6 +7,7 @@ import {
   Power,
   RotateCw,
   Search,
+  Smartphone,
   Square,
   Terminal,
 } from "lucide-react";
@@ -145,6 +146,18 @@ export const VmsPage: React.FC<VmsPageProps> = ({ onOpenConsole, onOpenSnapshots
                   <Terminal className="h-3.5 w-3.5" />
                   Console
                 </button>
+                {canOperate && vm.status === "UP" && (
+                  <a
+                    href={`/console/${encodeURIComponent(vm.id)}?proto=${
+                      vm.console.vnc_available ? "vnc" : vm.console.spice_available ? "spice" : "serial"
+                    }`}
+                    className="inline-flex items-center gap-1 rounded border border-indigo-400 dark:border-indigo-500 px-2.5 py-1.5 font-medium text-indigo-700 dark:text-indigo-300"
+                    title="Ouvrir cette VM en WebApp dédiée plein écran (installable sur iOS/Android)"
+                  >
+                    <Smartphone className="h-3.5 w-3.5" />
+                    WebApp
+                  </a>
+                )}
                 <button
                   onClick={() => onOpenSnapshots(vm)}
                   className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-600 px-2.5 py-1.5 font-medium text-slate-700 dark:text-slate-200"
@@ -251,21 +264,35 @@ export const VmsPage: React.FC<VmsPageProps> = ({ onOpenConsole, onOpenSnapshots
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-col items-start gap-1">
-                      <button
-                        onClick={() => onOpenConsole(vm)}
-                        disabled={!canOperate || vm.status !== "UP"}
-                        title={
-                          !canOperate
-                            ? "Rôle operator requis"
-                            : vm.status !== "UP"
-                            ? "VM arrêtée"
-                            : "Ouvrir la console intégrée (VNC / SPICE / Série)"
-                        }
-                        className="inline-flex items-center gap-1.5 rounded border border-pf-blue px-2.5 py-1 font-medium text-pf-blue dark:text-pf-blue-light hover:bg-pf-blue hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition"
-                      >
-                        <Terminal className="h-3.5 w-3.5" />
-                        Console
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => onOpenConsole(vm)}
+                          disabled={!canOperate || vm.status !== "UP"}
+                          title={
+                            !canOperate
+                              ? "Rôle operator requis"
+                              : vm.status !== "UP"
+                              ? "VM arrêtée"
+                              : "Ouvrir la console intégrée (VNC / SPICE / Série)"
+                          }
+                          className="inline-flex items-center gap-1.5 rounded border border-pf-blue px-2.5 py-1 font-medium text-pf-blue dark:text-pf-blue-light hover:bg-pf-blue hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition"
+                        >
+                          <Terminal className="h-3.5 w-3.5" />
+                          Console
+                        </button>
+                        {canOperate && vm.status === "UP" && (
+                          <a
+                            href={`/console/${encodeURIComponent(vm.id)}?proto=${
+                              vm.console.vnc_available ? "vnc" : vm.console.spice_available ? "spice" : "serial"
+                            }`}
+                            title="Ouvrir cette VM en WebApp dédiée plein écran (installable sur smartphone)"
+                            className="inline-flex items-center gap-1 rounded border border-indigo-400 dark:border-indigo-500 px-2 py-1 font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white transition"
+                          >
+                            <Smartphone className="h-3.5 w-3.5" />
+                            WebApp
+                          </a>
+                        )}
+                      </div>
                       <div className="flex gap-1 text-[10px] font-mono text-slate-400">
                         {vm.console.vnc_available && <span className="rounded bg-slate-100 dark:bg-slate-800 px-1">VNC</span>}
                         {vm.console.spice_available && <span className="rounded bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-1">SPICE</span>}

@@ -178,6 +178,7 @@ export const api = {
     }),
 
   listVms: () => request<VmListResponse>("/api/v1/vms"),
+  getVm: (vmId: string) => request<VmInfo>(`/api/v1/vms/${encodeURIComponent(vmId)}`),
   getVmConsoleInfo: (vmId: string) =>
     request<VmConsoleInfo>(`/api/v1/vms/${encodeURIComponent(vmId)}/console-info`),
   vmAction: (vmId: string, action: "start" | "shutdown" | "destroy" | "reboot" | "reset") =>

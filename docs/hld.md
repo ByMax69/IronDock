@@ -103,7 +103,7 @@ flowchart TB
   - `SmartHealthGrid` & `StoragePage` : Cartes SMART, **planificateur SMART** (CRUD + historique des exécutions), **gestionnaire de disques RAM `tmpfs`** et surveillance `/etc/fstab` avec **inhibition/réactivation de FS** (onglet *Inhibés*).
   - `ContainersPage` : Bandeau KPI agrégé, **vue Cartes / Tableau**, **badges URLs Traefik cliquables** (`target="_blank" rel="noopener noreferrer"`), tri par état/nom/CPU/RAM et tiroir de logs SSE (`ContainerLogsDrawer`).
   - `useAppUpdate` & `sw.js` : Gestion du cycle de vie PWA (`updateViaCache: "none"`, comparaison de `build_id` via `/api/v1/health`, bannière *Mettre à jour maintenant*, purge des caches et `SKIP_WAITING`).
-  - `VmConsoleDrawer` & `VmSnapshotsDrawer` : Console VM 3 protocoles (**noVNC**, **SPICE HTML5**, **xterm.js**) avec **copier-coller hôte sur VNC, SPICE et Série**, plus gestion complète des **snapshots VM** (créer, restaurer, supprimer).
+  - `VmConsoleDrawer` & `VmSnapshotsDrawer` : Console VM 3 protocoles (**noVNC**, **SPICE HTML5**, **xterm.js**) avec **copier-coller hôte sur VNC, SPICE et Série**, **pont clavier virtuel iOS/Android** (`font-size: 16px`, sentinelle Backspace, `visualViewport`, touches spéciales + `Ctrl`/`Alt` rémanents), **pont tactile SPICE + mode Pavé tactile & zoom** pour VNC/SPICE, **mode WebApp dédiée par VM** (`/console/<vm_id>?proto=...` + manifeste PWA dynamique), plus gestion complète des **snapshots VM** (créer, restaurer, supprimer).
   - `GlobalSearchModal` : Palette de recherche unifiée multi-critères (`Ctrl+K`, incluant les URLs Traefik) avec **actions directes sur conteneurs** (Démarrer, Redémarrer, Arrêter, Logs, ouverture URL Traefik) et ouverture console VM.
 
 ---
