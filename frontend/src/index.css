@@ -82,6 +82,149 @@ html[data-theme="matrix"] .bg-pf-blue {
 }
 
 /* ============================================================================
+ * THEME : APPLE (macOS Cupertino clean light design)
+ * ============================================================================ */
+html[data-theme="apple"] {
+  --pf-blue: 0 113 227;
+  --pf-blue-hover: 0 94 191;
+  --pf-blue-light: 41 151 255;
+  --pf-masthead: 29 29 31;
+  --pf-sidebar: 40 40 43;
+  --pf-sidebar-hover: 58 58 62;
+  --pf-surface: 245 245 247;
+  --pf-surface-dark: 245 245 247;
+  --pf-card: 255 255 255;
+  --pf-card-dark: 255 255 255;
+  --pf-border: 210 210 215;
+  --pf-border-dark: 210 210 215;
+  --pf-success: 40 205 65;
+  --pf-warning: 255 159 10;
+  --pf-danger: 255 59 48;
+  color-scheme: light;
+}
+html[data-theme="apple"] body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  letter-spacing: -0.01em;
+}
+html[data-theme="apple"] .bg-pf-card {
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+html[data-theme="apple"] header.bg-pf-masthead {
+  background-color: rgba(29, 29, 31, 0.92);
+  backdrop-filter: saturate(180%) blur(14px);
+  -webkit-backdrop-filter: saturate(180%) blur(14px);
+}
+
+/* ============================================================================
+ * THEME : DEBIAN LINUX (Official Spiral Red #d70a53 on deep charcoal)
+ * ============================================================================ */
+html[data-theme="debian"] {
+  --pf-blue: 215 10 83;
+  --pf-blue-hover: 168 0 48;
+  --pf-blue-light: 251 113 133;
+  --pf-masthead: 17 12 15;
+  --pf-sidebar: 25 18 23;
+  --pf-sidebar-hover: 45 27 38;
+  --pf-surface: 20 16 19;
+  --pf-surface-dark: 20 16 19;
+  --pf-card: 30 23 28;
+  --pf-card-dark: 30 23 28;
+  --pf-border: 92 29 56;
+  --pf-border-dark: 92 29 56;
+  --pf-success: 34 197 94;
+  --pf-warning: 245 158 11;
+  --pf-danger: 244 63 94;
+  color-scheme: dark;
+}
+html[data-theme="debian"] header.bg-pf-masthead {
+  border-bottom-color: rgba(215, 10, 83, 0.45);
+}
+
+/* ============================================================================
+ * THEME : SUSE LINUX (openSUSE Chameleon Green & SUSE Pine)
+ * ============================================================================ */
+html[data-theme="suse"] {
+  --pf-blue: 48 186 120;
+  --pf-blue-hover: 34 150 96;
+  --pf-blue-light: 115 186 37;
+  --pf-masthead: 7 20 16;
+  --pf-sidebar: 14 33 27;
+  --pf-sidebar-hover: 23 54 44;
+  --pf-surface: 12 27 23;
+  --pf-surface-dark: 12 27 23;
+  --pf-card: 18 38 32;
+  --pf-card-dark: 18 38 32;
+  --pf-border: 31 81 65;
+  --pf-border-dark: 31 81 65;
+  --pf-success: 115 186 37;
+  --pf-warning: 254 124 63;
+  --pf-danger: 239 68 68;
+  color-scheme: dark;
+}
+html[data-theme="suse"] header.bg-pf-masthead {
+  border-bottom-color: rgba(48, 186, 120, 0.45);
+}
+
+/* ============================================================================
+ * THEME : FULLMETAL ALCHEMIST (Amestris Crimson Coat & State Alchemist Gold)
+ * ============================================================================ */
+html[data-theme="fma"] {
+  --pf-blue: 185 28 28;
+  --pf-blue-hover: 153 27 27;
+  --pf-blue-light: 234 179 8;
+  --pf-masthead: 15 11 9;
+  --pf-sidebar: 24 19 15;
+  --pf-sidebar-hover: 44 33 24;
+  --pf-surface: 20 16 13;
+  --pf-surface-dark: 20 16 13;
+  --pf-card: 31 24 19;
+  --pf-card-dark: 31 24 19;
+  --pf-border: 120 53 15;
+  --pf-border-dark: 120 53 15;
+  --pf-success: 217 119 6;
+  --pf-warning: 245 158 11;
+  --pf-danger: 220 38 38;
+  color-scheme: dark;
+}
+html[data-theme="fma"] .bg-pf-card,
+html[data-theme="fma"] .dark\:bg-pf-card-dark {
+  box-shadow: 0 2px 14px rgba(185, 28, 28, 0.12), inset 0 1px 0 rgba(234, 179, 8, 0.14);
+}
+html[data-theme="fma"] header.bg-pf-masthead {
+  border-bottom-color: rgba(234, 179, 8, 0.45);
+}
+
+/* ============================================================================
+ * THEME : DEVIL MAY CRY (Dante Crimson & Vergil Yamato Electric Blue)
+ * ============================================================================ */
+html[data-theme="dmc"] {
+  --pf-blue: 220 38 38;
+  --pf-blue-hover: 185 28 28;
+  --pf-blue-light: 56 189 248;
+  --pf-masthead: 7 5 10;
+  --pf-sidebar: 17 13 23;
+  --pf-sidebar-hover: 34 22 44;
+  --pf-surface: 11 9 14;
+  --pf-surface-dark: 11 9 14;
+  --pf-card: 22 17 28;
+  --pf-card-dark: 22 17 28;
+  --pf-border: 91 26 54;
+  --pf-border-dark: 91 26 54;
+  --pf-success: 56 189 248;
+  --pf-warning: 245 158 11;
+  --pf-danger: 239 68 68;
+  color-scheme: dark;
+}
+html[data-theme="dmc"] .bg-pf-card,
+html[data-theme="dmc"] .dark\:bg-pf-card-dark {
+  box-shadow: 0 0 16px rgba(220, 38, 38, 0.14), inset 0 0 0 1px rgba(56, 189, 248, 0.08);
+}
+html[data-theme="dmc"] header.bg-pf-masthead {
+  border-bottom-color: rgba(220, 38, 38, 0.6);
+  box-shadow: 0 2px 16px rgba(220, 38, 38, 0.22);
+}
+
+/* ============================================================================
  * THEME : OCEAN DEEP (Midnight cyan/indigo infrastructure theme)
  * ============================================================================ */
 html[data-theme="ocean"] {

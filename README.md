@@ -19,7 +19,7 @@
 - **Architecture Modulaire, Ordre d'affichage, Thèmes & Formes** :
   - **Modules activables/désactivables** (VMs, Docker, Réseau, Points de montage, SMART, `tmpfs`) — un module désactivé est masqué de l'UI et son polling backend est stoppé.
   - **Ordre personnalisable** (glisser-déposer + boutons ↑/↓) des blocs du Dashboard et des onglets de navigation.
-  - **Système de thèmes extensible** : thème de base **IronDock (OpenShift Clair/Sombre)**, thème **Matrix Terminal** (vert phosphore + pluie numérique `<canvas>` activable), **Ocean Deep**, et **créateur de thèmes personnalisés** (palette hexadécimale validée).
+  - **Système de thèmes extensible** : thème de base **IronDock (OpenShift Clair/Sombre)**, **Matrix Terminal** (vert phosphore + pluie numérique `<canvas>` activable), **Apple (macOS Cupertino)**, **Debian Linux**, **SUSE Linux (Chameleon)**, **Fullmetal Alchemist**, **Devil May Cry**, **Ocean Deep**, et **créateur de thèmes personnalisés** (palette hexadécimale validée).
   - **Styles de formes** : *Rectangle (Base)*, *Arrondi doux*, *Rond / Pill*, *Strict (90°)* et *Verre (Glass)*.
 - **Authentification au choix** : **Comptes locaux** (PBKDF2), **Utilisateurs natifs de l'OS Linux** (`/etc/shadow` `libcrypt` / PAM avec mapping de groupes `sudo`/`docker`/`libvirt` → RBAC) et **Keycloak SSO** (OpenID Connect Authorization Code + PKCE `S256` + vérification cryptographique JWKS).
 - **Sécurité auditée** : JWT `HttpOnly`, protection anti-CSRF (`Origin`/`Referer`), CSP stricte, `Cache-Control: no-store` sur `/api/*`, `FORWARDED_ALLOW_IPS` restreint, zéro appel shell et rapport d'audit complet dans [`docs/security-audit.md`](./docs/security-audit.md).

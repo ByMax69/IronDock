@@ -190,7 +190,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
       .replace(/[^a-z0-9_-]+/g, "-")
       .replace(/^-+|-+$/g, "");
 
-    if (slug.length < 2 || ["default", "matrix", "ocean"].includes(slug)) {
+    if (slug.length < 2 || BUILTIN_THEMES.some((t) => t.id === slug)) {
       setToast({
         type: "err",
         msg: "Identifiant de thème invalide ou réservé (choisissez ex. 'mon-theme').",

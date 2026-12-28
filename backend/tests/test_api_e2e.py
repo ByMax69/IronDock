@@ -571,3 +571,41 @@ def test_ui_settings_modules_order_themes_shapes_and_security(client: TestClient
         assert snap["vms"] is None
         assert snap["smart"] is None
         assert all(a["source"] != "smart" for a in snap["alerts"])
+
+    # 6. All newly added built-in themes (apple, debian, suse, fma, dmc) are accepted and cannot be shadowed
+    for theme_id in ("apple", "debian", "suse", "fma", "dmc"):
+        resp = client.put(
+            "/api/v1/ui/settings",
+            json={**updated_payload, "theme_id": theme_id},
+            headers=admin_headers,
+        )
+        assert resp.status_code == 200
+        assert resp.json()["theme_id"] == theme_id
+
+    # Attempt to shadow a built-in theme ID ("debian") with a custom theme must be stripped by sanitizer
+    shadow_resp = client.put(
+        "/api/v1/ui/settings",
+        json={
+            **updated_payload,
+            "theme_id": "debian",
+            "custom_themes": [
+                {
+                    "id": "debian",
+                    "name": "Fake Debian",
+                    "base_mode": "dark",
+                    "primary": "#112233",
+                    "accent": "#445566",
+                    "surface": "#000000",
+                    "card": "#111111",
+                    "masthead": "#000000",
+                    "sidebar": "#111111",
+                    "border": "#222222",
+                    "monospace": False,
+                    "matrix_rain": False,
+                }
+            ],
+        },
+        headers=admin_headers,
+    )
+    assert shadow_resp.status_code == 200
+    assert shadow_resp.json()["custom_themes"] == []

@@ -1,7 +1,7 @@
 import type { CustomThemeDefinition, DashboardSectionId, NavSectionId, ShapeStyle, UiSettings } from "../types";
 
 export interface BuiltinThemeMeta {
-  id: "default" | "matrix" | "ocean";
+  id: "default" | "matrix" | "ocean" | "apple" | "debian" | "suse" | "fma" | "dmc";
   name: string;
   description: string;
   forcedMode?: "dark" | "light";
@@ -40,6 +40,71 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
       primary: "#00b84c",
       accent: "#00ff41",
       border: "#166534",
+    },
+  },
+  {
+    id: "apple",
+    name: "Apple (macOS Cupertino)",
+    description: "Design minimaliste clair inspiré macOS / SF Pro, bleu système #0071e3, surfaces blanches épurées et ombres douces.",
+    forcedMode: "light",
+    preview: {
+      bg: "#f5f5f7",
+      card: "#ffffff",
+      primary: "#0071e3",
+      accent: "#2997ff",
+      border: "#d2d2d7",
+    },
+  },
+  {
+    id: "debian",
+    name: "Debian Linux",
+    description: "Hommage à la distribution universelle : rouge spirale #d70a53 sur fond sombre sobre et lisible.",
+    forcedMode: "dark",
+    preview: {
+      bg: "#141013",
+      card: "#1e171c",
+      primary: "#d70a53",
+      accent: "#fb7185",
+      border: "#5c1d38",
+    },
+  },
+  {
+    id: "suse",
+    name: "SUSE Linux (Chameleon)",
+    description: "Vert caméléon officiel openSUSE / SUSE Pine (#30ba78 & #73ba25) sur fond forêt sombre.",
+    forcedMode: "dark",
+    preview: {
+      bg: "#0c1b17",
+      card: "#122620",
+      primary: "#30ba78",
+      accent: "#73ba25",
+      border: "#1f5141",
+    },
+  },
+  {
+    id: "fma",
+    name: "Fullmetal Alchemist",
+    description: "Alchimiste d'État d'Amestris : rouge carmin du manteau d'Edward et or alchimique sur obsidienne sombre.",
+    forcedMode: "dark",
+    preview: {
+      bg: "#14100d",
+      card: "#1f1813",
+      primary: "#b91c1c",
+      accent: "#eab308",
+      border: "#78350f",
+    },
+  },
+  {
+    id: "dmc",
+    name: "Devil May Cry",
+    description: "Style gothique cramoisi de Dante (#dc2626) et éclats bleu Yamato de Vergil sur noir abyssal.",
+    forcedMode: "dark",
+    preview: {
+      bg: "#0b090e",
+      card: "#16111c",
+      primary: "#dc2626",
+      accent: "#38bdf8",
+      border: "#5b1a36",
     },
   },
   {
