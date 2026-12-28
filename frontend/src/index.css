@@ -204,6 +204,14 @@ html[data-theme="apple"] .bg-pf-blue {
     transform: translate3d(26px, 18px, 0) scale(1.06);
   }
 }
+@keyframes irondockSephirothBreathe {
+  0%, 100% {
+    transform: scale(1.0) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.05) translate3d(-1.2%, -0.8%, 0);
+  }
+}
 .irondock-fma-spin {
   animation: irondockFmaSpin 55s linear infinite;
 }
@@ -215,6 +223,10 @@ html[data-theme="apple"] .bg-pf-blue {
 }
 .irondock-liquid-float-alt {
   animation: irondockLiquidFloat 21s ease-in-out infinite reverse;
+}
+.irondock-sephiroth-breathe {
+  animation: irondockSephirothBreathe 14s ease-in-out infinite;
+  will-change: transform;
 }
 
 /* ============================================================================
@@ -402,6 +414,48 @@ html[data-theme="ff7_sephiroth"] header.bg-pf-masthead {
 html[data-theme="ff7_sephiroth"] aside.bg-pf-sidebar {
   background-color: rgba(22, 10, 8, 0.84) !important;
   backdrop-filter: blur(10px);
+}
+
+/* ============================================================================
+ * THEME : STAR WARS (Lightsaber Plasma Cyan & Captured Force Lightning Violet)
+ * ============================================================================ */
+html[data-theme="star_wars"] {
+  --pf-blue: 14 165 233;
+  --pf-blue-hover: 2 132 199;
+  --pf-blue-light: 192 132 252;
+  --pf-masthead: 4 7 15;
+  --pf-sidebar: 7 11 23;
+  --pf-sidebar-hover: 16 25 48;
+  --pf-surface: 5 8 17;
+  --pf-surface-dark: 5 8 17;
+  --pf-card: 11 18 34;
+  --pf-card-dark: 11 18 34;
+  --pf-border: 46 66 112;
+  --pf-border-dark: 46 66 112;
+  --pf-success: 56 189 248;
+  --pf-warning: 250 204 21;
+  --pf-danger: 244 63 94;
+  color-scheme: dark;
+}
+html[data-theme="star_wars"] .bg-pf-card,
+html[data-theme="star_wars"] .dark\:bg-pf-card-dark {
+  background-color: rgba(10, 16, 32, 0.78) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 22px rgba(14, 165, 233, 0.16), inset 0 1px 0 rgba(192, 132, 252, 0.22);
+}
+html[data-theme="star_wars"] header.bg-pf-masthead {
+  background-color: rgba(4, 7, 15, 0.86) !important;
+  backdrop-filter: blur(10px);
+  border-bottom-color: rgba(56, 189, 248, 0.5);
+  box-shadow: 0 2px 18px rgba(168, 85, 247, 0.22);
+}
+html[data-theme="star_wars"] aside.bg-pf-sidebar {
+  background-color: rgba(7, 11, 23, 0.84) !important;
+  backdrop-filter: blur(10px);
+}
+html[data-theme="star_wars"] .bg-pf-blue {
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
 }
 
 /* ============================================================================

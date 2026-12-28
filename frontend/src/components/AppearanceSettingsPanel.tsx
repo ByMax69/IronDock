@@ -16,10 +16,13 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { ThemeEmblem } from "./ThemeBackdropAndEmblem";
 import { useAuth } from "../context/AuthContext";
 import { useUiConfig } from "../context/UiConfigContext";
+import { hasThemeSound, playThemeConfirmSound } from "../themes/soundEffects";
 import {
   BUILTIN_THEMES,
   DASHBOARD_SECTION_LABELS,
@@ -95,6 +98,8 @@ export const AppearanceSettingsPanel: React.FC = () => {
   const {
     serverConfig,
     effectiveConfig,
+    soundEnabled,
+    setSoundEnabled,
     hasLocalOverrides,
     updateLocalPrefs,
     clearLocalPrefs,
@@ -138,6 +143,13 @@ export const AppearanceSettingsPanel: React.FC = () => {
       shape_style: next.shape_style,
       matrix_rain_enabled: next.matrix_rain_enabled,
     });
+  };
+
+  const selectTheme = (themeId: string) => {
+    applyImmediate({ ...draft, theme_id: themeId });
+    if (soundEnabled && hasThemeSound(themeId)) {
+      playThemeConfirmSound(themeId);
+    }
   };
 
   const handleSaveServer = async () => {
@@ -584,7 +596,8 @@ export const AppearanceSettingsPanel: React.FC = () => {
               <button
                 key={t.id}
                 type="button"
-                onClick={() => applyImmediate({ ...draft, theme_id: t.id })}
+                data-no-theme-sfx={hasThemeSound(t.id) ? "true" : undefined}
+                onClick={() => selectTheme(t.id)}
                 className={`text-left rounded border p-3.5 transition space-y-2 ${
                   active
                     ? "border-pf-blue ring-2 ring-pf-blue/30 bg-pf-blue/5"
@@ -630,7 +643,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
             return (
               <div
                 onClick={() => {
-                  if (!isFf7Active) applyImmediate({ ...draft, theme_id: "ff7_cloud" });
+                  if (!isFf7Active) selectTheme("ff7_cloud");
                 }}
                 className={`cursor-pointer rounded border p-3.5 transition space-y-2.5 flex flex-col justify-between ${
                   isFf7Active
@@ -673,7 +686,8 @@ export const AppearanceSettingsPanel: React.FC = () => {
                   <div className="grid grid-cols-2 gap-1.5" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
-                      onClick={() => applyImmediate({ ...draft, theme_id: "ff7_cloud" })}
+                      data-no-theme-sfx="true"
+                      onClick={() => selectTheme("ff7_cloud")}
                       className={`inline-flex items-center justify-center gap-1.5 rounded border px-2 py-1.5 text-[11px] font-semibold transition ${
                         isCloud
                           ? "border-teal-400 bg-teal-600 text-white shadow-sm"
@@ -685,7 +699,8 @@ export const AppearanceSettingsPanel: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => applyImmediate({ ...draft, theme_id: "ff7_sephiroth" })}
+                      data-no-theme-sfx="true"
+                      onClick={() => selectTheme("ff7_sephiroth")}
                       className={`inline-flex items-center justify-center gap-1.5 rounded border px-2 py-1.5 text-[11px] font-semibold transition ${
                         isSephiroth
                           ? "border-orange-400 bg-orange-600 text-white shadow-sm"
@@ -770,19 +785,50 @@ export const AppearanceSettingsPanel: React.FC = () => {
           })}
         </div>
 
-        {/* Matrix Rain Toggle */}
-        <label className="inline-flex items-center gap-2.5 rounded border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={draft.matrix_rain_enabled}
-            onChange={(e) => applyImmediate({ ...draft, matrix_rain_enabled: e.target.checked })}
-            className="h-4 w-4 accent-pf-blue"
-          />
-          <Sparkles className="h-4 w-4 text-emerald-500 shrink-0" />
-          <span>
-            Activer les <strong>animations d&apos;arrière-plan des thèmes</strong> (pluie Matrix, cercle de transmutation FMA, braises &amp; entailles DMC, particules FF7 Mako/Nibelheim, orbes Apple Liquid Glass)
-          </span>
-        </label>
+        {/* Background Animations & Theme Validation Sound Effects Toggles */}
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-2.5 rounded border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.matrix_rain_enabled}
+              onChange={(e) => applyImmediate({ ...draft, matrix_rain_enabled: e.target.checked })}
+              className="h-4 w-4 accent-pf-blue"
+            />
+            <Sparkles className="h-4 w-4 text-emerald-500 shrink-0" />
+            <span>
+              Activer les <strong>animations d&apos;arrière-plan des thèmes</strong> (Matrix, FMA, DMC, FF7 Sephiroth/Cloud, Star Wars sabre laser &amp; éclairs, Apple Liquid Glass)
+            </span>
+          </label>
+
+          <div className="inline-flex flex-wrap items-center gap-2 rounded border border-sky-500/30 bg-sky-500/5 px-3 py-2 text-xs text-slate-700 dark:text-slate-200">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={soundEnabled}
+                onChange={(e) => setSoundEnabled(e.target.checked)}
+                className="h-4 w-4 accent-pf-blue"
+              />
+              {soundEnabled ? (
+                <Volume2 className="h-4 w-4 text-sky-500 shrink-0" />
+              ) : (
+                <VolumeX className="h-4 w-4 text-slate-400 shrink-0" />
+              )}
+              <span>
+                <strong>Effets sonores de validation</strong> (FF7 &amp; Star Wars)
+              </span>
+            </label>
+            {hasThemeSound(draft.theme_id) && (
+              <button
+                type="button"
+                data-no-theme-sfx="true"
+                onClick={() => playThemeConfirmSound(draft.theme_id)}
+                className="rounded border border-sky-500/50 bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/25"
+              >
+                Tester le son
+              </button>
+            )}
+          </div>
+        </div>
 
         {/* Custom Theme Builder Form (Admin) */}
         {isAdmin && builderOpen && (

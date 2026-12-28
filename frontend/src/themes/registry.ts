@@ -11,7 +11,8 @@ export interface BuiltinThemeMeta {
     | "fma"
     | "dmc"
     | "ff7_cloud"
-    | "ff7_sephiroth";
+    | "ff7_sephiroth"
+    | "star_wars";
   name: string;
   description: string;
   forcedMode?: "dark" | "light";
@@ -120,7 +121,7 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
   {
     id: "ff7_cloud",
     name: "Final Fantasy VII — Cloud",
-    description: "Option Cloud Strife : véritable visuel Midgar & Buster Sword, énergie Mako émeraude/cyan et particules de la Rivière de la Vie.",
+    description: "Option Cloud Strife : visuel Midgar & Buster Sword, particules Mako et son de validation Final Fantasy VII.",
     forcedMode: "dark",
     preview: {
       bg: "#061110",
@@ -133,7 +134,7 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
   {
     id: "ff7_sephiroth",
     name: "Final Fantasy VII — Sephiroth",
-    description: "Option Sephiroth : véritable visuel flammes de Nibelheim & Masamune, braises incandescentes animées et contraste argent/obsidienne.",
+    description: "Option Sephiroth de face animé avec sa Masamune (reflet lame, braises, plumes noires) et son de validation FF7.",
     forcedMode: "dark",
     preview: {
       bg: "#120807",
@@ -141,6 +142,19 @@ export const BUILTIN_THEMES: BuiltinThemeMeta[] = [
       primary: "#ea580c",
       accent: "#fb923c",
       border: "#7c2d12",
+    },
+  },
+  {
+    id: "star_wars",
+    name: "Star Wars (Sabre Laser & Force)",
+    description: "Sabre laser animé capturant des éclairs de Force dans l'espace profond + bruitage sabre laser / Force à chaque validation.",
+    forcedMode: "dark",
+    preview: {
+      bg: "#050811",
+      card: "#0b1222",
+      primary: "#0ea5e9",
+      accent: "#a855f7",
+      border: "#1e3a5f",
     },
   },
   {

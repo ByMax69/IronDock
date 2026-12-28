@@ -27,6 +27,7 @@ BUILTIN_THEME_IDS = {
     "dmc",
     "ff7_cloud",
     "ff7_sephiroth",
+    "star_wars",
 }
 DEFAULT_DASHBOARD_ORDER: list[DashboardSectionId] = ["resources", "network", "mounts", "smart"]
 DEFAULT_NAV_ORDER: list[NavSectionId] = ["dashboard", "vms", "containers", "storage"]

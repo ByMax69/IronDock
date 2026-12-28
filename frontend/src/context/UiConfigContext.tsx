@@ -1,10 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { applyThemeAndShapeToDocument, DEFAULT_UI_SETTINGS } from "../themes/registry";
+import { hasThemeSound, playThemeConfirmSound } from "../themes/soundEffects";
 import type { DashboardSectionId, NavSectionId, ShapeStyle, UiSettings } from "../types";
 import { useAuth } from "./AuthContext";
 
 const LOCAL_PREFS_KEY = "irondock_ui_local_prefs_v1";
+const SOUND_PREF_KEY = "irondock_theme_sound_enabled_v1";
 
 interface LocalUiOverrides {
   dashboard_order?: DashboardSectionId[];
@@ -19,6 +21,8 @@ interface UiConfigContextValue {
   effectiveConfig: UiSettings;
   darkMode: boolean;
   setDarkMode: (dark: boolean) => void;
+  soundEnabled: boolean;
+  setSoundEnabled: (enabled: boolean) => void;
   showMatrixRain: boolean;
   hasLocalOverrides: boolean;
   loading: boolean;
@@ -45,11 +49,24 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [serverConfig, setServerConfig] = useState<UiSettings>(DEFAULT_UI_SETTINGS);
   const [localOverrides, setLocalOverrides] = useState<LocalUiOverrides>(readLocalOverrides);
   const [darkMode, setDarkModeState] = useState<boolean>(() => localStorage.getItem("irondock_theme") === "dark");
+  const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => {
+    const raw = localStorage.getItem(SOUND_PREF_KEY);
+    return raw === null ? true : raw === "true";
+  });
   const [loading, setLoading] = useState(false);
 
   const setDarkMode = useCallback((next: boolean) => {
     setDarkModeState(next);
     localStorage.setItem("irondock_theme", next ? "dark" : "light");
+  }, []);
+
+  const setSoundEnabled = useCallback((next: boolean) => {
+    setSoundEnabledState(next);
+    try {
+      localStorage.setItem(SOUND_PREF_KEY, next ? "true" : "false");
+    } catch {
+      // ignore
+    }
   }, []);
 
   // Load server modular/theme configuration once authenticated
@@ -100,6 +117,52 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setThemeRainEligible(showMatrixRain);
   }, [effectiveConfig.theme_id, effectiveConfig.shape_style, effectiveConfig.custom_themes, darkMode]);
 
+  // Global validation sound listener for FF7 & Star Wars themes
+  const lastSoundAtRef = useRef(0);
+  useEffect(() => {
+    if (!soundEnabled || !hasThemeSound(effectiveConfig.theme_id)) return;
+
+    const triggerSound = () => {
+      const now = Date.now();
+      if (now - lastSoundAtRef.current < 90) return;
+      lastSoundAtRef.current = now;
+      playThemeConfirmSound(effectiveConfig.theme_id);
+    };
+
+    const onClick = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      const interactive = target.closest(
+        'button:not(:disabled), input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled), input[type="submit"]:not(:disabled), [role="button"]'
+      );
+      if (!interactive) return;
+      // Skip if explicitly marked silent (e.g. sound-preview button triggers its own sound)
+      if (interactive.hasAttribute("data-no-theme-sfx")) return;
+      triggerSound();
+    };
+
+    const onChange = (ev: Event) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      if (target.tagName === "SELECT") {
+        triggerSound();
+      }
+    };
+
+    const onSubmit = () => {
+      triggerSound();
+    };
+
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("change", onChange, true);
+    document.addEventListener("submit", onSubmit, true);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      document.removeEventListener("change", onChange, true);
+      document.removeEventListener("submit", onSubmit, true);
+    };
+  }, [soundEnabled, effectiveConfig.theme_id]);
+
   const updateLocalPrefs = useCallback((patch: LocalUiOverrides) => {
     setLocalOverrides((prev) => {
       const next = { ...prev, ...patch };
@@ -124,7 +187,6 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const saveServerConfig = useCallback(async (next: UiSettings): Promise<UiSettings> => {
     const saved = await api.updateUiSettings(next);
     setServerConfig(saved);
-    // Align local overrides with freshly saved server defaults so admin immediately sees exact server state
     setLocalOverrides({});
     try {
       localStorage.removeItem(LOCAL_PREFS_KEY);
@@ -141,6 +203,8 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         effectiveConfig,
         darkMode,
         setDarkMode,
+        soundEnabled,
+        setSoundEnabled,
         showMatrixRain: themeRainEligible && effectiveConfig.matrix_rain_enabled,
         hasLocalOverrides: Object.keys(localOverrides).length > 0,
         loading,
