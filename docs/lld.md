@@ -174,6 +174,7 @@ Format : `application/json` (UTF-8)
 | `GET` | `/host/summary` | `viewer+` | Snapshot complet hôte (CPU, RAM, disques, compteurs VMs/Docker). |
 | `GET` | `/host/network` | `viewer+` | Débits temps réel, trafic conteneurs `veth*`, box Internet UPnP (`upnp_box`), **SFR Box NB6VAC (`sfr_box`)** et historique live par interface. |
 | `GET` | `/host/network/history` | `viewer+` | Historique bande passante (`?window=live\|1h\|6h\|24h\|48h\|7d&interface=all\|sfr_box\|upnp_box\|<nic>`) + `retention_hours` + synthèse (moyenne, pic, volume transféré). |
+| `GET` | `/host/resources/history` | `viewer+` | Historique **CPU (%) & RAM (% + octets)** (`?window=live\|1h\|6h\|24h\|48h\|7d`), stocké en RAM et flushé sur disque (`/data/resources_history.json`) au même intervalle que la bande passante + synthèse (moyenne/pic CPU & RAM). |
 | `GET` | `/host/telemetry/settings` | `viewer+` | Lit la politique de rétention (`retention_hours`), le mode RAM / fréquence d'écriture disque, la config UPnP et la config **SFR Box NB6VAC** (`sfr_box_password_set` uniquement, jamais le secret). |
 | `PUT` | `/host/telemetry/settings` | `admin` | Met à jour la rétention (1–168h, redimensionne les buffers RAM à chaud), le mode RAM/flush différé, la config UPnP et **SFR Box NB6VAC** (validation anti-SSRF stricte sur IP/URL LAN, écriture `0600`). |
 | `POST` | `/host/telemetry/flush` | `operator+` | Force l'écriture immédiate sur disque (`/data/bandwidth_24h.json`, écriture atomique `.tmp` → `os.replace`) des métriques en RAM. |
@@ -192,7 +193,7 @@ Format : `application/json` (UTF-8)
 | `GET` | `/host/tmpfs` | `viewer+` | Liste les volumes RAM `tmpfs` (gérés + système visibles) et le plafond RAM recommandé. |
 | `POST` | `/host/tmpfs` | `admin` | Monte un nouveau `tmpfs` RAM sous `TMPFS_BASE_DIR` (`name`, `size_mb`, `mode`, `noexec`, `nosuid`, `nodev`). |
 | `DELETE` | `/host/tmpfs/{name}` | `admin` | Démonte proprement un `tmpfs` géré sous `TMPFS_BASE_DIR`. |
-| `GET` | `/ui/settings` | `viewer+` | Lit la configuration modulaire (`modules`, `dashboard_order`, `nav_order`, `theme_id`, `shape_style`, `matrix_rain_enabled`, `theme_store_repo_url`, `theme_store_branch`, `custom_themes`). |
+| `GET` | `/ui/settings` | `viewer+` | Lit la configuration modulaire (`modules`, `dashboard_order`, `nav_order`, `theme_id`, `layout_preset` parmi `classic`/`control_plane`, `shape_style`, `matrix_rain_enabled`, `theme_store_repo_url`, `theme_store_branch`, `custom_themes`). |
 | `PUT` | `/ui/settings` | `admin` | Met à jour et persiste (`/data/ui_settings.json` `0600`) les modules actifs, l'ordre, le thème actif (validation stricte `#RRGGBB` anti-injection CSS, protection du thème de base `default`) et le style de formes. |
 | `GET` | `/ui/themes/store` | `viewer+` | Charge le catalogue `Theme/catalog.json` depuis le dépôt Git configuré (`GitHub`/`GitLab`/URL brute avec garde anti-SSRF) ou le catalogue local embarqué (`?source=auto\|git\|local`). |
 | `PUT` | `/ui/themes/store/config` | `admin` | Enregistre et valide (anti-SSRF) le lien du dépôt Git (`repo_url`) et la branche (`branch`) du Store de thèmes. |

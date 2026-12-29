@@ -256,6 +256,32 @@ class NetworkHistoryResponse(BaseModel):
     summary: NetworkHistorySummary = Field(default_factory=NetworkHistorySummary)
 
 
+class ResourceHistoryPoint(BaseModel):
+    timestamp: str
+    cpu_percent: float = 0.0
+    cpu_peak_percent: float = 0.0
+    ram_percent: float = 0.0
+    ram_peak_percent: float = 0.0
+    ram_used_bytes: int = 0
+    ram_total_bytes: int = 0
+
+
+class ResourceHistorySummary(BaseModel):
+    avg_cpu_percent: float = 0.0
+    peak_cpu_percent: float = 0.0
+    avg_ram_percent: float = 0.0
+    peak_ram_percent: float = 0.0
+    ram_total_bytes: int = 0
+
+
+class ResourceHistoryResponse(BaseModel):
+    window: NetworkHistoryWindow
+    granularity_seconds: int
+    retention_hours: int = 24
+    points: list[ResourceHistoryPoint] = Field(default_factory=list)
+    summary: ResourceHistorySummary = Field(default_factory=ResourceHistorySummary)
+
+
 class TelemetrySettingsResponse(BaseModel):
     retention_hours: int = 24
     ram_only: bool = False
@@ -616,7 +642,8 @@ class HealthResponse(BaseModel):
     connectors: ConnectorHealth
 
 
-# --- Modular UI, Layout Order, Themes, Git Theme Store & Shapes ---
+# --- Modular UI, Layout Order, Organizations, Themes, Git Theme Store & Shapes ---
+LayoutPreset = Literal["classic", "control_plane"]
 ShapeStyle = Literal["rectangle", "rounded", "pill", "sharp", "glass"]
 DashboardSectionId = Literal["resources", "network", "mounts", "smart"]
 NavSectionId = Literal["dashboard", "vms", "containers", "storage"]
@@ -697,6 +724,7 @@ class UiSettings(BaseModel):
         default_factory=lambda: ["dashboard", "vms", "containers", "storage"]
     )
     theme_id: str = Field(default="default", min_length=2, max_length=32, pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
+    layout_preset: LayoutPreset = "classic"
     shape_style: ShapeStyle = "rectangle"
     matrix_rain_enabled: bool = True
     theme_store_repo_url: str = Field(default="https://github.com/ByMax69/IronDock", max_length=256)

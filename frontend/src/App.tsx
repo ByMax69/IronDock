@@ -56,7 +56,7 @@ function parseStandaloneConsoleRoute(): { vmId: string; proto: ConsoleTab | null
 
 const Shell: React.FC = () => {
   const { user, loading, canOperate, logout } = useAuth();
-  const { connected, host, vms, containers } = useRealtime();
+  const { connected, host, vms, containers, alerts } = useRealtime();
   const { effectiveConfig, activeTheme, darkMode, setDarkMode, showMatrixRain } = useUiConfig();
   const {
     updateAvailable,
@@ -495,7 +495,28 @@ const Shell: React.FC = () => {
               })}
             </nav>
 
-            <div className="border-t border-slate-800 p-4 text-[11px] text-slate-400 space-y-1.5">
+            <div className="border-t border-slate-800 p-4 text-[11px] text-slate-400 space-y-2">
+              {(() => {
+                const crit = alerts.filter((a) => a.severity === "critical").length;
+                const warn = alerts.filter((a) => a.severity === "warning").length;
+                const healthPct = Math.max(40, 100 - crit * 20 - warn * 6);
+                return (
+                  <div className="flex items-center justify-between gap-2 rounded bg-slate-800/70 px-2.5 py-1.5">
+                    <span className="text-[11px] font-medium text-slate-300">System Health</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
+                        healthPct >= 90
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : healthPct >= 70
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "bg-red-500/20 text-red-300"
+                      }`}
+                    >
+                      {healthPct}%
+                    </span>
+                  </div>
+                );
+              })()}
               <div className="font-semibold text-slate-300 truncate">{host?.hostname || "Hôte local"}</div>
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate font-mono text-[10px]">
@@ -578,7 +599,13 @@ const Shell: React.FC = () => {
         )}
 
         <main className="flex-1 overflow-y-auto p-3 sm:p-5 pb-20 lg:pb-5">
-          {tab === "dashboard" && <DashboardPage onNavigate={selectTab} />}
+          {tab === "dashboard" && (
+            <DashboardPage
+              onNavigate={selectTab}
+              onOpenVmConsole={(vm) => setActiveConsoleVm(vm)}
+              onOpenContainerLogs={(c) => setActiveLogsContainer(c)}
+            />
+          )}
           {tab === "vms" && mods.vms && (
             <VmsPage
               onOpenConsole={(vm) => setActiveConsoleVm(vm)}

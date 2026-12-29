@@ -33,6 +33,7 @@ import {
   DASHBOARD_SECTION_LABELS,
   DEFAULT_UI_SETTINGS,
   isValidHexColor,
+  LAYOUT_PRESETS,
   NAV_SECTION_LABELS,
   SHAPE_STYLES,
 } from "../themes/registry";
@@ -40,6 +41,7 @@ import { hasThemeSound, playThemeConfirmSound } from "../themes/soundEffects";
 import type {
   CustomThemeDefinition,
   DashboardSectionId,
+  LayoutPreset,
   ModulesConfig,
   NavSectionId,
   ShapeStyle,
@@ -193,6 +195,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
       dashboard_order: next.dashboard_order,
       nav_order: next.nav_order,
       theme_id: next.theme_id,
+      layout_preset: next.layout_preset,
       shape_style: next.shape_style,
       matrix_rain_enabled: next.matrix_rain_enabled,
     });
@@ -426,6 +429,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
     JSON.stringify(draft.dashboard_order) !== JSON.stringify(serverConfig.dashboard_order) ||
     JSON.stringify(draft.nav_order) !== JSON.stringify(serverConfig.nav_order) ||
     draft.theme_id !== serverConfig.theme_id ||
+    draft.layout_preset !== serverConfig.layout_preset ||
     draft.shape_style !== serverConfig.shape_style ||
     draft.matrix_rain_enabled !== serverConfig.matrix_rain_enabled;
 
@@ -501,6 +505,93 @@ export const AppearanceSettingsPanel: React.FC = () => {
           Vos préférences d&apos;ordre, de thème et de formes sont appliquées et mémorisées sur cet appareil.
         </div>
       )}
+
+      {/* ================================================================
+          0. ORGANISATION DE L'INTERFACE (CLASSIQUE vs CONTROL PLANE)
+         ================================================================ */}
+      <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-2.5">
+          <div className="flex items-center gap-2">
+            <LayoutGrid className="h-4 w-4 text-pf-blue dark:text-pf-blue-light" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              Organisation de l&apos;interface (Disposition du Dashboard)
+            </h2>
+          </div>
+          <span className="text-[11px] text-slate-500">
+            Indépendant du thème : combinez n&apos;importe quelle organisation avec n&apos;importe quel thème et style de formes.
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          {LAYOUT_PRESETS.map((preset) => {
+            const active = draft.layout_preset === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => applyImmediate({ ...draft, layout_preset: preset.id as LayoutPreset })}
+                className={`text-left rounded border p-3.5 transition space-y-2.5 ${
+                  active
+                    ? "border-pf-blue ring-2 ring-pf-blue/30 bg-pf-blue/5"
+                    : "border-pf-border dark:border-pf-border-dark hover:border-pf-blue"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-slate-900 dark:text-white">{preset.name}</div>
+                    <div className="text-[11px] font-medium text-pf-blue dark:text-pf-blue-light">
+                      {preset.subtitle}
+                    </div>
+                  </div>
+                  {active && (
+                    <span className="rounded-full bg-pf-blue px-2.5 py-0.5 text-[10px] font-bold text-white shrink-0">
+                      Actif
+                    </span>
+                  )}
+                </div>
+
+                {/* Miniature wireframe preview */}
+                {preset.id === "classic" ? (
+                  <div className="rounded border border-slate-300/60 dark:border-slate-700 bg-slate-900/5 dark:bg-slate-950/60 p-2 space-y-1.5">
+                    <div className="grid grid-cols-4 gap-1.5">
+                      <div className="h-5 rounded bg-pf-blue/25" />
+                      <div className="h-5 rounded bg-pf-blue/25" />
+                      <div className="h-5 rounded bg-emerald-500/25" />
+                      <div className="h-5 rounded bg-sky-500/25" />
+                    </div>
+                    <div className="h-7 rounded bg-sky-500/15 border border-sky-500/30" />
+                    <div className="h-6 rounded bg-emerald-500/15 border border-emerald-500/30" />
+                  </div>
+                ) : (
+                  <div className="rounded border border-slate-300/60 dark:border-slate-700 bg-slate-900/5 dark:bg-slate-950/60 p-2 space-y-1.5">
+                    <div className="grid grid-cols-5 gap-1">
+                      <div className="h-4 rounded bg-emerald-500/25" />
+                      <div className="h-4 rounded bg-violet-500/25" />
+                      <div className="h-4 rounded bg-sky-500/25" />
+                      <div className="h-4 rounded bg-indigo-500/25" />
+                      <div className="h-4 rounded bg-teal-500/25" />
+                    </div>
+                    <div className="grid grid-cols-12 gap-1.5">
+                      <div className="col-span-7 h-7 rounded bg-gradient-to-r from-sky-500/25 to-violet-500/25 border border-sky-500/30" />
+                      <div className="col-span-5 h-7 rounded bg-slate-500/20 flex items-center justify-around px-1">
+                        <span className="h-4 w-4 rounded-full border-2 border-sky-400" />
+                        <span className="h-4 w-4 rounded-full border-2 border-violet-400" />
+                        <span className="h-4 w-4 rounded-full border-2 border-emerald-400" />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-12 gap-1.5">
+                      <div className="col-span-9 h-6 rounded bg-slate-500/20" />
+                      <div className="col-span-3 h-6 rounded bg-amber-500/20" />
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{preset.description}</p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* ================================================================
           1. MODULES ACTIVABLES / DÉSACTIVABLES

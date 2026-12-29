@@ -78,6 +78,7 @@ def sanitize_ui_settings(candidate: UiSettings) -> UiSettings:
         dashboard_order=dash_order,
         nav_order=nav_order,
         theme_id=theme_id,
+        layout_preset=candidate.layout_preset,
         shape_style=candidate.shape_style,
         matrix_rain_enabled=candidate.matrix_rain_enabled,
         theme_store_repo_url=_sanitize_repo_url(candidate.theme_store_repo_url),

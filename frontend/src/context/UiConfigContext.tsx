@@ -2,7 +2,14 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { api } from "../api/client";
 import { applyThemeAndShapeToDocument, DEFAULT_UI_SETTINGS } from "../themes/registry";
 import { hasThemeSound, playThemeConfirmSound } from "../themes/soundEffects";
-import type { CustomThemeDefinition, DashboardSectionId, NavSectionId, ShapeStyle, UiSettings } from "../types";
+import type {
+  CustomThemeDefinition,
+  DashboardSectionId,
+  LayoutPreset,
+  NavSectionId,
+  ShapeStyle,
+  UiSettings,
+} from "../types";
 import { useAuth } from "./AuthContext";
 
 const LOCAL_PREFS_KEY = "irondock_ui_local_prefs_v1";
@@ -12,6 +19,7 @@ interface LocalUiOverrides {
   dashboard_order?: DashboardSectionId[];
   nav_order?: NavSectionId[];
   theme_id?: string;
+  layout_preset?: LayoutPreset;
   shape_style?: ShapeStyle;
   matrix_rain_enabled?: boolean;
 }
@@ -107,6 +115,7 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       dashboard_order: localOverrides.dashboard_order ?? serverConfig.dashboard_order,
       nav_order: localOverrides.nav_order ?? serverConfig.nav_order,
       theme_id: validThemeId,
+      layout_preset: localOverrides.layout_preset ?? serverConfig.layout_preset ?? "classic",
       shape_style: localOverrides.shape_style ?? serverConfig.shape_style,
       matrix_rain_enabled:
         localOverrides.matrix_rain_enabled !== undefined

@@ -11,26 +11,44 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { api } from "../api/client";
+import { ControlPlaneDashboard } from "../components/ControlPlaneDashboard";
 import { GaugeRing } from "../components/GaugeRing";
 import { NetworkChart } from "../components/NetworkChart";
+import { ResourceHistoryChart } from "../components/ResourceHistoryChart";
 import { SmartDiskCard } from "../components/SmartDiskCard";
 import { useAuth } from "../context/AuthContext";
 import { useRealtime } from "../context/RealtimeContext";
 import { useUiConfig } from "../context/UiConfigContext";
-import type { DashboardSectionId } from "../types";
+import type { ContainerInfo, DashboardSectionId, VmInfo } from "../types";
 import { formatBytes, formatUptime } from "../utils/format";
 
 interface DashboardPageProps {
   onNavigate: (tab: "dashboard" | "vms" | "containers" | "storage" | "settings") => void;
+  onOpenVmConsole: (vm: VmInfo) => void;
+  onOpenContainerLogs: (container: ContainerInfo) => void;
 }
 
-export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
+export const DashboardPage: React.FC<DashboardPageProps> = ({
+  onNavigate,
+  onOpenVmConsole,
+  onOpenContainerLogs,
+}) => {
   const { host, network, smart, mounts, alerts, triggerRefresh } = useRealtime();
   const { canOperate } = useAuth();
   const { effectiveConfig } = useUiConfig();
   const [refreshingSmart, setRefreshingSmart] = useState(false);
 
   const mods = effectiveConfig.modules;
+
+  if (effectiveConfig.layout_preset === "control_plane") {
+    return (
+      <ControlPlaneDashboard
+        onNavigate={onNavigate}
+        onOpenVmConsole={onOpenVmConsole}
+        onOpenContainerLogs={onOpenContainerLogs}
+      />
+    );
+  }
 
   const handleRefreshSmart = async () => {
     setRefreshingSmart(true);
@@ -61,88 +79,92 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const renderSection = (sectionId: DashboardSectionId) => {
     if (sectionId === "resources") {
       return (
-        <div key="resources" className={`grid ${resourceGridCols} gap-4`}>
-          <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm">
-            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">
-              <Cpu className="h-3.5 w-3.5 text-pf-blue dark:text-pf-blue-light" />
-              Processeur (CPU)
+        <div key="resources" className="space-y-4">
+          <div className={`grid ${resourceGridCols} gap-4`}>
+            <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm">
+              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">
+                <Cpu className="h-3.5 w-3.5 text-pf-blue dark:text-pf-blue-light" />
+                Processeur (CPU)
+              </div>
+              <GaugeRing
+                percent={host.cpu_percent}
+                label={`${host.cpu_cores} cœurs logiques`}
+                sublabel={`Load 1m : ${host.load_avg[0]?.toFixed(2) ?? "—"}`}
+              />
             </div>
-            <GaugeRing
-              percent={host.cpu_percent}
-              label={`${host.cpu_cores} cœurs logiques`}
-              sublabel={`Load 1m : ${host.load_avg[0]?.toFixed(2) ?? "—"}`}
-            />
+
+            <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm">
+              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">
+                <Activity className="h-3.5 w-3.5 text-pf-blue dark:text-pf-blue-light" />
+                Mémoire (RAM)
+              </div>
+              <GaugeRing
+                percent={host.mem_percent}
+                label={`${formatBytes(host.mem_used_bytes)} / ${formatBytes(host.mem_total_bytes)}`}
+                sublabel={`Libre : ${formatBytes(host.mem_available_bytes)}`}
+              />
+            </div>
+
+            {mods.vms && (
+              <button
+                onClick={() => onNavigate("vms")}
+                className="text-left rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm hover:border-pf-blue transition"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  <span className="flex items-center gap-1.5">
+                    <Monitor className="h-3.5 w-3.5 text-pf-blue dark:text-pf-blue-light" />
+                    Machines Virtuelles
+                  </span>
+                  <span className="text-pf-blue dark:text-pf-blue-light">Voir →</span>
+                </div>
+                <div className="mt-4 flex items-baseline gap-2">
+                  <span className="text-3xl font-bold text-slate-900 dark:text-white">
+                    {host.counters.vms_total}
+                  </span>
+                  <span className="text-xs text-slate-500">domaines KVM</span>
+                </div>
+                <div className="mt-3 flex items-center gap-3 text-xs font-semibold">
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    ● {host.counters.vms_up} UP
+                  </span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    ● {host.counters.vms_down} DOWN
+                  </span>
+                </div>
+              </button>
+            )}
+
+            {mods.docker && (
+              <button
+                onClick={() => onNavigate("containers")}
+                className="text-left rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm hover:border-pf-blue transition"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  <span className="flex items-center gap-1.5">
+                    <Box className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                    Conteneurs Docker
+                  </span>
+                  <span className="text-pf-blue dark:text-pf-blue-light">Voir →</span>
+                </div>
+                <div className="mt-4 flex items-baseline gap-2">
+                  <span className="text-3xl font-bold text-slate-900 dark:text-white">
+                    {host.counters.containers_total}
+                  </span>
+                  <span className="text-xs text-slate-500">conteneurs</span>
+                </div>
+                <div className="mt-3 flex items-center gap-3 text-xs font-semibold">
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    ● {host.counters.containers_up} UP
+                  </span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    ● {host.counters.containers_down} DOWN
+                  </span>
+                </div>
+              </button>
+            )}
           </div>
 
-          <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm">
-            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">
-              <Activity className="h-3.5 w-3.5 text-pf-blue dark:text-pf-blue-light" />
-              Mémoire (RAM)
-            </div>
-            <GaugeRing
-              percent={host.mem_percent}
-              label={`${formatBytes(host.mem_used_bytes)} / ${formatBytes(host.mem_total_bytes)}`}
-              sublabel={`Libre : ${formatBytes(host.mem_available_bytes)}`}
-            />
-          </div>
-
-          {mods.vms && (
-            <button
-              onClick={() => onNavigate("vms")}
-              className="text-left rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm hover:border-pf-blue transition"
-            >
-              <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                <span className="flex items-center gap-1.5">
-                  <Monitor className="h-3.5 w-3.5 text-pf-blue dark:text-pf-blue-light" />
-                  Machines Virtuelles
-                </span>
-                <span className="text-pf-blue dark:text-pf-blue-light">Voir →</span>
-              </div>
-              <div className="mt-4 flex items-baseline gap-2">
-                <span className="text-3xl font-bold text-slate-900 dark:text-white">
-                  {host.counters.vms_total}
-                </span>
-                <span className="text-xs text-slate-500">domaines KVM</span>
-              </div>
-              <div className="mt-3 flex items-center gap-3 text-xs font-semibold">
-                <span className="text-emerald-600 dark:text-emerald-400">
-                  ● {host.counters.vms_up} UP
-                </span>
-                <span className="text-slate-500 dark:text-slate-400">
-                  ● {host.counters.vms_down} DOWN
-                </span>
-              </div>
-            </button>
-          )}
-
-          {mods.docker && (
-            <button
-              onClick={() => onNavigate("containers")}
-              className="text-left rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm hover:border-pf-blue transition"
-            >
-              <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                <span className="flex items-center gap-1.5">
-                  <Box className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                  Conteneurs Docker
-                </span>
-                <span className="text-pf-blue dark:text-pf-blue-light">Voir →</span>
-              </div>
-              <div className="mt-4 flex items-baseline gap-2">
-                <span className="text-3xl font-bold text-slate-900 dark:text-white">
-                  {host.counters.containers_total}
-                </span>
-                <span className="text-xs text-slate-500">conteneurs</span>
-              </div>
-              <div className="mt-3 flex items-center gap-3 text-xs font-semibold">
-                <span className="text-emerald-600 dark:text-emerald-400">
-                  ● {host.counters.containers_up} UP
-                </span>
-                <span className="text-slate-500 dark:text-slate-400">
-                  ● {host.counters.containers_down} DOWN
-                </span>
-              </div>
-            </button>
-          )}
+          <ResourceHistoryChart host={host} defaultWindow="24h" compact={true} />
         </div>
       );
     }

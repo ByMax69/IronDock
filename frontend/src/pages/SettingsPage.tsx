@@ -340,10 +340,10 @@ export const SettingsPage: React.FC = () => {
                     </div>
                     <div>
                       <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Rétention réseau &amp; Mode RAM (Anti-usure SSD/Disque)
+                        Rétention Réseau, CPU &amp; RAM — Mode RAM (Anti-usure SSD/Disque)
                       </h2>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Toutes les métriques sont agrégées en RAM et ne sont écrites sur disque qu&apos;à la fréquence choisie (ou jamais en mode RAM pur).
+                        Les historiques bande passante, CPU et RAM sont tous agrégés en RAM et sauvegardés sur disque ensemble au même intervalle (ou jamais en mode RAM pur).
                       </p>
                     </div>
                   </div>

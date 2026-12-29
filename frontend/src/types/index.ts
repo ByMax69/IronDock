@@ -230,6 +230,32 @@ export interface NetworkHistoryResponse {
   summary: NetworkHistorySummary;
 }
 
+export interface ResourceHistoryPoint {
+  timestamp: string;
+  cpu_percent: number;
+  cpu_peak_percent?: number;
+  ram_percent: number;
+  ram_peak_percent?: number;
+  ram_used_bytes: number;
+  ram_total_bytes: number;
+}
+
+export interface ResourceHistorySummary {
+  avg_cpu_percent: number;
+  peak_cpu_percent: number;
+  avg_ram_percent: number;
+  peak_ram_percent: number;
+  ram_total_bytes: number;
+}
+
+export interface ResourceHistoryResponse {
+  window: NetworkWindow;
+  granularity_seconds: number;
+  retention_hours: number;
+  points: ResourceHistoryPoint[];
+  summary: ResourceHistorySummary;
+}
+
 export interface TelemetrySettings {
   retention_hours: number;
   ram_only: boolean;
@@ -524,6 +550,7 @@ export interface TelemetryPayload {
   alerts: HostAlert[];
 }
 
+export type LayoutPreset = "classic" | "control_plane";
 export type ShapeStyle = "rectangle" | "rounded" | "pill" | "sharp" | "glass";
 export type DashboardSectionId = "resources" | "network" | "mounts" | "smart";
 export type NavSectionId = "dashboard" | "vms" | "containers" | "storage";
@@ -597,6 +624,7 @@ export interface UiSettings {
   dashboard_order: DashboardSectionId[];
   nav_order: NavSectionId[];
   theme_id: string;
+  layout_preset: LayoutPreset;
   shape_style: ShapeStyle;
   matrix_rain_enabled: boolean;
   theme_store_repo_url: string;

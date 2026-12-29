@@ -179,8 +179,8 @@ docker buildx build \
 | `SMART_ENABLED` | `true` | Active/désactive la collecte `smartctl`. |
 | `SMART_CACHE_TTL_SECONDS` | `60` | Durée du cache SMART en secondes. |
 | `TELEMETRY_INTERVAL_SECONDS` | `2` | Intervalle de rafraîchissement des métriques temps réel. |
-| `NETWORK_RETENTION_HOURS` | `24` | Durée de rétention de l'historique réseau (`1` à `168` heures). Modifiable à chaud dans l'UI *Paramètres*. |
-| `METRICS_FLUSH_INTERVAL_MINUTES` | `60` | Fréquence d'écriture RAM → disque (`0` = RAM uniquement, `60` = horaire, `1440` = 1 fois/jour). Modifiable dans l'UI. |
+| `NETWORK_RETENTION_HOURS` | `24` | Durée de rétention de l'historique **Réseau, CPU & RAM** (`1` à `168` heures). Modifiable à chaud dans l'UI *Paramètres*. |
+| `METRICS_FLUSH_INTERVAL_MINUTES` | `60` | Fréquence d'écriture RAM → disque pour **bande passante, CPU & RAM** (`0` = RAM uniquement, `60` = horaire, `1440` = 1 fois/jour). Modifiable dans l'UI. |
 | `METRICS_FLUSH_ON_SHUTDOWN` | `true` | Écrit l'historique RAM sur disque à l'arrêt propre (ignoré en mode RAM uniquement). |
 | `UPNP_ENABLED` | `true` | Active la collecte de bande passante WAN de la box Internet via UPnP IGD. |
 | `UPNP_LOCATION_URL` | *(vide)* | URL XML optionnelle du routeur UPnP (si la découverte SSDP automatique ne passe pas). |

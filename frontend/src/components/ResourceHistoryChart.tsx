@@ -1,0 +1,482 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Activity, Clock, Cpu, MemoryStick } from "lucide-react";
+import { api } from "../api/client";
+import type { HostSummary, NetworkWindow, ResourceHistoryPoint, ResourceHistoryResponse } from "../types";
+import { formatBytes } from "../utils/format";
+
+interface ResourceHistoryChartProps {
+  host: HostSummary | null;
+  defaultWindow?: NetworkWindow;
+  compact?: boolean;
+}
+
+const WINDOW_LABELS: { id: NetworkWindow; label: string }[] = [
+  { id: "live", label: "Live" },
+  { id: "1h", label: "1h" },
+  { id: "6h", label: "6h" },
+  { id: "24h", label: "24h" },
+  { id: "48h", label: "48h" },
+  { id: "7d", label: "7j" },
+];
+
+function buildSmoothPath(coords: [number, number][]): string {
+  if (coords.length === 0) return "";
+  if (coords.length === 1) return `M ${coords[0][0].toFixed(1)},${coords[0][1].toFixed(1)}`;
+  let d = `M ${coords[0][0].toFixed(1)},${coords[0][1].toFixed(1)}`;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const [x0, y0] = coords[i];
+    const [x1, y1] = coords[i + 1];
+    const mx = (x0 + x1) / 2;
+    d += ` C ${mx.toFixed(1)},${y0.toFixed(1)} ${mx.toFixed(1)},${y1.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`;
+  }
+  return d;
+}
+
+export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
+  host,
+  defaultWindow = "24h",
+  compact = false,
+}) => {
+  const [windowRange, setWindowRange] = useState<NetworkWindow>(defaultWindow);
+  const [showCpu, setShowCpu] = useState(true);
+  const [showRam, setShowRam] = useState(true);
+  const [historyData, setHistoryData] = useState<ResourceHistoryResponse | null>(null);
+  const [liveBuffer, setLiveBuffer] = useState<ResourceHistoryPoint[]>([]);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  // Append incoming live host telemetry points into local live buffer
+  useEffect(() => {
+    if (!host) return;
+    setLiveBuffer((prev) => {
+      if (prev.length > 0 && prev[prev.length - 1].timestamp === host.collected_at) {
+        return prev;
+      }
+      const next = [
+        ...prev,
+        {
+          timestamp: host.collected_at,
+          cpu_percent: host.cpu_percent,
+          cpu_peak_percent: host.cpu_percent,
+          ram_percent: host.mem_percent,
+          ram_peak_percent: host.mem_percent,
+          ram_used_bytes: host.mem_used_bytes,
+          ram_total_bytes: host.mem_total_bytes,
+        },
+      ];
+      return next.slice(-60);
+    });
+  }, [host?.collected_at]);
+
+  // Fetch backend history (live bootstrap or historical window 1h..7d)
+  useEffect(() => {
+    let cancelled = false;
+    const fetchHistory = async () => {
+      try {
+        const res = await api.getResourcesHistory(windowRange);
+        if (cancelled) return;
+        setHistoryData(res);
+        if (windowRange === "live" && res.points.length > 0) {
+          setLiveBuffer((prev) => (prev.length >= res.points.length ? prev : res.points.slice(-60)));
+        }
+      } catch {
+        // keep last snapshot
+      }
+    };
+    fetchHistory();
+    const timer = window.setInterval(fetchHistory, windowRange === "live" ? 15000 : 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [windowRange]);
+
+  const points: ResourceHistoryPoint[] = useMemo(() => {
+    if (windowRange === "live") {
+      return liveBuffer.length > 0 ? liveBuffer : historyData?.points || [];
+    }
+    return historyData?.points || [];
+  }, [windowRange, liveBuffer, historyData]);
+
+  const summary = useMemo(() => {
+    if (windowRange !== "live" && historyData?.summary) {
+      return historyData.summary;
+    }
+    if (points.length === 0) {
+      return {
+        avg_cpu_percent: host?.cpu_percent ?? 0,
+        peak_cpu_percent: host?.cpu_percent ?? 0,
+        avg_ram_percent: host?.mem_percent ?? 0,
+        peak_ram_percent: host?.mem_percent ?? 0,
+        ram_total_bytes: host?.mem_total_bytes ?? 0,
+      };
+    }
+    const n = points.length;
+    return {
+      avg_cpu_percent: Math.round((points.reduce((a, p) => a + p.cpu_percent, 0) / n) * 10) / 10,
+      peak_cpu_percent: Math.round(Math.max(...points.map((p) => p.cpu_peak_percent ?? p.cpu_percent)) * 10) / 10,
+      avg_ram_percent: Math.round((points.reduce((a, p) => a + p.ram_percent, 0) / n) * 10) / 10,
+      peak_ram_percent: Math.round(Math.max(...points.map((p) => p.ram_peak_percent ?? p.ram_percent)) * 10) / 10,
+      ram_total_bytes: points[points.length - 1]?.ram_total_bytes || host?.mem_total_bytes || 0,
+    };
+  }, [windowRange, historyData, points, host]);
+
+  const width = 680;
+  const height = compact ? 185 : 215;
+  const padL = 36;
+  const padR = 14;
+  const padT = 14;
+  const padB = 26;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const { cpuCoords, ramCoords } = useMemo(() => {
+    if (points.length === 0) return { cpuCoords: [] as [number, number][], ramCoords: [] as [number, number][] };
+    const denom = Math.max(1, points.length - 1);
+    const c: [number, number][] = [];
+    const r: [number, number][] = [];
+    points.forEach((p, idx) => {
+      const x = padL + (idx / denom) * plotW;
+      const yCpu = padT + plotH - (Math.max(0, Math.min(100, p.cpu_percent)) / 100) * plotH;
+      const yRam = padT + plotH - (Math.max(0, Math.min(100, p.ram_percent)) / 100) * plotH;
+      c.push([x, yCpu]);
+      r.push([x, yRam]);
+    });
+    return { cpuCoords: c, ramCoords: r };
+  }, [points, plotW, plotH]);
+
+  const cpuPath = useMemo(() => buildSmoothPath(cpuCoords), [cpuCoords]);
+  const ramPath = useMemo(() => buildSmoothPath(ramCoords), [ramCoords]);
+
+  const cpuArea = useMemo(() => {
+    if (cpuCoords.length < 2) return "";
+    const first = cpuCoords[0];
+    const last = cpuCoords[cpuCoords.length - 1];
+    return `${cpuPath} L ${last[0].toFixed(1)},${(padT + plotH).toFixed(1)} L ${first[0].toFixed(1)},${(
+      padT + plotH
+    ).toFixed(1)} Z`;
+  }, [cpuPath, cpuCoords, plotH]);
+
+  const ramArea = useMemo(() => {
+    if (ramCoords.length < 2) return "";
+    const first = ramCoords[0];
+    const last = ramCoords[ramCoords.length - 1];
+    return `${ramPath} L ${last[0].toFixed(1)},${(padT + plotH).toFixed(1)} L ${first[0].toFixed(1)},${(
+      padT + plotH
+    ).toFixed(1)} Z`;
+  }, [ramPath, ramCoords, plotH]);
+
+  const formatTs = (iso: string) => {
+    try {
+      const d = new Date(iso);
+      if (windowRange === "48h" || windowRange === "7d") {
+        return d.toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+      }
+      return d.toLocaleTimeString("fr-FR", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: windowRange === "live" ? "2-digit" : undefined,
+      });
+    } catch {
+      return iso;
+    }
+  };
+
+  const xTicks = useMemo(() => {
+    if (points.length < 2) return [];
+    const count = 5;
+    const indices: number[] = [];
+    for (let i = 0; i < count; i++) {
+      indices.push(Math.round((i / (count - 1)) * (points.length - 1)));
+    }
+    const denom = Math.max(1, points.length - 1);
+    return Array.from(new Set(indices)).map((idx) => ({
+      x: padL + (idx / denom) * plotW,
+      label: formatTs(points[idx].timestamp),
+    }));
+  }, [points, plotW, windowRange]);
+
+  const activePoint = hoverIdx !== null && points[hoverIdx] ? points[hoverIdx] : null;
+  const activeX =
+    hoverIdx !== null && points.length > 1 ? padL + (hoverIdx / (points.length - 1)) * plotW : null;
+
+  return (
+    <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col gap-3">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Activity className="h-4 w-4 text-sky-400 shrink-0" />
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Performance Hôte — Historique CPU &amp; RAM
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Mémoire tampon RAM ({historyData?.retention_hours ?? 24}h max) • Sauvegarde disque synchronisée
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Series toggle pills */}
+          <div className="inline-flex items-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setShowCpu((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold transition ${
+                showCpu
+                  ? "border-sky-500/60 bg-sky-500/15 text-sky-600 dark:text-sky-300"
+                  : "border-slate-300 dark:border-slate-700 text-slate-400 opacity-60"
+              }`}
+            >
+              <span className="h-2 w-2 rounded-full bg-sky-400" />
+              CPU {host ? `${host.cpu_percent.toFixed(1)}%` : ""}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRam((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold transition ${
+                showRam
+                  ? "border-violet-500/60 bg-violet-500/15 text-violet-600 dark:text-violet-300"
+                  : "border-slate-300 dark:border-slate-700 text-slate-400 opacity-60"
+              }`}
+            >
+              <span className="h-2 w-2 rounded-full bg-violet-400" />
+              RAM {host ? `${host.mem_percent.toFixed(1)}%` : ""}
+            </button>
+          </div>
+
+          {/* Time window switcher */}
+          <div className="inline-flex items-center rounded border border-pf-border dark:border-pf-border-dark bg-slate-100/80 dark:bg-slate-900/70 p-0.5 text-[11px]">
+            {WINDOW_LABELS.map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => setWindowRange(w.id)}
+                className={`rounded px-2 py-0.5 font-semibold transition ${
+                  windowRange === w.id
+                    ? "bg-pf-blue text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                {w.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Interactive SVG Dual-Curve Chart */}
+      <div className="relative w-full">
+        {points.length < 2 ? (
+          <div className="flex h-44 items-center justify-center rounded border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500">
+            Collecte des points CPU &amp; RAM en cours...
+          </div>
+        ) : (
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            className="w-full h-auto overflow-visible select-none"
+            onMouseMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const relX = ((e.clientX - rect.left) / rect.width) * width;
+              const clamped = Math.max(padL, Math.min(width - padR, relX));
+              const idx = Math.round(((clamped - padL) / plotW) * (points.length - 1));
+              setHoverIdx(Math.max(0, Math.min(points.length - 1, idx)));
+            }}
+            onMouseLeave={() => setHoverIdx(null)}
+          >
+            <defs>
+              <linearGradient id="irondockCpuArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.28" />
+                <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.01" />
+              </linearGradient>
+              <linearGradient id="irondockRamArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#a855f7" stopOpacity="0.24" />
+                <stop offset="100%" stopColor="#a855f7" stopOpacity="0.01" />
+              </linearGradient>
+            </defs>
+
+            {/* Horizontal grid lines (0%, 25%, 50%, 75%, 100%) */}
+            {[0, 25, 50, 75, 100].map((pct) => {
+              const y = padT + plotH - (pct / 100) * plotH;
+              return (
+                <g key={pct}>
+                  <line
+                    x1={padL}
+                    x2={width - padR}
+                    y1={y}
+                    y2={y}
+                    stroke="currentColor"
+                    className="text-slate-200 dark:text-slate-800"
+                    strokeDasharray={pct === 0 ? undefined : "3 3"}
+                    strokeWidth="1"
+                  />
+                  <text
+                    x={padL - 6}
+                    y={y + 3}
+                    textAnchor="end"
+                    fontSize="10"
+                    className="fill-slate-400 font-mono"
+                  >
+                    {pct}%
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* X-axis timestamps */}
+            {xTicks.map((t, idx) => (
+              <text
+                key={idx}
+                x={t.x}
+                y={height - 6}
+                textAnchor={idx === 0 ? "start" : idx === xTicks.length - 1 ? "end" : "middle"}
+                fontSize="10"
+                className="fill-slate-400 font-mono"
+              >
+                {t.label}
+              </text>
+            ))}
+
+            {/* RAM Area & Line */}
+            {showRam && (
+              <>
+                <path d={ramArea} fill="url(#irondockRamArea)" />
+                <path
+                  d={ramPath}
+                  fill="none"
+                  stroke="#a855f7"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </>
+            )}
+
+            {/* CPU Area & Line */}
+            {showCpu && (
+              <>
+                <path d={cpuArea} fill="url(#irondockCpuArea)" />
+                <path
+                  d={cpuPath}
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </>
+            )}
+
+            {/* Hover crosshair & dots */}
+            {activePoint && activeX !== null && hoverIdx !== null && (
+              <g>
+                <line
+                  x1={activeX}
+                  x2={activeX}
+                  y1={padT}
+                  y2={padT + plotH}
+                  stroke="#94a3b8"
+                  strokeDasharray="3 3"
+                  strokeWidth="1"
+                />
+                {showCpu && cpuCoords[hoverIdx] && (
+                  <circle
+                    cx={cpuCoords[hoverIdx][0]}
+                    cy={cpuCoords[hoverIdx][1]}
+                    r="4.5"
+                    fill="#38bdf8"
+                    stroke="#0f172a"
+                    strokeWidth="2"
+                  />
+                )}
+                {showRam && ramCoords[hoverIdx] && (
+                  <circle
+                    cx={ramCoords[hoverIdx][0]}
+                    cy={ramCoords[hoverIdx][1]}
+                    r="4.5"
+                    fill="#a855f7"
+                    stroke="#0f172a"
+                    strokeWidth="2"
+                  />
+                )}
+              </g>
+            )}
+          </svg>
+        )}
+
+        {/* Floating Glass Tooltip on Hover */}
+        {activePoint && activeX !== null && (
+          <div
+            className="pointer-events-none absolute top-2 z-10 rounded-lg border border-slate-600/80 bg-slate-900/95 px-3 py-2 text-[11px] text-slate-100 shadow-xl backdrop-blur"
+            style={{
+              left: activeX > width * 0.58 ? undefined : `${Math.min(72, (activeX / width) * 100 + 2)}%`,
+              right: activeX > width * 0.58 ? `${Math.min(72, ((width - activeX) / width) * 100 + 2)}%` : undefined,
+            }}
+          >
+            <div className="mb-1 flex items-center gap-1 font-mono text-[10px] text-slate-400">
+              <Clock className="h-3 w-3" />
+              {formatTs(activePoint.timestamp)}
+            </div>
+            {showCpu && (
+              <div className="flex items-center justify-between gap-4">
+                <span className="flex items-center gap-1.5 text-sky-300 font-semibold">
+                  <span className="h-2 w-2 rounded-full bg-sky-400" />
+                  CPU
+                </span>
+                <span className="font-mono font-bold">
+                  {activePoint.cpu_percent.toFixed(1)}%
+                  {activePoint.cpu_peak_percent && activePoint.cpu_peak_percent > activePoint.cpu_percent + 0.5
+                    ? ` (pic ${activePoint.cpu_peak_percent.toFixed(1)}%)`
+                    : ""}
+                </span>
+              </div>
+            )}
+            {showRam && (
+              <div className="flex items-center justify-between gap-4 mt-0.5">
+                <span className="flex items-center gap-1.5 text-violet-300 font-semibold">
+                  <span className="h-2 w-2 rounded-full bg-violet-400" />
+                  RAM
+                </span>
+                <span className="font-mono font-bold">
+                  {activePoint.ram_percent.toFixed(1)}%
+                  {activePoint.ram_total_bytes > 0
+                    ? ` • ${formatBytes(activePoint.ram_used_bytes, 1)} / ${formatBytes(activePoint.ram_total_bytes, 0)}`
+                    : ""}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Summary Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-t border-slate-200 dark:border-slate-700/80 pt-2.5 text-[11px]">
+        <div className="flex items-center gap-1.5">
+          <Cpu className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+          <span className="text-slate-500">Moy CPU :</span>
+          <span className="font-mono font-semibold text-slate-900 dark:text-white">
+            {summary.avg_cpu_percent.toFixed(1)}%
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="text-slate-500">Pic CPU :</span>
+          <span className="font-mono font-semibold text-sky-500 dark:text-sky-300">
+            {summary.peak_cpu_percent.toFixed(1)}%
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <MemoryStick className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+          <span className="text-slate-500">Moy RAM :</span>
+          <span className="font-mono font-semibold text-slate-900 dark:text-white">
+            {summary.avg_ram_percent.toFixed(1)}%
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="text-slate-500">Pic RAM :</span>
+          <span className="font-mono font-semibold text-violet-500 dark:text-violet-300">
+            {summary.peak_ram_percent.toFixed(1)}%
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -21,6 +21,7 @@ from app.models.schemas import (
     NetworkHistoryWindow,
     NetworkSnapshot,
     ResourceCounters,
+    ResourceHistoryResponse,
     SfrBoxStatus,
     SmartResponse,
     SmartRunRecord,
@@ -112,6 +113,15 @@ async def get_host_network_history(
     services: ServiceContainer = Depends(get_services),
 ) -> NetworkHistoryResponse:
     return await asyncio.to_thread(services.host_service.get_network_history, window, interface)
+
+
+@router.get("/host/resources/history", response_model=ResourceHistoryResponse)
+async def get_host_resources_history(
+    window: NetworkHistoryWindow = Query(default="24h"),
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> ResourceHistoryResponse:
+    return await asyncio.to_thread(services.host_service.get_resource_history, window)
 
 
 @router.get("/host/telemetry/settings", response_model=TelemetrySettingsResponse)

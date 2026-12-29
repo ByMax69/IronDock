@@ -1,4 +1,35 @@
-import type { CustomThemeDefinition, DashboardSectionId, NavSectionId, ShapeStyle, UiSettings } from "../types";
+import type {
+  CustomThemeDefinition,
+  DashboardSectionId,
+  LayoutPreset,
+  NavSectionId,
+  ShapeStyle,
+  UiSettings,
+} from "../types";
+
+export interface LayoutPresetMeta {
+  id: LayoutPreset;
+  name: string;
+  subtitle: string;
+  description: string;
+}
+
+export const LAYOUT_PRESETS: LayoutPresetMeta[] = [
+  {
+    id: "classic",
+    name: "Classique (OpenShift)",
+    subtitle: "Blocs modulaires empilés & réordonnables",
+    description:
+      "L'organisation IronDock d'origine : jauges CPU/RAM, historique CPU/RAM, bande passante, points de montage fstab et cartes SMART réordonnables.",
+  },
+  {
+    id: "control_plane",
+    name: "Control Plane (Vue Unifiée)",
+    subtitle: "5 KPI + Courbe CPU/RAM + Anneaux + Instances en direct",
+    description:
+      "Organisation cockpit haute densité inspirée de votre maquette : bandeau 5 KPI sparklines, courbe duale CPU & RAM, distribution en anneaux, tableau unifié VMs & Conteneurs avec actions rapides et flux d'alertes.",
+  },
+];
 
 export interface BuiltinThemeMeta {
   id: "default";
@@ -84,6 +115,7 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   dashboard_order: ["resources", "network", "mounts", "smart"],
   nav_order: ["dashboard", "vms", "containers", "storage"],
   theme_id: "default",
+  layout_preset: "classic",
   shape_style: "rectangle",
   matrix_rain_enabled: true,
   theme_store_repo_url: "https://github.com/ByMax69/IronDock",

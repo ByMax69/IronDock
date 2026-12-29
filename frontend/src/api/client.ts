@@ -12,6 +12,7 @@ import type {
   NetworkHistoryResponse,
   NetworkSnapshot,
   NetworkWindow,
+  ResourceHistoryResponse,
   SfrBoxStatus,
   SmartResponse,
   SmartRunRecord,
@@ -134,6 +135,8 @@ export const api = {
     request<NetworkHistoryResponse>(
       `/api/v1/host/network/history?window=${encodeURIComponent(window)}&interface=${encodeURIComponent(iface)}`
     ),
+  getResourcesHistory: (window: NetworkWindow) =>
+    request<ResourceHistoryResponse>(`/api/v1/host/resources/history?window=${encodeURIComponent(window)}`),
   getTelemetrySettings: () => request<TelemetrySettings>("/api/v1/host/telemetry/settings"),
   updateTelemetrySettings: (payload: TelemetrySettingsUpdate) =>
     request<TelemetrySettings>("/api/v1/host/telemetry/settings", {

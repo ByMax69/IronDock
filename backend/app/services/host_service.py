@@ -31,6 +31,9 @@ from app.models.schemas import (
     NetworkSample,
     NetworkSnapshot,
     ResourceCounters,
+    ResourceHistoryPoint,
+    ResourceHistoryResponse,
+    ResourceHistorySummary,
     SfrBoxStatus,
     TelemetrySettingsResponse,
     TelemetrySettingsUpdate,
@@ -90,6 +93,40 @@ class _MinuteBucket:
         )
 
 
+@dataclass
+class _ResourceMinuteBucket:
+    minute_epoch: int
+    cpu_sum: float = 0.0
+    cpu_peak: float = 0.0
+    ram_sum: float = 0.0
+    ram_peak: float = 0.0
+    ram_used_sum: float = 0.0
+    ram_total_bytes: int = 0
+    count: int = 0
+
+    def add(self, cpu_pct: float, ram_pct: float, ram_used: int, ram_total: int) -> None:
+        self.cpu_sum += cpu_pct
+        self.cpu_peak = max(self.cpu_peak, cpu_pct)
+        self.ram_sum += ram_pct
+        self.ram_peak = max(self.ram_peak, ram_pct)
+        self.ram_used_sum += float(ram_used)
+        self.ram_total_bytes = ram_total
+        self.count += 1
+
+    def to_point(self) -> ResourceHistoryPoint:
+        denom = max(1, self.count)
+        ts = datetime.fromtimestamp(self.minute_epoch * 60, tz=timezone.utc).isoformat()
+        return ResourceHistoryPoint(
+            timestamp=ts,
+            cpu_percent=round(self.cpu_sum / denom, 1),
+            cpu_peak_percent=round(self.cpu_peak, 1),
+            ram_percent=round(self.ram_sum / denom, 1),
+            ram_peak_percent=round(self.ram_peak, 1),
+            ram_used_bytes=int(self.ram_used_sum / denom),
+            ram_total_bytes=self.ram_total_bytes,
+        )
+
+
 class HostMetricsService:
     """Collects Linux host telemetry with configurable rolling bandwidth history, RAM-only / delayed flush, and UPnP box WAN."""
 
@@ -120,6 +157,7 @@ class HostMetricsService:
 
         self._settings_file = Path(settings.data_dir) / "telemetry_settings.json"
         self._history_file = Path(settings.data_dir) / "bandwidth_24h.json"
+        self._resource_history_file = Path(settings.data_dir) / "resources_history.json"
         self._last_disk_flush_at: str | None = None
         self._dirty: bool = False
         self._last_persist_ts = time.monotonic()
@@ -132,6 +170,11 @@ class HostMetricsService:
             "all": deque(maxlen=self._max_history_minutes)
         }
         self._current_buckets: dict[str, _MinuteBucket] = {}
+
+        # Rolling CPU & RAM history in RAM (shares exact same retention & disk flush interval!)
+        self._resource_live_history: deque[ResourceHistoryPoint] = deque(maxlen=settings.network_history_points)
+        self._resource_history_24h: deque[ResourceHistoryPoint] = deque(maxlen=self._max_history_minutes)
+        self._resource_current_bucket: _ResourceMinuteBucket | None = None
 
         if settings.mock_mode:
             self._seed_mock_24h_history()
@@ -221,7 +264,7 @@ class HostMetricsService:
             logger.debug("Skipping telemetry settings persistence: %s", exc)
 
     def get_telemetry_settings(self) -> TelemetrySettingsResponse:
-        total_points = sum(len(dq) for dq in self._history_24h.values())
+        total_points = sum(len(dq) for dq in self._history_24h.values()) + len(self._resource_history_24h)
         return TelemetrySettingsResponse(
             retention_hours=self.retention_hours,
             ram_only=self.ram_only,
@@ -268,6 +311,7 @@ class HostMetricsService:
             self._max_history_minutes = new_max
             for iface, dq in list(self._history_24h.items()):
                 self._history_24h[iface] = deque(list(dq)[-new_max:], maxlen=new_max)
+            self._resource_history_24h = deque(list(self._resource_history_24h)[-new_max:], maxlen=new_max)
 
         self._save_telemetry_settings()
         return self.get_telemetry_settings()
@@ -342,6 +386,21 @@ class HostMetricsService:
                     tx_peak_bytes_per_sec=round(tot_tx * 1.25, 1),
                 )
             )
+            # Realistic circadian CPU & RAM history curves for demo mode
+            ram_total_mock = 64 * 1024**3
+            cpu_val = max(4.0, min(95.0, round(26.0 + 28.0 * diurnal * (1.2 if burst > 1.0 else 1.0) + random.uniform(-4.5, 5.5), 1)))
+            ram_val = max(18.0, min(92.0, round(46.0 + 12.0 * diurnal + random.uniform(-1.5, 2.0), 1)))
+            self._resource_history_24h.append(
+                ResourceHistoryPoint(
+                    timestamp=ts,
+                    cpu_percent=cpu_val,
+                    cpu_peak_percent=min(100.0, round(cpu_val + random.uniform(2.0, 9.0), 1)),
+                    ram_percent=ram_val,
+                    ram_peak_percent=min(100.0, round(ram_val + random.uniform(0.5, 2.5), 1)),
+                    ram_used_bytes=int(ram_total_mock * (ram_val / 100.0)),
+                    ram_total_bytes=ram_total_mock,
+                )
+            )
 
     def _load_24h_history(self) -> None:
         if not self._history_file.exists():
@@ -367,6 +426,24 @@ class HostMetricsService:
                 self._history_24h[iface] = dq
         except Exception as exc:
             logger.warning("Could not load bandwidth history: %s", exc)
+
+        # Also restore persisted CPU & RAM history (same retention cutoff)
+        if self._resource_history_file.exists():
+            try:
+                cutoff = datetime.now(timezone.utc) - timedelta(hours=self.retention_hours)
+                raw_res = json.loads(self._resource_history_file.read_text(encoding="utf-8"))
+                if isinstance(raw_res, list):
+                    dq_res: deque[ResourceHistoryPoint] = deque(maxlen=self._max_history_minutes)
+                    for item in raw_res:
+                        try:
+                            pt = ResourceHistoryPoint.model_validate(item)
+                            if datetime.fromisoformat(pt.timestamp) >= cutoff:
+                                dq_res.append(pt)
+                        except Exception:
+                            continue
+                    self._resource_history_24h = dq_res
+            except Exception as exc:
+                logger.warning("Could not load CPU/RAM history: %s", exc)
 
     def _persist_24h_history(self, force: bool = False, manual: bool = False) -> bool:
         if not manual:
@@ -399,6 +476,13 @@ class HostMetricsService:
             tmp = self._history_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(payload), encoding="utf-8")
             os.replace(tmp, self._history_file)
+
+            # Flush CPU & RAM history in the exact same disk write cycle (zero extra wakeups)
+            res_payload = [p.model_dump() for p in self._resource_history_24h]
+            res_tmp = self._resource_history_file.with_suffix(".tmp")
+            res_tmp.write_text(json.dumps(res_payload), encoding="utf-8")
+            os.replace(res_tmp, self._resource_history_file)
+
             self._last_disk_flush_at = now_iso
             self._dirty = False
             return True
@@ -421,6 +505,103 @@ class HostMetricsService:
             bucket = _MinuteBucket(minute_epoch=now_min)
             self._current_buckets[iface] = bucket
         bucket.add(rx_bps, tx_bps)
+
+    def _record_resource_sample(
+        self,
+        timestamp_iso: str,
+        cpu_pct: float,
+        ram_pct: float,
+        ram_used: int,
+        ram_total: int,
+    ) -> None:
+        self._resource_live_history.append(
+            ResourceHistoryPoint(
+                timestamp=timestamp_iso,
+                cpu_percent=round(cpu_pct, 1),
+                cpu_peak_percent=round(cpu_pct, 1),
+                ram_percent=round(ram_pct, 1),
+                ram_peak_percent=round(ram_pct, 1),
+                ram_used_bytes=ram_used,
+                ram_total_bytes=ram_total,
+            )
+        )
+        now_min = int(time.time() // 60)
+        bucket = self._resource_current_bucket
+        if bucket is None:
+            bucket = _ResourceMinuteBucket(minute_epoch=now_min)
+            self._resource_current_bucket = bucket
+        elif bucket.minute_epoch != now_min:
+            self._resource_history_24h.append(bucket.to_point())
+            self._dirty = True
+            bucket = _ResourceMinuteBucket(minute_epoch=now_min)
+            self._resource_current_bucket = bucket
+        bucket.add(cpu_pct, ram_pct, ram_used, ram_total)
+
+    def get_resource_history(
+        self,
+        window: NetworkHistoryWindow = "24h",
+    ) -> ResourceHistoryResponse:
+        if window == "live":
+            points = list(self._resource_live_history)
+            granularity = max(1, int(round(self.settings.telemetry_interval_seconds)))
+            return ResourceHistoryResponse(
+                window="live",
+                granularity_seconds=granularity,
+                retention_hours=self.retention_hours,
+                points=points,
+                summary=self._summarize_resource_points(points),
+            )
+
+        minutes_map = {"1h": 60, "6h": 360, "24h": 1440, "48h": 2880, "7d": 10080}
+        downsample_map = {"1h": 1, "6h": 5, "24h": 10, "48h": 20, "7d": 60}
+        target_minutes = minutes_map[window]
+        group_size = downsample_map[window]
+
+        series = list(self._resource_history_24h)
+        if self._resource_current_bucket and self._resource_current_bucket.count > 0:
+            series.append(self._resource_current_bucket.to_point())
+
+        sliced = series[-target_minutes:]
+        if group_size > 1 and len(sliced) > group_size:
+            aggregated: list[ResourceHistoryPoint] = []
+            for idx in range(0, len(sliced), group_size):
+                chunk = sliced[idx : idx + group_size]
+                n = len(chunk)
+                aggregated.append(
+                    ResourceHistoryPoint(
+                        timestamp=chunk[-1].timestamp,
+                        cpu_percent=round(sum(p.cpu_percent for p in chunk) / n, 1),
+                        cpu_peak_percent=round(max(p.cpu_peak_percent or p.cpu_percent for p in chunk), 1),
+                        ram_percent=round(sum(p.ram_percent for p in chunk) / n, 1),
+                        ram_peak_percent=round(max(p.ram_peak_percent or p.ram_percent for p in chunk), 1),
+                        ram_used_bytes=int(sum(p.ram_used_bytes for p in chunk) / n),
+                        ram_total_bytes=chunk[-1].ram_total_bytes,
+                    )
+                )
+            points = aggregated
+        else:
+            points = sliced
+
+        return ResourceHistoryResponse(
+            window=window,
+            granularity_seconds=group_size * 60,
+            retention_hours=self.retention_hours,
+            points=points,
+            summary=self._summarize_resource_points(sliced),
+        )
+
+    @staticmethod
+    def _summarize_resource_points(points: list[ResourceHistoryPoint]) -> ResourceHistorySummary:
+        if not points:
+            return ResourceHistorySummary()
+        n = len(points)
+        return ResourceHistorySummary(
+            avg_cpu_percent=round(sum(p.cpu_percent for p in points) / n, 1),
+            peak_cpu_percent=round(max(p.cpu_peak_percent or p.cpu_percent for p in points), 1),
+            avg_ram_percent=round(sum(p.ram_percent for p in points) / n, 1),
+            peak_ram_percent=round(max(p.ram_peak_percent or p.ram_percent for p in points), 1),
+            ram_total_bytes=points[-1].ram_total_bytes,
+        )
 
     def get_network_history(
         self,
@@ -962,6 +1143,13 @@ class HostMetricsService:
             summary = self.mock_state.get_host_summary()
             if counters is not None:
                 summary.counters = counters
+            self._record_resource_sample(
+                summary.collected_at,
+                summary.cpu_percent,
+                summary.mem_percent,
+                summary.mem_used_bytes,
+                summary.mem_total_bytes,
+            )
             return summary
 
         mem = psutil.virtual_memory()
@@ -996,7 +1184,7 @@ class HostMetricsService:
                 )
             )
 
-        return HostSummary(
+        summary = HostSummary(
             hostname=self._read_hostname(),
             os_name=self._read_os_name(),
             kernel=platform.release(),
@@ -1014,3 +1202,12 @@ class HostMetricsService:
             filesystems=filesystems[:8],
             counters=counters or ResourceCounters(),
         )
+        self._record_resource_sample(
+            summary.collected_at,
+            summary.cpu_percent,
+            summary.mem_percent,
+            summary.mem_used_bytes,
+            summary.mem_total_bytes,
+        )
+        self._persist_24h_history(force=False)
+        return summary

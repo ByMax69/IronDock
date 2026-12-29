@@ -695,6 +695,62 @@ def test_git_theme_store_import_delete_assets_and_ssrf_guard(client):
     assert "star_wars" in remaining_ids
 
 
+def test_layout_preset_organization_and_cpu_ram_history_with_sync_flush(client, tmp_path):
+    """Layout organization (classic/control_plane) and CPU/RAM history share RAM retention & flush policy."""
+    admin_headers = _auth_headers(client, "admin", "admin123!")
+    viewer_headers = _auth_headers(client, "viewer", "viewer123!")
+
+    # 1. Switch organization preset to control_plane and verify validation rejects invalid presets
+    cfg = client.get("/api/v1/ui/settings", headers=viewer_headers).json()
+    assert cfg["layout_preset"] == "classic"
+
+    bad_layout = {**cfg, "layout_preset": "unknown_layout"}
+    assert client.put("/api/v1/ui/settings", json=bad_layout, headers=admin_headers).status_code == 422
+
+    ok_layout = client.put(
+        "/api/v1/ui/settings",
+        json={**cfg, "layout_preset": "control_plane"},
+        headers=admin_headers,
+    )
+    assert ok_layout.status_code == 200
+    assert ok_layout.json()["layout_preset"] == "control_plane"
+
+    # 2. Fetch CPU & RAM history across live, 1h, 24h and 7d windows
+    assert client.get("/api/v1/host/summary", headers=viewer_headers).status_code == 200
+    for win in ("live", "1h", "6h", "24h", "48h", "7d"):
+        resp = client.get(f"/api/v1/host/resources/history?window={win}", headers=viewer_headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["window"] == win
+        assert len(data["points"]) >= 1
+        pt = data["points"][-1]
+        assert 0.0 <= pt["cpu_percent"] <= 100.0
+        assert 0.0 <= pt["ram_percent"] <= 100.0
+        assert data["summary"]["peak_cpu_percent"] >= data["summary"]["avg_cpu_percent"]
+
+    # 3. Verify synchronized RAM-only & delayed disk flush writes both bandwidth & resources history together
+    from app.core.config import Settings
+    from app.services.host_service import HostMetricsService
+
+    svc = HostMetricsService(
+        Settings(
+            mock_mode=False,
+            irondock_env="production",
+            data_dir=str(tmp_path),
+            metrics_flush_interval_minutes=0,  # RAM-only
+        )
+    )
+    svc.collect_host_summary()
+    svc._dirty = True
+    assert svc._persist_24h_history(force=True) is False
+    assert not (tmp_path / "resources_history.json").exists()
+
+    # Manual flush writes both files atomically together
+    svc.flush_history_now()
+    assert (tmp_path / "bandwidth_24h.json").exists()
+    assert (tmp_path / "resources_history.json").exists()
+
+
 def test_per_vm_console_pwa_manifest_and_anti_leak(client):
     """Per-VM WebApp manifest works for standalone VNC/SPICE consoles without leaking VM names unauthenticated."""
     admin_headers = _auth_headers(client, "admin", "admin123!")
