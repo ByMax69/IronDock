@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AlertCircle, KeyRound, Lock, Server, Shield, Terminal, User } from "lucide-react";
+import { AlertCircle, KeyRound, Lock, Shield, Terminal, User } from "lucide-react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import type { AuthMethod, AuthProviders } from "../types";
@@ -62,9 +62,12 @@ export const LoginPage: React.FC = () => {
     <div className="min-h-screen flex items-center justify-center bg-[#151515] px-4 py-8">
       <div className="w-full max-w-md rounded-md border border-slate-700 bg-[#212427] p-6 sm:p-8 shadow-2xl text-slate-100">
         <div className="flex items-center gap-3 mb-6">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-pf-blue text-white">
-            <Server className="h-6 w-6" />
-          </div>
+          <img
+            src="/icon-192.png"
+            alt="IronDock"
+            className="h-11 w-11 shrink-0 rounded-xl object-cover shadow-md"
+            draggable={false}
+          />
           <div>
             <h1 className="text-lg font-bold tracking-tight text-white">
               IronDock - Unified Linux Host Control Plane

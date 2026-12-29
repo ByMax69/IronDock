@@ -11,7 +11,6 @@ import {
   Palette,
   RefreshCw,
   Search,
-  Server,
   Settings,
   Sun,
   Wifi,
@@ -336,9 +335,12 @@ const Shell: React.FC = () => {
                 <ThemeEmblem theme={activeTheme} className="h-6 w-6" />
               </div>
             ) : (
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-pf-blue text-white">
-                <Server className="h-4 w-4" />
-              </div>
+              <img
+                src="/icon-192.png"
+                alt="IronDock"
+                className="h-8 w-8 shrink-0 rounded-lg object-cover shadow-sm"
+                draggable={false}
+              />
             )}
             <div className="leading-tight flex items-center gap-2 min-w-0">
               <span className="text-sm font-bold tracking-tight truncate">IronDock</span>
@@ -544,7 +546,7 @@ const Shell: React.FC = () => {
               <div style={{ paddingTop: "env(safe-area-inset-top)" }}>
                 <div className="flex h-14 items-center justify-between border-b border-slate-800 px-4">
                   <div className="flex items-center gap-2 font-bold text-white text-sm">
-                    <Server className="h-4 w-4 text-pf-blue-light" />
+                    <img src="/icon-192.png" alt="IronDock" className="h-6 w-6 rounded object-cover" draggable={false} />
                     IronDock
                   </div>
                   <button

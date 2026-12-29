@@ -7,7 +7,6 @@ import {
   HardDrive,
   Monitor,
   RefreshCw,
-  Server,
   SlidersHorizontal,
 } from "lucide-react";
 import { api } from "../api/client";
@@ -321,9 +320,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       {/* Host Header Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark px-4 py-3 shadow-sm">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded bg-pf-blue/10 text-pf-blue dark:text-pf-blue-light">
-            <Server className="h-5 w-5" />
-          </div>
+          <img
+            src="/icon-192.png"
+            alt="IronDock"
+            className="h-9 w-9 shrink-0 rounded-lg object-cover shadow-sm"
+            draggable={false}
+          />
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-base font-bold text-slate-900 dark:text-white">

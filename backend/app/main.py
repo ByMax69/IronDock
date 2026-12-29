@@ -188,12 +188,16 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
                 f'<meta name="apple-mobile-web-app-title" content="{html.escape(ios_title, quote=True)}" />',
             )
             patched = patched.replace(
-                '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />',
-                '<link rel="apple-touch-icon" href="/console-apple-touch-icon.png" />',
+                '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />',
+                '<link rel="apple-touch-icon" sizes="180x180" href="/console-apple-touch-icon.png" />',
             )
             patched = patched.replace(
-                '<link rel="icon" type="image/svg+xml" href="/icon.svg" />',
+                '<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />',
                 '<link rel="icon" type="image/svg+xml" href="/console-icon.svg" />',
+            )
+            patched = patched.replace(
+                '<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />',
+                "",
             )
             patched = patched.replace(
                 "<title>IronDock - Unified Linux Host Control Plane</title>",
