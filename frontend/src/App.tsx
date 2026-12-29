@@ -53,6 +53,44 @@ function parseStandaloneConsoleRoute(): { vmId: string; proto: ConsoleTab | null
   return { vmId, proto };
 }
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, ErrorBoundaryState> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, message: error?.message || "Erreur inattendue d'affichage." };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex h-[100dvh] flex-col items-center justify-center bg-[#151515] p-6 text-center text-slate-200 gap-4">
+          <img src="/icon-192.png" alt="IronDock" className="h-12 w-12 rounded-xl" />
+          <div className="space-y-1 max-w-md">
+            <h1 className="text-base font-bold text-white">Une erreur d&apos;affichage est survenue</h1>
+            <p className="text-xs text-slate-400 font-mono break-all">{this.state.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-lg bg-pf-blue px-4 py-2 text-xs font-semibold text-white hover:bg-pf-blue-hover"
+          >
+            Recharger IronDock
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const Shell: React.FC = () => {
   const { user, loading, canOperate, logout } = useAuth();
   const { connected, host, vms, containers, alerts } = useRealtime();
@@ -473,15 +511,24 @@ const Shell: React.FC = () => {
               </div>
               {navItems.map((item) => {
                 const active = tab === item.id;
+                const isControlPlane = effectiveConfig.layout_preset === "control_plane";
                 return (
                   <button
                     key={item.id}
                     onClick={() => selectTab(item.id)}
-                    className={`w-full flex items-center justify-between px-4 py-2.5 text-xs font-medium transition border-l-4 ${
-                      active
-                        ? "border-pf-blue-light bg-[#2b2f33] text-white"
-                        : "border-transparent text-slate-300 hover:bg-pf-sidebar-hover hover:text-white"
-                    }`}
+                    className={
+                      isControlPlane
+                        ? `mx-2 w-[calc(100%-1rem)] flex items-center justify-between rounded-lg px-3 py-2.5 text-xs font-medium transition ${
+                            active
+                              ? "bg-slate-800/90 text-white shadow-sm ring-1 ring-slate-700/80"
+                              : "text-slate-300 hover:bg-pf-sidebar-hover hover:text-white"
+                          }`
+                        : `w-full flex items-center justify-between px-4 py-2.5 text-xs font-medium transition border-l-4 ${
+                            active
+                              ? "border-pf-blue-light bg-[#2b2f33] text-white"
+                              : "border-transparent text-slate-300 hover:bg-pf-sidebar-hover hover:text-white"
+                          }`
+                    }
                   >
                     <span className="flex items-center gap-2.5">
                       {item.icon}
@@ -605,6 +652,7 @@ const Shell: React.FC = () => {
             <DashboardPage
               onNavigate={selectTab}
               onOpenVmConsole={(vm) => setActiveConsoleVm(vm)}
+              onOpenVmSnapshots={(vm) => setActiveSnapshotsVm(vm)}
               onOpenContainerLogs={(c) => setActiveLogsContainer(c)}
             />
           )}
@@ -677,13 +725,15 @@ const Shell: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <AuthProvider>
-      <UiConfigProvider>
-        <RealtimeProvider>
-          <Shell />
-        </RealtimeProvider>
-      </UiConfigProvider>
-    </AuthProvider>
+    <AppErrorBoundary>
+      <AuthProvider>
+        <UiConfigProvider>
+          <RealtimeProvider>
+            <Shell />
+          </RealtimeProvider>
+        </UiConfigProvider>
+      </AuthProvider>
+    </AppErrorBoundary>
   );
 };
 

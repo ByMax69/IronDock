@@ -684,7 +684,7 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
         </div>
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-44 overflow-visible cursor-crosshair"
+          className="w-full h-44 overflow-visible cursor-crosshair select-none touch-pan-y"
           onMouseLeave={() => setHoverIdx(null)}
           onMouseMove={(e) => {
             if (activePointCount < 2) return;
@@ -692,6 +692,20 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
             const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
             setHoverIdx(Math.round(relX * (activePointCount - 1)));
           }}
+          onTouchStart={(e) => {
+            if (activePointCount < 2 || e.touches.length === 0) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = Math.max(0, Math.min(1, (e.touches[0].clientX - rect.left) / rect.width));
+            setHoverIdx(Math.round(relX * (activePointCount - 1)));
+          }}
+          onTouchMove={(e) => {
+            if (activePointCount < 2 || e.touches.length === 0) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = Math.max(0, Math.min(1, (e.touches[0].clientX - rect.left) / rect.width));
+            setHoverIdx(Math.round(relX * (activePointCount - 1)));
+          }}
+          onTouchEnd={() => setHoverIdx(null)}
+          onTouchCancel={() => setHoverIdx(null)}
         >
           <defs>
             <linearGradient id="rxGrad" x1="0" y1="0" x2="0" y2="1">

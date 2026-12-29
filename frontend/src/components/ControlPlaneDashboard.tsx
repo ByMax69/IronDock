@@ -5,6 +5,7 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Box,
+  Camera,
   CheckCircle2,
   Cpu,
   ExternalLink,
@@ -13,6 +14,7 @@ import {
   Monitor,
   Network,
   Play,
+  Plus,
   RefreshCw,
   RotateCw,
   Save,
@@ -34,10 +36,11 @@ import { ResourceHistoryChart } from "./ResourceHistoryChart";
 interface ControlPlaneDashboardProps {
   onNavigate: (tab: "dashboard" | "vms" | "containers" | "storage" | "settings") => void;
   onOpenVmConsole: (vm: VmInfo) => void;
+  onOpenVmSnapshots: (vm: VmInfo) => void;
   onOpenContainerLogs: (container: ContainerInfo) => void;
 }
 
-/** Compact circular SVG ring matching the Control Plane mockup's Host Status & Resource Distribution gauges. */
+/** Crisp circular SVG donut ring matching the Control Plane mockup's Resource Distribution gauges. */
 const MiniDonutRing: React.FC<{ percent: number; color: string; label?: string }> = ({
   percent,
   color,
@@ -56,7 +59,7 @@ const MiniDonutRing: React.FC<{ percent: number; color: string; label?: string }
           r={r}
           fill="none"
           stroke="currentColor"
-          className="text-slate-200 dark:text-slate-800"
+          className="text-slate-200 dark:text-slate-800/90"
           strokeWidth="3.5"
         />
         <circle
@@ -78,22 +81,38 @@ const MiniDonutRing: React.FC<{ percent: number; color: string; label?: string }
   );
 };
 
-/** Small decorative sparkline inside KPI cards */
-const KpiSparkline: React.FC<{ values: number[]; color: string }> = ({ values, color }) => {
-  const pts = values.length >= 2 ? values : [18, 24, 21, 28, 26, 32, 30];
+/** Smooth glowing area sparkline inside KPI cards (matching mockup Containers & CPU cards) */
+const KpiSparkline: React.FC<{ values: number[]; color: string; gradId: string }> = ({
+  values,
+  color,
+  gradId,
+}) => {
+  const pts = values.length >= 2 ? values : [18, 28, 22, 34, 29, 42, 38];
   const max = Math.max(100, ...pts);
-  const w = 74;
-  const h = 24;
-  const d = pts
-    .map((v, i) => {
-      const x = (i / Math.max(1, pts.length - 1)) * w;
-      const y = h - (Math.max(0, Math.min(max, v)) / max) * (h - 4) - 2;
-      return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
+  const w = 78;
+  const h = 26;
+  const coords = pts.map((v, i): [number, number] => [
+    (i / Math.max(1, pts.length - 1)) * w,
+    h - (Math.max(0, Math.min(max, v)) / max) * (h - 4) - 2,
+  ]);
+  let line = `M ${coords[0][0].toFixed(1)},${coords[0][1].toFixed(1)}`;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const [x0, y0] = coords[i];
+    const [x1, y1] = coords[i + 1];
+    const mx = (x0 + x1) / 2;
+    line += ` C ${mx.toFixed(1)},${y0.toFixed(1)} ${mx.toFixed(1)},${y1.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`;
+  }
+  const area = `${line} L ${w},${h} L 0,${h} Z`;
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="h-6 w-[74px] shrink-0 overflow-visible">
-      <path d={d} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-7 w-[78px] shrink-0 overflow-visible">
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.32" />
+          <stop offset="100%" stopColor={color} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={area} fill={`url(#${gradId})`} />
+      <path d={line} fill="none" stroke={color} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 };
@@ -103,6 +122,7 @@ type InstanceFilter = "ALL" | "DOCKER" | "VM" | "UP" | "DOWN";
 export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
   onNavigate,
   onOpenVmConsole,
+  onOpenVmSnapshots,
   onOpenContainerLogs,
 }) => {
   const { host, network, smart, mounts, vms, containers, alerts, triggerRefresh } = useRealtime();
@@ -112,6 +132,7 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
 
   const [perfTab, setPerfTab] = useState<"resources" | "network">("resources");
   const [instanceFilter, setInstanceFilter] = useState<InstanceFilter>("ALL");
+  const [showFilterBar, setShowFilterBar] = useState(false);
   const [instanceQuery, setInstanceQuery] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionToast, setActionToast] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
@@ -119,7 +140,8 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
   const [refreshingSmart, setRefreshingSmart] = useState(false);
   const [flushingRam, setFlushingRam] = useState(false);
 
-  // Feed live CPU sparkline from host + initial 1h points
+  // IMPORTANT: ALL React hooks MUST run unconditionally BEFORE any `if (!host) return ...`
+  // (prevents React Error #310 blank white screen on mobile refresh when host starts as null!)
   useEffect(() => {
     api
       .getResourcesHistory("1h")
@@ -136,18 +158,34 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
     setCpuSpark((prev) => [...prev.slice(-15), host.cpu_percent]);
   }, [host?.collected_at]);
 
-  if (!host) {
-    return (
-      <div className="flex h-64 items-center justify-center text-sm text-slate-500">
-        Chargement du Control Plane...
-      </div>
-    );
-  }
-
   const unifiedInstances = useMemo(() => {
     type Row =
-      | { kind: "DOCKER"; id: string; shortId: string; name: string; status: string; cpu: number | null; ramBytes: number | null; endpoint: string; traefikUrl?: string; raw: ContainerInfo }
-      | { kind: "VM"; id: string; shortId: string; name: string; status: string; cpu: number | null; ramBytes: number | null; endpoint: string; traefikUrl?: undefined; raw: VmInfo };
+      | {
+          kind: "DOCKER";
+          id: string;
+          shortId: string;
+          name: string;
+          status: string;
+          stateDetail: string;
+          cpu: number | null;
+          ramBytes: number | null;
+          endpoint: string;
+          traefikUrl?: string;
+          raw: ContainerInfo;
+        }
+      | {
+          kind: "VM";
+          id: string;
+          shortId: string;
+          name: string;
+          status: string;
+          stateDetail: string;
+          cpu: number | null;
+          ramBytes: number | null;
+          endpoint: string;
+          traefikUrl?: undefined;
+          raw: VmInfo;
+        };
 
     const rows: Row[] = [];
     if (mods.docker && containers?.items) {
@@ -162,6 +200,7 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
           shortId: c.short_id,
           name: c.name,
           status: c.status,
+          stateDetail: c.state_detail || c.raw_state,
           cpu: c.cpu_percent ?? null,
           ramBytes: c.mem_used_bytes ?? null,
           endpoint: portsStr || c.image.split(":")[0],
@@ -178,6 +217,7 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
           shortId: vm.id.slice(0, 8),
           name: vm.name,
           status: vm.status,
+          stateDetail: vm.raw_state,
           cpu: vm.cpu_percent ?? null,
           ramBytes: (vm.memory_used_mb ?? vm.memory_mb) * 1024 * 1024,
           endpoint: vm.ip_addresses[0] || `${vm.vcpus} vCPU`,
@@ -203,6 +243,16 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
         return a.name.localeCompare(b.name);
       });
   }, [mods.docker, mods.vms, containers, vms, instanceFilter, instanceQuery]);
+
+  // Safe loading state AFTER all hooks!
+  if (!host) {
+    return (
+      <div className="flex h-64 flex-col items-center justify-center gap-2 text-xs text-slate-400">
+        <RefreshCw className="h-5 w-5 animate-spin text-pf-blue-light" />
+        <span>Chargement du Dashboard Control Plane...</span>
+      </div>
+    );
+  }
 
   const handleContainerAction = async (c: ContainerInfo, action: "start" | "stop" | "restart") => {
     const key = `c:${c.id}`;
@@ -261,51 +311,78 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
 
   const activeMounts = mounts ? mounts.items.filter((m) => !m.ignored) : [];
   const rootFs = activeMounts.find((m) => m.mountpoint === "/") || host.filesystems[0];
-  const rootStoragePct = rootFs && "percent" in rootFs && rootFs.percent !== null && rootFs.percent !== undefined ? rootFs.percent : 0;
+  const rootStoragePct =
+    rootFs && "percent" in rootFs && rootFs.percent !== null && rootFs.percent !== undefined ? rootFs.percent : 0;
   const swapPct = host.swap_total_bytes > 0 ? Math.round((host.swap_used_bytes / host.swap_total_bytes) * 100) : 0;
 
   const containersHealthyPct =
     host.counters.containers_total > 0
       ? Math.round((host.counters.containers_up / host.counters.containers_total) * 100)
       : 100;
-  const vmsRunningRatio =
-    host.counters.vms_total > 0 ? host.counters.vms_up / host.counters.vms_total : 0;
-
+  const vmsRunningRatio = host.counters.vms_total > 0 ? host.counters.vms_up / host.counters.vms_total : 0;
   const totalNetBps = (network?.total_rx_bytes_per_sec ?? 0) + (network?.total_tx_bytes_per_sec ?? 0);
+
+  // Build mockup-style multi-row Resource Distribution entries (Host + top mounted volumes / SMART disks)
+  const secondaryMountRows = activeMounts
+    .filter((m) => m.mountpoint !== "/" && m.is_mounted && m.total_bytes)
+    .slice(0, 2);
+
+  // Feed for Recent Activity & Alerts (real alerts + live operational status bullets so panel stays rich)
+  const activityFeed: { id: string; dot: string; text: string }[] = [
+    ...alerts.slice(0, 4).map((a) => ({
+      id: a.id,
+      dot: a.severity === "critical" ? "bg-red-500" : a.severity === "warning" ? "bg-amber-400" : "bg-sky-400",
+      text: `${a.title} : ${a.message}`,
+    })),
+  ];
+  if (activityFeed.length < 3) {
+    activityFeed.push({
+      id: "status-host",
+      dot: "bg-emerald-400",
+      text: `Hôte ${host.hostname} actif depuis ${formatUptime(host.uptime_seconds)} (Load ${host.load_avg[0]?.toFixed(2) ?? "—"})`,
+    });
+    if (mods.docker) {
+      activityFeed.push({
+        id: "status-docker",
+        dot: "bg-sky-400",
+        text: `${host.counters.containers_up} / ${host.counters.containers_total} conteneurs Docker en cours d'exécution`,
+      });
+    }
+    if (mods.vms) {
+      activityFeed.push({
+        id: "status-vms",
+        dot: "bg-violet-400",
+        text: `${host.counters.vms_up} / ${host.counters.vms_total} machines virtuelles KVM actives`,
+      });
+    }
+  }
 
   return (
     <div className="space-y-4">
-      {/* Top Control Plane Header */}
+      {/* Top Control Plane Header (matching mockup) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+        <div className="flex flex-wrap items-baseline gap-2.5">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
             Dashboard Overview
-            <span className="rounded-full border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark px-2.5 py-0.5 font-mono text-[11px] font-semibold text-pf-blue dark:text-pf-blue-light">
-              {host.hostname}
-            </span>
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {host.os_name} • Noyau <span className="font-mono">{host.kernel}</span> • Uptime{" "}
-            <span className="font-semibold text-slate-700 dark:text-slate-200">
-              {formatUptime(host.uptime_seconds)}
-            </span>
-          </p>
+          <span className="rounded-lg border border-pf-border dark:border-slate-700/80 bg-pf-card dark:bg-slate-800/70 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-pf-blue dark:text-sky-300">
+            Host: {host.hostname}
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button
-            onClick={() => onNavigate("settings")}
-            className="inline-flex items-center gap-1.5 rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark px-3 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:border-pf-blue transition"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-pf-blue dark:text-pf-blue-light" />
-            Organisation &amp; Thèmes
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate("settings")}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-600/80 bg-pf-card dark:bg-slate-800/80 px-3.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-pf-blue transition shadow-sm"
+        >
+          <Plus className="h-3.5 w-3.5 text-pf-blue dark:text-sky-400" />
+          Organisation &amp; Modules
+        </button>
       </div>
 
       {actionToast && (
         <div
-          className={`flex items-center justify-between gap-2 rounded border px-3 py-2 text-xs font-medium ${
+          className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
             actionToast.type === "ok"
               ? "border-emerald-400/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200"
               : "border-red-400/50 bg-red-500/10 text-red-700 dark:text-red-200"
@@ -319,18 +396,18 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
       )}
 
       {/* ====================================================================
-          ROW 1 : 5-KPI HIGH-DENSITY STRIP (Mockup-inspired)
+          ROW 1 : 5-KPI HIGH-DENSITY STRIP (Faithful to mockup)
          ==================================================================== */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
         {/* 1. Active Containers */}
         <button
           type="button"
           onClick={() => mods.docker && onNavigate("containers")}
-          className="text-left rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-3.5 shadow-sm hover:border-pf-blue transition flex flex-col justify-between gap-2"
+          className="text-left rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm hover:border-emerald-500/60 transition flex flex-col justify-between gap-3"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Active Containers</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded bg-emerald-500/15 text-emerald-500">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-300">Active Containers</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/25 text-emerald-400">
               <Box className="h-4 w-4" />
             </span>
           </div>
@@ -338,17 +415,19 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
             <span className="text-2xl font-bold text-slate-900 dark:text-white">
               {host.counters.containers_up}
             </span>
-            <span className="text-xs text-slate-500">/ {host.counters.containers_total} Running</span>
+            <span className="text-xs text-slate-400">/ {host.counters.containers_total} Running</span>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+            <span className="text-[11px] font-medium text-emerald-500 dark:text-emerald-400">
               ● {containersHealthyPct}% healthy
             </span>
             <KpiSparkline
+              gradId="kpiContainersGrad"
               values={[
-                Math.max(10, containersHealthyPct - 8),
-                Math.max(15, containersHealthyPct - 4),
-                Math.max(12, containersHealthyPct - 6),
+                Math.max(15, containersHealthyPct - 14),
+                Math.max(18, containersHealthyPct - 8),
+                Math.max(20, containersHealthyPct - 11),
+                Math.max(25, containersHealthyPct - 4),
                 containersHealthyPct,
               ]}
               color="#10b981"
@@ -360,49 +439,58 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
         <button
           type="button"
           onClick={() => mods.vms && onNavigate("vms")}
-          className="text-left rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-3.5 shadow-sm hover:border-pf-blue transition flex flex-col justify-between gap-2"
+          className="text-left rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm hover:border-violet-500/60 transition flex flex-col justify-between gap-3"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Virtual Machines</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded bg-violet-500/15 text-violet-400">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-300">Virtual Machines</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-500/15 border border-violet-500/25 text-violet-400">
               <Monitor className="h-4 w-4" />
             </span>
           </div>
           <div className="flex items-baseline gap-1.5">
             <span className="text-2xl font-bold text-slate-900 dark:text-white">{host.counters.vms_up}</span>
-            <span className="text-xs text-slate-500">Running</span>
+            <span className="text-xs text-slate-400">Running</span>
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium text-rose-500 dark:text-rose-400">
               ● {host.counters.vms_down} Stopped
             </span>
-            <svg viewBox="0 0 44 24" className="h-5 w-11 shrink-0">
+            <svg viewBox="0 0 48 26" className="h-6 w-12 shrink-0">
               <path
-                d="M 4 21 A 18 18 0 0 1 40 21"
+                d="M 5 23 A 19 19 0 0 1 43 23"
                 fill="none"
                 stroke="currentColor"
                 className="text-slate-200 dark:text-slate-800"
-                strokeWidth="4"
+                strokeWidth="4.5"
                 strokeLinecap="round"
               />
               <path
-                d="M 4 21 A 18 18 0 0 1 40 21"
+                d="M 5 23 A 19 19 0 0 1 43 23"
                 fill="none"
                 stroke="#a855f7"
-                strokeWidth="4"
+                strokeWidth="4.5"
                 strokeLinecap="round"
-                strokeDasharray="57"
-                strokeDashoffset={57 * (1 - vmsRunningRatio)}
+                strokeDasharray="60"
+                strokeDashoffset={60 * (1 - vmsRunningRatio)}
+              />
+              <line
+                x1="24"
+                y1="23"
+                x2={24 + 13 * Math.cos(Math.PI * (1 - vmsRunningRatio))}
+                y2={23 - 13 * Math.sin(Math.PI * (1 - vmsRunningRatio))}
+                stroke="#e2e8f0"
+                strokeWidth="2"
+                strokeLinecap="round"
               />
             </svg>
           </div>
         </button>
 
         {/* 3. CPU Utilization */}
-        <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-3.5 shadow-sm flex flex-col justify-between gap-2">
+        <div className="rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">CPU Utilization</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded bg-sky-500/15 text-sky-400">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-300">CPU Utilization</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/15 border border-sky-500/25 text-sky-400">
               <Cpu className="h-4 w-4" />
             </span>
           </div>
@@ -410,19 +498,19 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
             <span className="text-2xl font-bold font-mono text-slate-900 dark:text-white">
               {host.cpu_percent.toFixed(1)}%
             </span>
-            <KpiSparkline values={cpuSpark} color="#38bdf8" />
+            <KpiSparkline gradId="kpiCpuGrad" values={cpuSpark} color="#38bdf8" />
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-500">
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>Load {host.load_avg[0]?.toFixed(2) ?? "—"}</span>
-            <span className="font-semibold text-slate-700 dark:text-slate-300">{host.cpu_cores} Cores</span>
+            <span className="font-semibold text-slate-700 dark:text-slate-200">{host.cpu_cores} Cores</span>
           </div>
         </div>
 
         {/* 4. Memory Allocation */}
-        <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-3.5 shadow-sm flex flex-col justify-between gap-2">
+        <div className="rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Memory Allocation</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded bg-indigo-500/15 text-indigo-400">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-300">Memory Allocation</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/15 border border-indigo-500/25 text-indigo-400">
               <MemoryStick className="h-4 w-4" />
             </span>
           </div>
@@ -431,125 +519,136 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
               <span className="text-xl font-bold font-mono text-slate-900 dark:text-white">
                 {formatBytes(host.mem_used_bytes, 1)}
               </span>
-              <span className="text-[11px] text-slate-500"> / {formatBytes(host.mem_total_bytes, 0)}</span>
+              <span className="text-[11px] text-slate-400"> / {formatBytes(host.mem_total_bytes, 0)}</span>
             </div>
             <span className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-300">
               {host.mem_percent.toFixed(1)}%
             </span>
           </div>
-          <div className="space-y-1">
-            <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+          <div className="space-y-1.5">
+            <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-sky-400 to-violet-500 transition-all"
+                className="h-full rounded-full bg-gradient-to-r from-sky-400 via-blue-500 to-violet-500 transition-all"
                 style={{ width: `${Math.min(100, host.mem_percent)}%` }}
               />
             </div>
-            <div className="text-[10px] text-slate-500">Libre : {formatBytes(host.mem_available_bytes, 1)}</div>
+            <div className="text-[10px] text-slate-400">● {formatBytes(host.mem_available_bytes, 1)} libre</div>
           </div>
         </div>
 
         {/* 5. Network Traffic */}
-        <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-3.5 shadow-sm flex flex-col justify-between gap-2">
+        <div className="rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Network Traffic</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded bg-teal-500/15 text-teal-400">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-300">Network Traffic</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-teal-500/15 border border-teal-500/25 text-teal-400">
               <Network className="h-4 w-4" />
             </span>
           </div>
           <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white truncate">
             {formatBitrate(totalNetBps)}
           </div>
-          <div className="flex items-center justify-between gap-1 text-[10px] font-mono">
-            <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 truncate">
-              <ArrowDownRight className="h-3 w-3 shrink-0" />
-              {formatBitrate(network?.total_rx_bytes_per_sec ?? 0)}
-            </span>
-            <span className="inline-flex items-center gap-0.5 text-rose-500 dark:text-rose-400 truncate">
-              <ArrowUpRight className="h-3 w-3 shrink-0" />
-              {formatBitrate(network?.total_tx_bytes_per_sec ?? 0)}
-            </span>
+          <div className="grid grid-cols-2 gap-1 text-[10px]">
+            <div>
+              <div className="text-slate-400">Ingress</div>
+              <div className="inline-flex items-center gap-0.5 font-mono font-semibold text-emerald-500 dark:text-emerald-400">
+                <ArrowUpRight className="h-3 w-3 shrink-0" />
+                {formatBitrate(network?.total_rx_bytes_per_sec ?? 0)}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-400">Egress</div>
+              <div className="inline-flex items-center gap-0.5 font-mono font-semibold text-rose-500 dark:text-rose-400">
+                <ArrowDownRight className="h-3 w-3 shrink-0" />
+                {formatBitrate(network?.total_tx_bytes_per_sec ?? 0)}
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
       {/* ====================================================================
-          ROW 2 : HOST PERFORMANCE (CPU & RAM / NETWORK) + RESOURCE DISTRIBUTION
+          ROW 2 : PERFECTLY ALIGNED 7-COL PERFORMANCE + 5-COL DISTRIBUTION
          ==================================================================== */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        {/* Left 7 cols: Dual-curve CPU & RAM History (with switch to Network Chart) */}
-        <div className="xl:col-span-7 space-y-2">
-          {mods.network && (
-            <div className="flex items-center gap-1.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setPerfTab("resources")}
-                className={`inline-flex items-center gap-1.5 rounded border px-3 py-1 font-semibold transition ${
-                  perfTab === "resources"
-                    ? "border-pf-blue bg-pf-blue text-white"
-                    : "border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                <Activity className="h-3.5 w-3.5" />
-                CPU &amp; RAM (Historique)
-              </button>
-              <button
-                type="button"
-                onClick={() => setPerfTab("network")}
-                className={`inline-flex items-center gap-1.5 rounded border px-3 py-1 font-semibold transition ${
-                  perfTab === "network"
-                    ? "border-pf-blue bg-pf-blue text-white"
-                    : "border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                <Network className="h-3.5 w-3.5" />
-                Bande passante &amp; Box
-              </button>
-            </div>
-          )}
-
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        {/* Left 7 cols: Dual-curve CPU & RAM History (with inline header toggle to Network) */}
+        <div className="xl:col-span-7 flex flex-col">
           {perfTab === "resources" || !mods.network ? (
-            <ResourceHistoryChart host={host} defaultWindow="24h" />
+            <ResourceHistoryChart
+              host={host}
+              defaultWindow="24h"
+              title="Cluster & Host Performance (CPU vs RAM)"
+              className="flex-1"
+              headerExtra={
+                mods.network ? (
+                  <button
+                    type="button"
+                    onClick={() => setPerfTab("network")}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/80 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-pf-blue hover:text-pf-blue-light transition"
+                  >
+                    <Network className="h-3 w-3" />
+                    Réseau
+                  </button>
+                ) : undefined
+              }
+            />
           ) : (
-            <NetworkChart network={network} />
+            <div className="flex-1 space-y-2">
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPerfTab("resources")}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-pf-blue/60 bg-pf-blue/15 px-3 py-1 text-xs font-semibold text-pf-blue dark:text-sky-300 hover:bg-pf-blue hover:text-white transition"
+                >
+                  <Activity className="h-3.5 w-3.5" />
+                  Revenir à CPU &amp; RAM
+                </button>
+              </div>
+              <NetworkChart network={network} />
+            </div>
           )}
         </div>
 
-        {/* Right 5 cols: Host Status & Resource Distribution (Circular Rings) */}
-        <div className="xl:col-span-5 rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700/80 pb-2.5">
-            <div className="flex items-center gap-2">
-              <Server className="h-4 w-4 text-pf-blue dark:text-pf-blue-light" />
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Host Status &amp; Resource Distribution
-              </h3>
-            </div>
+        {/* Right 5 cols: Host Status & Resource Distribution (Multi-row circular rings like mockup) */}
+        <div className="xl:col-span-5 rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Node Status &amp; Resource Distribution
+            </h3>
             <button
               type="button"
               onClick={() => onNavigate("storage")}
-              className="text-[11px] font-medium text-pf-blue dark:text-pf-blue-light hover:underline"
+              className="text-[11px] font-medium text-pf-blue dark:text-sky-400 hover:underline"
             >
-              Stockage →
+              Disques &amp; SMART →
             </button>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto flex-1">
             <table className="w-full text-xs">
               <thead className="text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-200/70 dark:border-slate-800">
                 <tr>
-                  <th className="py-1.5 text-left font-semibold">Nœud / Volume</th>
-                  <th className="py-1.5 text-center font-semibold">CPU</th>
-                  <th className="py-1.5 text-center font-semibold">RAM</th>
-                  <th className="py-1.5 text-center font-semibold">Disque</th>
-                  <th className="py-1.5 text-center font-semibold">Swap</th>
+                  <th className="py-2 text-left font-semibold">Host / Storage</th>
+                  <th className="py-2 text-center font-semibold">CPU</th>
+                  <th className="py-2 text-center font-semibold">RAM</th>
+                  <th className="py-2 text-center font-semibold">Storage</th>
+                  <th className="py-2 text-center font-semibold">Swap / Temp</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {/* Primary Host Node Row */}
                 <tr>
                   <td className="py-2.5 pr-2">
-                    <div className="font-semibold text-slate-900 dark:text-white truncate max-w-[140px]">
-                      {host.hostname}
+                    <div className="flex items-center gap-2">
+                      <Server className="h-4 w-4 text-slate-400 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 dark:text-white truncate max-w-[130px]">
+                          {host.hostname}
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate max-w-[130px]">
+                          {host.os_name}
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-[10px] text-slate-400 truncate max-w-[140px]">{host.os_name}</div>
                   </td>
                   <td className="py-2 text-center">
                     <MiniDonutRing percent={host.cpu_percent} color="#38bdf8" />
@@ -567,77 +666,102 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
                     <MiniDonutRing percent={swapPct} color="#64748b" />
                   </td>
                 </tr>
+
+                {/* Additional Mounted Filesystems / SMART Disks styled cleanly as secondary distribution rows */}
+                {secondaryMountRows.map((m) => {
+                  const pct = m.percent ?? 0;
+                  return (
+                    <tr key={m.mountpoint}>
+                      <td className="py-2.5 pr-2">
+                        <div className="flex items-center gap-2">
+                          <HardDrive className="h-4 w-4 text-slate-400 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="font-mono font-semibold text-slate-800 dark:text-slate-100 truncate max-w-[130px]">
+                              {m.mountpoint}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400 truncate max-w-[130px]">
+                              {m.device.split("/").pop()} ({m.fstype})
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-2 text-center text-[10px] font-mono text-slate-500">—</td>
+                      <td className="py-2 text-center text-[10px] font-mono text-slate-500">
+                        {formatBytes(m.used_bytes, 0)}
+                      </td>
+                      <td className="py-2 text-center">
+                        <MiniDonutRing
+                          percent={pct}
+                          color={pct >= 90 ? "#ef4444" : pct >= 75 ? "#f59e0b" : "#10b981"}
+                        />
+                      </td>
+                      <td className="py-2 text-center text-[10px] font-mono text-emerald-400">
+                        {m.read_only ? "RO" : "RW"}
+                      </td>
+                    </tr>
+                  );
+                })}
+
+                {mods.smart &&
+                  smart &&
+                  smart.disks.slice(0, Math.max(1, 3 - secondaryMountRows.length)).map((d) => {
+                    const wear = d.wear_level_pct ?? 0;
+                    const tempPct = d.temperature_c ? Math.min(100, Math.round((d.temperature_c / 70) * 100)) : 0;
+                    return (
+                      <tr key={d.device}>
+                        <td className="py-2.5 pr-2">
+                          <div className="flex items-center gap-2">
+                            <HardDrive className="h-4 w-4 text-emerald-400 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="font-mono font-semibold text-slate-800 dark:text-slate-100 truncate max-w-[130px]">
+                                {d.device.replace("/dev/", "")}
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate max-w-[130px]">
+                                {d.model || d.protocol}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2 text-center text-[10px] font-mono text-slate-400">{d.protocol}</td>
+                        <td className="py-2 text-center">
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                              d.smart_status === "PASSED"
+                                ? "bg-emerald-500/15 text-emerald-400"
+                                : "bg-red-500/15 text-red-400"
+                            }`}
+                          >
+                            {d.smart_status}
+                          </span>
+                        </td>
+                        <td className="py-2 text-center">
+                          <MiniDonutRing
+                            percent={wear}
+                            color={wear >= 80 ? "#ef4444" : wear >= 50 ? "#f59e0b" : "#10b981"}
+                          />
+                        </td>
+                        <td className="py-2 text-center">
+                          <MiniDonutRing
+                            percent={tempPct}
+                            label={d.temperature_c !== null && d.temperature_c !== undefined ? `${d.temperature_c}°` : "—"}
+                            color={(d.temperature_c ?? 0) >= 55 ? "#f59e0b" : "#38bdf8"}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
-          </div>
-
-          {/* Mounted Partitions & SMART Disks Summary */}
-          <div className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-2.5 text-xs">
-            {mods.storage_mounts && activeMounts.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Points de montage ({activeMounts.length})
-                </div>
-                {activeMounts.slice(0, 3).map((m) => (
-                  <div key={m.mountpoint} className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-mono text-slate-700 dark:text-slate-200 truncate">
-                      {m.mountpoint}{" "}
-                      <span className="text-slate-400">({m.device.split("/").pop()})</span>
-                    </span>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <div className="w-20 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${
-                            !m.is_mounted || (m.percent ?? 0) >= 90
-                              ? "bg-red-500"
-                              : (m.percent ?? 0) >= 80
-                              ? "bg-amber-500"
-                              : "bg-emerald-500"
-                          }`}
-                          style={{ width: `${m.is_mounted ? Math.min(100, m.percent ?? 0) : 100}%` }}
-                        />
-                      </div>
-                      <span className="font-mono w-9 text-right text-slate-500 dark:text-slate-300">
-                        {m.is_mounted ? `${Math.round(m.percent ?? 0)}%` : "OFF"}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {mods.smart && smart && smart.disks.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {smart.disks.slice(0, 4).map((d) => (
-                  <span
-                    key={d.device}
-                    className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] ${
-                      d.alert_level === "critical"
-                        ? "border-red-500/60 bg-red-500/10 text-red-400"
-                        : d.alert_level === "warning"
-                        ? "border-amber-500/60 bg-amber-500/10 text-amber-300"
-                        : "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
-                    }`}
-                  >
-                    <HardDrive className="h-3 w-3" />
-                    {d.device.replace("/dev/", "")}
-                    {d.temperature_c !== null && d.temperature_c !== undefined ? ` ${d.temperature_c}°C` : ""}
-                    {" • "}
-                    {d.smart_status}
-                  </span>
-                ))}
-              </div>
-            )}
           </div>
         </div>
       </div>
 
       {/* ====================================================================
-          ROW 3 : LIVE INSTANCES TABLE (DOCKER & VMS) + RECENT ALERTS & ACTIONS
+          ROW 3 : LIVE INSTANCES TABLE (DOCKER & VMS) + RECENT ACTIVITY & ALERTS
          ==================================================================== */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         {/* Left 9 cols: Unified Live Instances (Containers & VMs) */}
-        <div className="xl:col-span-9 rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-3">
+        <div className="xl:col-span-9 rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Live Instances (Containers &amp; VMs)
@@ -647,23 +771,13 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
             </h3>
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  type="text"
-                  value={instanceQuery}
-                  onChange={(e) => setInstanceQuery(e.target.value)}
-                  placeholder="Filtrer..."
-                  className="w-40 rounded border border-pf-border dark:border-pf-border-dark bg-slate-50 dark:bg-slate-900/70 pl-7 pr-2 py-1 text-xs"
-                />
-              </div>
-              <div className="inline-flex rounded border border-pf-border dark:border-pf-border-dark bg-slate-100/70 dark:bg-slate-900/70 p-0.5 text-[11px]">
+              <div className="inline-flex rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-100/70 dark:bg-slate-900/70 p-0.5 text-[11px]">
                 {(["ALL", "DOCKER", "VM", "UP", "DOWN"] as InstanceFilter[]).map((f) => (
                   <button
                     key={f}
                     type="button"
                     onClick={() => setInstanceFilter(f)}
-                    className={`rounded px-2 py-0.5 font-semibold transition ${
+                    className={`rounded-md px-2 py-0.5 font-semibold transition ${
                       instanceFilter === f
                         ? "bg-pf-blue text-white"
                         : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -673,63 +787,93 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={() => setShowFilterBar((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                  showFilterBar || instanceQuery
+                    ? "border-pf-blue bg-pf-blue/15 text-pf-blue dark:text-sky-300"
+                    : "border-pf-border dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                Filtrer
+              </button>
             </div>
           </div>
 
+          {showFilterBar && (
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={instanceQuery}
+                onChange={(e) => setInstanceQuery(e.target.value)}
+                placeholder="Rechercher par nom, ID, IP, port, type..."
+                className="w-full rounded-lg border border-pf-border dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 pl-8 pr-3 py-1.5 text-xs"
+              />
+            </div>
+          )}
+
           <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+            <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800/80 text-xs">
               <thead className="text-[10px] uppercase tracking-wider text-slate-400">
                 <tr>
                   <th className="py-2 pr-2 text-left">Status</th>
                   <th className="py-2 px-2 text-left">Name &amp; ID</th>
                   <th className="py-2 px-2 text-left">Type</th>
+                  <th className="py-2 px-2 text-left hidden lg:table-cell">Node</th>
                   <th className="py-2 px-2 text-right">CPU</th>
                   <th className="py-2 px-2 text-right">RAM</th>
                   <th className="py-2 px-2 text-left">IP / Ports</th>
+                  <th className="py-2 px-2 text-left hidden md:table-cell">State</th>
                   <th className="py-2 pl-2 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                 {unifiedInstances.slice(0, 12).map((row) => {
                   const key = `${row.kind === "DOCKER" ? "c" : "v"}:${row.id}`;
                   const isBusy = busyKey === key;
                   return (
-                    <tr key={key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="py-2 pr-2">
+                    <tr key={key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
+                      <td className="py-2.5 pr-2">
                         <span
                           className={`inline-block h-2.5 w-2.5 rounded-full ${
                             row.status === "UP"
-                              ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]"
+                              ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
                               : "bg-slate-500"
                           }`}
                           title={row.status}
                         />
                       </td>
-                      <td className="py-2 px-2">
-                        <div className="font-semibold text-slate-900 dark:text-white truncate max-w-[180px]">
+                      <td className="py-2.5 px-2">
+                        <div className="font-semibold text-slate-900 dark:text-white truncate max-w-[170px]">
                           {row.name}
                         </div>
                         <div className="font-mono text-[10px] text-slate-400">{row.shortId}</div>
                       </td>
-                      <td className="py-2 px-2">
+                      <td className="py-2.5 px-2">
                         <span
-                          className={`inline-flex rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                          className={`inline-flex rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
                             row.kind === "DOCKER"
-                              ? "bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-500/30"
-                              : "bg-violet-500/15 text-violet-600 dark:text-violet-300 border border-violet-500/30"
+                              ? "bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-500/35"
+                              : "bg-violet-500/15 text-violet-600 dark:text-violet-300 border border-violet-500/35"
                           }`}
                         >
                           {row.kind}
                         </span>
                       </td>
-                      <td className="py-2 px-2 text-right font-mono text-slate-700 dark:text-slate-200">
+                      <td className="py-2.5 px-2 font-mono text-[11px] text-slate-400 hidden lg:table-cell truncate max-w-[110px]">
+                        {host.hostname}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono text-slate-700 dark:text-slate-200">
                         {row.cpu !== null ? `${row.cpu.toFixed(1)}%` : "—"}
                       </td>
-                      <td className="py-2 px-2 text-right font-mono text-slate-700 dark:text-slate-200">
+                      <td className="py-2.5 px-2 text-right font-mono text-slate-700 dark:text-slate-200">
                         {row.ramBytes !== null ? formatBytes(row.ramBytes, 1) : "—"}
                       </td>
-                      <td className="py-2 px-2 font-mono text-[11px] text-slate-500 dark:text-slate-300">
-                        <div className="flex items-center gap-1.5 max-w-[180px] truncate">
+                      <td className="py-2.5 px-2 font-mono text-[11px] text-slate-500 dark:text-slate-300">
+                        <div className="flex items-center gap-1.5 max-w-[160px] truncate">
                           <span className="truncate">{row.endpoint || "—"}</span>
                           {row.traefikUrl && (
                             <a
@@ -737,59 +881,57 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
                               target="_blank"
                               rel="noopener noreferrer"
                               title={`Ouvrir ${row.traefikUrl}`}
-                              className="text-pf-blue-light hover:underline shrink-0"
+                              className="text-sky-400 hover:underline shrink-0"
                             >
                               <ExternalLink className="h-3 w-3" />
                             </a>
                           )}
                         </div>
                       </td>
-                      <td className="py-2 pl-2 text-right">
+                      <td className="py-2.5 px-2 text-[11px] text-slate-400 hidden md:table-cell truncate max-w-[110px]">
+                        {row.stateDetail}
+                      </td>
+                      <td className="py-2.5 pl-2 text-right">
                         <div className="inline-flex items-center gap-1">
-                          {row.status !== "UP" ? (
-                            <button
-                              type="button"
-                              disabled={!canOperate || isBusy}
-                              onClick={() =>
-                                row.kind === "DOCKER"
-                                  ? handleContainerAction(row.raw, "start")
-                                  : handleVmAction(row.raw, "start")
-                              }
-                              title="Démarrer"
-                              className="rounded border border-emerald-500/50 bg-emerald-500/10 p-1 text-emerald-500 hover:bg-emerald-500 hover:text-white disabled:opacity-40"
-                            >
-                              <Play className="h-3.5 w-3.5" />
-                            </button>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                disabled={!canOperate || isBusy}
-                                onClick={() =>
-                                  row.kind === "DOCKER"
-                                    ? handleContainerAction(row.raw, "stop")
-                                    : handleVmAction(row.raw, "shutdown")
-                                }
-                                title="Arrêter"
-                                className="rounded border border-rose-500/40 bg-rose-500/10 p-1 text-rose-400 hover:bg-rose-500 hover:text-white disabled:opacity-40"
-                              >
-                                <Square className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={!canOperate || isBusy}
-                                onClick={() =>
-                                  row.kind === "DOCKER"
-                                    ? handleContainerAction(row.raw, "restart")
-                                    : handleVmAction(row.raw, "reboot")
-                                }
-                                title="Redémarrer"
-                                className="rounded border border-slate-500/40 bg-slate-500/10 p-1 text-slate-400 hover:bg-slate-600 hover:text-white disabled:opacity-40"
-                              >
-                                <RotateCw className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          )}
+                          <button
+                            type="button"
+                            disabled={!canOperate || isBusy || row.status === "UP"}
+                            onClick={() =>
+                              row.kind === "DOCKER"
+                                ? handleContainerAction(row.raw, "start")
+                                : handleVmAction(row.raw, "start")
+                            }
+                            title="Démarrer"
+                            className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-1 text-emerald-500 hover:bg-emerald-500 hover:text-white disabled:opacity-30 transition"
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canOperate || isBusy || row.status !== "UP"}
+                            onClick={() =>
+                              row.kind === "DOCKER"
+                                ? handleContainerAction(row.raw, "stop")
+                                : handleVmAction(row.raw, "shutdown")
+                            }
+                            title="Arrêter"
+                            className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-1 text-rose-400 hover:bg-rose-500 hover:text-white disabled:opacity-30 transition"
+                          >
+                            <Square className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canOperate || isBusy || row.status !== "UP"}
+                            onClick={() =>
+                              row.kind === "DOCKER"
+                                ? handleContainerAction(row.raw, "restart")
+                                : handleVmAction(row.raw, "reboot")
+                            }
+                            title="Redémarrer"
+                            className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-1 text-sky-400 hover:bg-sky-500 hover:text-white disabled:opacity-30 transition"
+                          >
+                            <RotateCw className="h-3.5 w-3.5" />
+                          </button>
                           <button
                             type="button"
                             disabled={row.kind === "VM" && (!canOperate || row.status !== "UP")}
@@ -799,10 +941,20 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
                                 : onOpenVmConsole(row.raw)
                             }
                             title={row.kind === "DOCKER" ? "Logs en direct" : "Ouvrir console VM"}
-                            className="rounded border border-pf-blue/50 bg-pf-blue/10 p-1 text-pf-blue dark:text-pf-blue-light hover:bg-pf-blue hover:text-white disabled:opacity-35"
+                            className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-1 text-slate-600 dark:text-slate-300 hover:bg-pf-blue hover:text-white disabled:opacity-30 transition"
                           >
                             <Terminal className="h-3.5 w-3.5" />
                           </button>
+                          {row.kind === "VM" && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenVmSnapshots(row.raw)}
+                              title="Snapshots de la VM"
+                              className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-1 text-violet-400 hover:bg-violet-600 hover:text-white transition"
+                            >
+                              <Camera className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -810,7 +962,7 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
                 })}
                 {unifiedInstances.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="py-6 text-center text-xs text-slate-500">
+                    <td colSpan={9} className="py-6 text-center text-xs text-slate-500">
                       Aucune instance trouvée pour ce filtre.
                     </td>
                   </tr>
@@ -820,56 +972,40 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
           </div>
         </div>
 
-        {/* Right 3 cols: Recent Activity & Alerts + Quick Controls */}
-        <div className="xl:col-span-3 rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-4">
+        {/* Right 3 cols: Recent Activity & Alerts + Quick Stacked Action Buttons */}
+        <div className="xl:col-span-3 rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-4">
           <div className="space-y-3">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-              <AlertTriangle className="h-4 w-4 text-amber-400" />
-              Recent Activity &amp; Alerts
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Recent Activity &amp; Alerts
+              </h3>
+              {alerts.length === 0 ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+              )}
+            </div>
 
-            {alerts.length > 0 ? (
-              <div className="space-y-2.5 text-xs">
-                {alerts.slice(0, 5).map((a) => (
-                  <div key={a.id} className="flex items-start gap-2">
-                    <span
-                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                        a.severity === "critical"
-                          ? "bg-red-500"
-                          : a.severity === "warning"
-                          ? "bg-amber-400"
-                          : "bg-sky-400"
-                      }`}
-                    />
-                    <div className="min-w-0">
-                      <div className="font-semibold text-slate-800 dark:text-slate-100 leading-snug">
-                        {a.title}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                        {a.message}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="rounded border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>Aucune alerte active — tous les sous-systèmes sont nominaux.</span>
-              </div>
-            )}
+            <div className="space-y-3 text-xs">
+              {activityFeed.map((item) => (
+                <div key={item.id} className="flex items-start gap-2.5">
+                  <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${item.dot}`} />
+                  <p className="text-slate-700 dark:text-slate-200 leading-relaxed">{item.text}</p>
+                </div>
+              ))}
+            </div>
           </div>
 
-          {/* Quick Control Actions (Mockup bottom-right style) */}
+          {/* Bottom stacked sleek action buttons (matching mockup) */}
           <div className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-3 text-xs">
             {mods.smart && canOperate && (
               <button
                 type="button"
                 disabled={refreshingSmart}
                 onClick={handleRefreshSmart}
-                className="w-full flex items-center gap-2 rounded border border-pf-border dark:border-pf-border-dark bg-slate-50/70 dark:bg-slate-800/60 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition disabled:opacity-50"
+                className="w-full flex items-center gap-2.5 rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition disabled:opacity-50"
               >
-                <RefreshCw className={`h-3.5 w-3.5 text-pf-blue-light ${refreshingSmart ? "animate-spin" : ""}`} />
+                <RefreshCw className={`h-3.5 w-3.5 text-sky-400 ${refreshingSmart ? "animate-spin" : ""}`} />
                 Rafraîchir disques SMART
               </button>
             )}
@@ -878,7 +1014,7 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
                 type="button"
                 disabled={flushingRam}
                 onClick={handleFlushRamToDisk}
-                className="w-full flex items-center gap-2 rounded border border-pf-border dark:border-pf-border-dark bg-slate-50/70 dark:bg-slate-800/60 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition disabled:opacity-50"
+                className="w-full flex items-center gap-2.5 rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5 text-emerald-400" />
                 {flushingRam ? "Sauvegarde..." : "Flusher RAM → Disque"}
@@ -887,10 +1023,10 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
             <button
               type="button"
               onClick={() => onNavigate("storage")}
-              className="w-full flex items-center gap-2 rounded border border-pf-border dark:border-pf-border-dark bg-slate-50/70 dark:bg-slate-800/60 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition"
+              className="w-full flex items-center gap-2.5 rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition"
             >
-              <HardDrive className="h-3.5 w-3.5 text-amber-400" />
-              Stockage, SMART &amp; tmpfs
+              <HardDrive className="h-3.5 w-3.5 text-violet-400" />
+              Stockage, Volumes &amp; tmpfs
             </button>
           </div>
         </div>

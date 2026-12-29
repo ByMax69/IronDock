@@ -8,6 +8,9 @@ interface ResourceHistoryChartProps {
   host: HostSummary | null;
   defaultWindow?: NetworkWindow;
   compact?: boolean;
+  title?: string;
+  headerExtra?: React.ReactNode;
+  className?: string;
 }
 
 const WINDOW_LABELS: { id: NetworkWindow; label: string }[] = [
@@ -36,6 +39,9 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
   host,
   defaultWindow = "24h",
   compact = false,
+  title = "Host Performance (CPU & RAM)",
+  headerExtra,
+  className = "",
 }) => {
   const [windowRange, setWindowRange] = useState<NetworkWindow>(defaultWindow);
   const [showCpu, setShowCpu] = useState(true);
@@ -121,7 +127,7 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
   }, [windowRange, historyData, points, host]);
 
   const width = 680;
-  const height = compact ? 185 : 215;
+  const height = compact ? 185 : 220;
   const padL = 36;
   const padR = 14;
   const padT = 14;
@@ -165,6 +171,14 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
     ).toFixed(1)} Z`;
   }, [ramPath, ramCoords, plotH]);
 
+  const updateIndexFromClientX = (clientX: number, rect: DOMRect) => {
+    if (points.length < 2 || rect.width <= 0) return;
+    const relX = ((clientX - rect.left) / rect.width) * width;
+    const clamped = Math.max(padL, Math.min(width - padR, relX));
+    const idx = Math.round(((clamped - padL) / plotW) * (points.length - 1));
+    setHoverIdx(Math.max(0, Math.min(points.length - 1, idx)));
+  };
+
   const formatTs = (iso: string) => {
     try {
       const d = new Date(iso);
@@ -200,58 +214,60 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
     hoverIdx !== null && points.length > 1 ? padL + (hoverIdx / (points.length - 1)) * plotW : null;
 
   return (
-    <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col gap-3">
+    <div
+      className={`rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-3 ${className}`}
+    >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <Activity className="h-4 w-4 text-sky-400 shrink-0" />
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Performance Hôte — Historique CPU &amp; RAM
-            </h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Mémoire tampon RAM ({historyData?.retention_hours ?? 24}h max) • Sauvegarde disque synchronisée
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">{title}</h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              Rétention RAM ({historyData?.retention_hours ?? 24}h) • Glissez le doigt sur le graphe
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {headerExtra}
+
           {/* Series toggle pills */}
-          <div className="inline-flex items-center gap-1.5 text-[11px]">
+          <div className="inline-flex items-center gap-1 text-[11px]">
             <button
               type="button"
               onClick={() => setShowCpu((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold transition ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold transition ${
                 showCpu
                   ? "border-sky-500/60 bg-sky-500/15 text-sky-600 dark:text-sky-300"
                   : "border-slate-300 dark:border-slate-700 text-slate-400 opacity-60"
               }`}
             >
               <span className="h-2 w-2 rounded-full bg-sky-400" />
-              CPU {host ? `${host.cpu_percent.toFixed(1)}%` : ""}
+              CPU
             </button>
             <button
               type="button"
               onClick={() => setShowRam((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold transition ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold transition ${
                 showRam
                   ? "border-violet-500/60 bg-violet-500/15 text-violet-600 dark:text-violet-300"
                   : "border-slate-300 dark:border-slate-700 text-slate-400 opacity-60"
               }`}
             >
               <span className="h-2 w-2 rounded-full bg-violet-400" />
-              RAM {host ? `${host.mem_percent.toFixed(1)}%` : ""}
+              RAM
             </button>
           </div>
 
           {/* Time window switcher */}
-          <div className="inline-flex items-center rounded border border-pf-border dark:border-pf-border-dark bg-slate-100/80 dark:bg-slate-900/70 p-0.5 text-[11px]">
+          <div className="inline-flex items-center rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-100/80 dark:bg-slate-900/70 p-0.5 text-[11px]">
             {WINDOW_LABELS.map((w) => (
               <button
                 key={w.id}
                 type="button"
                 onClick={() => setWindowRange(w.id)}
-                className={`rounded px-2 py-0.5 font-semibold transition ${
+                className={`rounded-md px-2 py-0.5 font-semibold transition ${
                   windowRange === w.id
                     ? "bg-pf-blue text-white shadow-sm"
                     : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -264,34 +280,47 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
         </div>
       </div>
 
-      {/* Interactive SVG Dual-Curve Chart */}
+      {/* Interactive SVG Dual-Curve Chart (Desktop Hover + Smooth Mobile Finger Scrubbing) */}
       <div className="relative w-full">
         {points.length < 2 ? (
-          <div className="flex h-44 items-center justify-center rounded border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500">
+          <div className="flex h-44 items-center justify-center rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500">
             Collecte des points CPU &amp; RAM en cours...
           </div>
         ) : (
           <svg
             viewBox={`0 0 ${width} ${height}`}
-            className="w-full h-auto overflow-visible select-none"
-            onMouseMove={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const relX = ((e.clientX - rect.left) / rect.width) * width;
-              const clamped = Math.max(padL, Math.min(width - padR, relX));
-              const idx = Math.round(((clamped - padL) / plotW) * (points.length - 1));
-              setHoverIdx(Math.max(0, Math.min(points.length - 1, idx)));
-            }}
+            className="w-full h-auto overflow-visible select-none touch-pan-y cursor-crosshair"
+            onMouseMove={(e) => updateIndexFromClientX(e.clientX, e.currentTarget.getBoundingClientRect())}
             onMouseLeave={() => setHoverIdx(null)}
+            onTouchStart={(e) => {
+              if (e.touches.length > 0) {
+                updateIndexFromClientX(e.touches[0].clientX, e.currentTarget.getBoundingClientRect());
+              }
+            }}
+            onTouchMove={(e) => {
+              if (e.touches.length > 0) {
+                updateIndexFromClientX(e.touches[0].clientX, e.currentTarget.getBoundingClientRect());
+              }
+            }}
+            onTouchEnd={() => setHoverIdx(null)}
+            onTouchCancel={() => setHoverIdx(null)}
           >
             <defs>
               <linearGradient id="irondockCpuArea" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.28" />
+                <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.30" />
                 <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.01" />
               </linearGradient>
               <linearGradient id="irondockRamArea" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#a855f7" stopOpacity="0.24" />
+                <stop offset="0%" stopColor="#a855f7" stopOpacity="0.26" />
                 <stop offset="100%" stopColor="#a855f7" stopOpacity="0.01" />
               </linearGradient>
+              <filter id="irondockLineGlow" x="-10%" y="-20%" width="120%" height="140%">
+                <feGaussianBlur stdDeviation="2.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
             </defs>
 
             {/* Horizontal grid lines (0%, 25%, 50%, 75%, 100%) */}
@@ -305,7 +334,7 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
                     y1={y}
                     y2={y}
                     stroke="currentColor"
-                    className="text-slate-200 dark:text-slate-800"
+                    className="text-slate-200 dark:text-slate-800/90"
                     strokeDasharray={pct === 0 ? undefined : "3 3"}
                     strokeWidth="1"
                   />
@@ -336,7 +365,7 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
               </text>
             ))}
 
-            {/* RAM Area & Line */}
+            {/* RAM Area & Glowing Line */}
             {showRam && (
               <>
                 <path d={ramArea} fill="url(#irondockRamArea)" />
@@ -344,14 +373,15 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
                   d={ramPath}
                   fill="none"
                   stroke="#a855f7"
-                  strokeWidth="2.2"
+                  strokeWidth="2.3"
                   strokeLinecap="round"
                   strokeLinejoin="round"
+                  filter="url(#irondockLineGlow)"
                 />
               </>
             )}
 
-            {/* CPU Area & Line */}
+            {/* CPU Area & Glowing Line */}
             {showCpu && (
               <>
                 <path d={cpuArea} fill="url(#irondockCpuArea)" />
@@ -359,14 +389,15 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
                   d={cpuPath}
                   fill="none"
                   stroke="#38bdf8"
-                  strokeWidth="2.4"
+                  strokeWidth="2.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
+                  filter="url(#irondockLineGlow)"
                 />
               </>
             )}
 
-            {/* Hover crosshair & dots */}
+            {/* Hover / Touch-Scrub Crosshair & Dots */}
             {activePoint && activeX !== null && hoverIdx !== null && (
               <g>
                 <line
@@ -376,40 +407,46 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
                   y2={padT + plotH}
                   stroke="#94a3b8"
                   strokeDasharray="3 3"
-                  strokeWidth="1"
+                  strokeWidth="1.2"
                 />
                 {showCpu && cpuCoords[hoverIdx] && (
-                  <circle
-                    cx={cpuCoords[hoverIdx][0]}
-                    cy={cpuCoords[hoverIdx][1]}
-                    r="4.5"
-                    fill="#38bdf8"
-                    stroke="#0f172a"
-                    strokeWidth="2"
-                  />
+                  <>
+                    <circle cx={cpuCoords[hoverIdx][0]} cy={cpuCoords[hoverIdx][1]} r="8" fill="#38bdf8" opacity="0.22" />
+                    <circle
+                      cx={cpuCoords[hoverIdx][0]}
+                      cy={cpuCoords[hoverIdx][1]}
+                      r="4.5"
+                      fill="#38bdf8"
+                      stroke="#0f172a"
+                      strokeWidth="2"
+                    />
+                  </>
                 )}
                 {showRam && ramCoords[hoverIdx] && (
-                  <circle
-                    cx={ramCoords[hoverIdx][0]}
-                    cy={ramCoords[hoverIdx][1]}
-                    r="4.5"
-                    fill="#a855f7"
-                    stroke="#0f172a"
-                    strokeWidth="2"
-                  />
+                  <>
+                    <circle cx={ramCoords[hoverIdx][0]} cy={ramCoords[hoverIdx][1]} r="8" fill="#a855f7" opacity="0.22" />
+                    <circle
+                      cx={ramCoords[hoverIdx][0]}
+                      cy={ramCoords[hoverIdx][1]}
+                      r="4.5"
+                      fill="#a855f7"
+                      stroke="#0f172a"
+                      strokeWidth="2"
+                    />
+                  </>
                 )}
               </g>
             )}
           </svg>
         )}
 
-        {/* Floating Glass Tooltip on Hover */}
+        {/* Floating Glass Callout Tooltip (Desktop Hover & Mobile Finger Scrubbing) */}
         {activePoint && activeX !== null && (
           <div
-            className="pointer-events-none absolute top-2 z-10 rounded-lg border border-slate-600/80 bg-slate-900/95 px-3 py-2 text-[11px] text-slate-100 shadow-xl backdrop-blur"
+            className="pointer-events-none absolute top-1 z-20 rounded-lg border border-slate-600/80 bg-slate-900/95 px-3 py-2 text-[11px] text-slate-100 shadow-2xl backdrop-blur-md"
             style={{
-              left: activeX > width * 0.58 ? undefined : `${Math.min(72, (activeX / width) * 100 + 2)}%`,
-              right: activeX > width * 0.58 ? `${Math.min(72, ((width - activeX) / width) * 100 + 2)}%` : undefined,
+              left: activeX > width * 0.55 ? undefined : `${Math.min(62, (activeX / width) * 100 + 2)}%`,
+              right: activeX > width * 0.55 ? `${Math.min(62, ((width - activeX) / width) * 100 + 2)}%` : undefined,
             }}
           >
             <div className="mb-1 flex items-center gap-1 font-mono text-[10px] text-slate-400">
@@ -439,7 +476,7 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
                 <span className="font-mono font-bold">
                   {activePoint.ram_percent.toFixed(1)}%
                   {activePoint.ram_total_bytes > 0
-                    ? ` • ${formatBytes(activePoint.ram_used_bytes, 1)} / ${formatBytes(activePoint.ram_total_bytes, 0)}`
+                    ? ` • ${formatBytes(activePoint.ram_used_bytes, 1)}`
                     : ""}
                 </span>
               </div>
@@ -449,7 +486,7 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
       </div>
 
       {/* Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-t border-slate-200 dark:border-slate-700/80 pt-2.5 text-[11px]">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-t border-slate-200 dark:border-slate-700/70 pt-2.5 text-[11px]">
         <div className="flex items-center gap-1.5">
           <Cpu className="h-3.5 w-3.5 text-sky-400 shrink-0" />
           <span className="text-slate-500">Moy CPU :</span>

@@ -24,12 +24,14 @@ import { formatBytes, formatUptime } from "../utils/format";
 interface DashboardPageProps {
   onNavigate: (tab: "dashboard" | "vms" | "containers" | "storage" | "settings") => void;
   onOpenVmConsole: (vm: VmInfo) => void;
+  onOpenVmSnapshots: (vm: VmInfo) => void;
   onOpenContainerLogs: (container: ContainerInfo) => void;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   onNavigate,
   onOpenVmConsole,
+  onOpenVmSnapshots,
   onOpenContainerLogs,
 }) => {
   const { host, network, smart, mounts, alerts, triggerRefresh } = useRealtime();
@@ -44,6 +46,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       <ControlPlaneDashboard
         onNavigate={onNavigate}
         onOpenVmConsole={onOpenVmConsole}
+        onOpenVmSnapshots={onOpenVmSnapshots}
         onOpenContainerLogs={onOpenContainerLogs}
       />
     );
