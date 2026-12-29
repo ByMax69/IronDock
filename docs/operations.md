@@ -242,6 +242,11 @@ GRUB_CMDLINE_LINUX="console=tty0 console=ttyS0,115200n8"
 sudo update-grub && sudo systemctl enable --now serial-getty@ttyS0.service
 ```
 
+### 5.5. Store de thèmes Git (`Theme/`), import et suppression
+- Tous les thèmes additionnels (Matrix, Apple Liquid Glass, Debian, SUSE, FMA, Devil May Cry, Final Fantasy VII Cloud/Sephiroth, Star Wars, Ocean) sont versionnés dans le dossier [`Theme/`](../Theme/README.md) du dépôt Git.
+- Dans **Paramètres → Modules, Affichage & Thèmes → Store de thèmes Git**, renseignez l'URL d'un dépôt GitHub / GitLab (par défaut `https://github.com/ByMax69/IronDock`, branche `main`) ou `local` pour un serveur hors-ligne, puis cliquez sur **Importer & Activer**.
+- Tout thème importé ou créé peut être **supprimé** en 1 clic (le thème de base `IronDock` reste toujours protégé et sert de repli automatique). Les images téléchargées sont stockées dans `/data/themes/<id>/` après validation des *magic bytes* (PNG/JPEG/WebP uniquement, max 2 Mo) et protection anti-SSRF.
+
 ---
 
 ## 6. Limites Connues & Points de Vigilance

@@ -1,62 +1,41 @@
 import React, { useEffect, useRef } from "react";
+import { getThemeAssetUrl } from "../themes/registry";
+import type { CustomThemeDefinition } from "../types";
 import { MatrixRainCanvas } from "./MatrixRainCanvas";
 
-interface ThemeLogoProps {
-  themeId: string;
+interface ThemeEmblemProps {
+  theme?: CustomThemeDefinition | null;
   className?: string;
 }
 
-/** Theme emblems using official logos/artworks (Debian, SUSE, FF7 Cloud & Sephiroth) and crisp SVGs (Star Wars, FMA, DMC, Apple, Matrix). */
-export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-5 w-5" }) => {
-  if (themeId === "debian") {
+/** Renders an imported theme's emblem (validated image asset from /api/v1/ui/themes/... or built-in SVG preset). */
+export const ThemeEmblem: React.FC<ThemeEmblemProps> = ({ theme, className = "h-5 w-5" }) => {
+  if (!theme) return null;
+
+  const assetUrl = getThemeAssetUrl(theme.id, theme.emblem_asset);
+  if (assetUrl) {
+    const isAvatar = theme.effect === "ff7_cloud" || theme.effect === "ff7_sephiroth";
+    const ringClass =
+      theme.effect === "ff7_cloud"
+        ? "rounded-full object-cover ring-1 ring-emerald-400/80"
+        : theme.effect === "ff7_sephiroth"
+        ? "rounded-full object-cover ring-1 ring-orange-400/80"
+        : "object-contain";
     return (
       <img
-        src="/themes/debian-logo.png"
-        alt="Logo officiel Debian"
-        className={`${className} object-contain select-none`}
+        src={assetUrl}
+        alt={`Logo ${theme.name}`}
+        className={`${className} ${ringClass} select-none`}
         draggable={false}
       />
     );
   }
 
-  if (themeId === "suse") {
-    return (
-      <img
-        src="/themes/suse-logo.png"
-        alt="Logo officiel SUSE Linux"
-        className={`${className} object-contain select-none`}
-        draggable={false}
-      />
-    );
-  }
+  const preset = theme.emblem_preset || "none";
 
-  if (themeId === "ff7_cloud") {
-    return (
-      <img
-        src="/themes/ff7-cloud-avatar.webp"
-        alt="Final Fantasy VII — Cloud Strife"
-        className={`${className} rounded-full object-cover ring-1 ring-emerald-400/80 select-none`}
-        draggable={false}
-      />
-    );
-  }
-
-  if (themeId === "ff7_sephiroth") {
-    return (
-      <img
-        src="/themes/ff7-sephiroth-avatar.webp"
-        alt="Final Fantasy VII — Sephiroth"
-        className={`${className} rounded-full object-cover ring-1 ring-orange-400/80 select-none`}
-        draggable={false}
-      />
-    );
-  }
-
-  if (themeId === "star_wars") {
-    // Star Wars — Cyan Lightsaber catching violet Force Lightning
+  if (preset === "star_wars") {
     return (
       <svg viewBox="0 0 64 64" className={className} fill="none" aria-label="Logo Star Wars Sabre Laser">
-        {/* Force lightning bolts caught on the blade */}
         <path
           d="M8 18 L20 22 L15 28 L31 30"
           stroke="#c084fc"
@@ -71,21 +50,17 @@ export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        {/* Lightsaber outer cyan plasma glow */}
         <line x1="20" y1="50" x2="52" y2="10" stroke="#38bdf8" strokeWidth="7" strokeLinecap="round" opacity="0.45" />
-        {/* Lightsaber white-hot core */}
         <line x1="20" y1="50" x2="52" y2="10" stroke="#f0f9ff" strokeWidth="2.8" strokeLinecap="round" />
-        {/* Metallic lightsaber hilt */}
         <line x1="12" y1="58" x2="21" y2="48" stroke="#94a3b8" strokeWidth="5.5" strokeLinecap="round" />
         <line x1="15" y1="55" x2="18" y2="51" stroke="#1e293b" strokeWidth="3.5" strokeLinecap="round" />
-        {/* Plasma clash capture point */}
         <circle cx="34" cy="31" r="5" fill="#e9d5ff" opacity="0.85" />
         <circle cx="34" cy="31" r="2.5" fill="#ffffff" />
       </svg>
     );
   }
 
-  if (themeId === "fma") {
+  if (preset === "fma") {
     return (
       <svg viewBox="0 0 64 64" className={className} fill="none" aria-label="Logo Fullmetal Alchemist">
         <path d="M25 13l3-5 4 4 4-4 3 5z" fill="#eab308" />
@@ -107,7 +82,7 @@ export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-
     );
   }
 
-  if (themeId === "dmc") {
+  if (preset === "dmc") {
     return (
       <svg viewBox="0 0 64 64" className={className} fill="none" aria-label="Logo Devil May Cry">
         <path
@@ -126,18 +101,7 @@ export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-
     );
   }
 
-  if (themeId === "apple") {
-    return (
-      <img
-        src="/themes/apple-logo.png"
-        alt="Logo Apple Liquid Glass"
-        className={`${className} object-contain select-none`}
-        draggable={false}
-      />
-    );
-  }
-
-  if (themeId === "matrix") {
+  if (preset === "matrix") {
     return (
       <svg viewBox="0 0 64 64" className={className} fill="none" aria-label="Logo Matrix">
         <rect x="8" y="8" width="48" height="48" rx="6" stroke="#00ff41" strokeWidth="3" fill="#020803" />
@@ -151,20 +115,25 @@ export const ThemeEmblem: React.FC<ThemeLogoProps> = ({ themeId, className = "h-
 };
 
 /** Fullmetal Alchemist: Brotherhood — Authentic Human Transmutation Circle rotating backdrop */
-const FmaTransmutationBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
+const FmaTransmutationBackdrop: React.FC<{ imageUrl: string | null; animated: boolean }> = ({
+  imageUrl,
+  animated,
+}) => {
   return (
     <div
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-0 overflow-hidden flex items-center justify-center"
     >
-      <img
-        src="/themes/fma-circle.png"
-        alt=""
-        draggable={false}
-        className={`w-[620px] h-[620px] max-w-[92vw] max-h-[92vh] object-contain opacity-[0.20] drop-shadow-[0_0_18px_rgba(234,179,8,0.45)] select-none ${
-          animated ? "irondock-fma-spin" : ""
-        }`}
-      />
+      {imageUrl && (
+        <img
+          src={imageUrl}
+          alt=""
+          draggable={false}
+          className={`w-[620px] h-[620px] max-w-[92vw] max-h-[92vh] object-contain opacity-[0.20] drop-shadow-[0_0_18px_rgba(234,179,8,0.45)] select-none ${
+            animated ? "irondock-fma-spin" : ""
+          }`}
+        />
+      )}
       {animated && (
         <div className="absolute h-80 w-80 rounded-full bg-sky-400/12 blur-3xl irondock-fma-pulse" />
       )}
@@ -175,10 +144,11 @@ const FmaTransmutationBackdrop: React.FC<{ animated: boolean }> = ({ animated })
 /**
  * Final Fantasy VII — Cloud (Midgar Mako) or Animated Front-Facing Sephiroth (Masamune + Flames + Black Feathers)
  */
-const Ff7Backdrop: React.FC<{ variant: "cloud" | "sephiroth"; animated: boolean }> = ({
-  variant,
-  animated,
-}) => {
+const Ff7Backdrop: React.FC<{
+  variant: "cloud" | "sephiroth";
+  bgUrl: string | null;
+  animated: boolean;
+}> = ({ variant, bgUrl, animated }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -256,7 +226,6 @@ const Ff7Backdrop: React.FC<{ variant: "cloud" | "sephiroth"; animated: boolean 
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // Particles (Mako Lifestream for Cloud, Nibelheim Fire Embers for Sephiroth)
       for (const p of particles) {
         p.x += p.vx + Math.sin(ts / 900 + p.phase) * 0.45;
         p.y += p.vy;
@@ -280,7 +249,6 @@ const Ff7Backdrop: React.FC<{ variant: "cloud" | "sephiroth"; animated: boolean 
       }
 
       if (variant === "sephiroth") {
-        // Animated Masamune metallic steel glint sweeping diagonally across Sephiroth's blade
         glintPhase = (ts % 4200) / 4200;
         if (glintPhase < 0.36) {
           const prog = glintPhase / 0.36;
@@ -302,7 +270,6 @@ const Ff7Backdrop: React.FC<{ variant: "cloud" | "sephiroth"; animated: boolean 
           ctx.lineTo(bx2, by2);
           ctx.stroke();
 
-          // Bright traveling star-glint on the Masamune edge
           const rad = ctx.createRadialGradient(gx, gy, 1, gx, gy, 32);
           rad.addColorStop(0, `rgba(255, 255, 255, ${0.85 * fade})`);
           rad.addColorStop(0.35, `rgba(251, 146, 60, ${0.45 * fade})`);
@@ -314,7 +281,6 @@ const Ff7Backdrop: React.FC<{ variant: "cloud" | "sephiroth"; animated: boolean 
           ctx.restore();
         }
 
-        // Drifting black One-Winged Angel feathers
         for (const f of feathers) {
           f.x += f.vx + Math.sin(ts / 1200 + f.rot) * 0.4;
           f.y += f.vy;
@@ -345,21 +311,20 @@ const Ff7Backdrop: React.FC<{ variant: "cloud" | "sephiroth"; animated: boolean 
     };
   }, [variant, animated]);
 
-  const bgSrc = variant === "cloud" ? "/themes/ff7-cloud-bg.webp" : "/themes/ff7-sephiroth-bg.webp";
-
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none">
-      <img
-        src={bgSrc}
-        alt=""
-        draggable={false}
-        className={`h-full w-full object-cover ${
-          variant === "cloud"
-            ? "object-right opacity-[0.30]"
-            : `object-top opacity-[0.34] ${animated ? "irondock-sephiroth-breathe" : ""}`
-        }`}
-      />
-      {/* Atmospheric vignette + flickering Nibelheim flame glow for Sephiroth */}
+      {bgUrl && (
+        <img
+          src={bgUrl}
+          alt=""
+          draggable={false}
+          className={`h-full w-full object-cover ${
+            variant === "cloud"
+              ? "object-right opacity-[0.30]"
+              : `object-top opacity-[0.34] ${animated ? "irondock-sephiroth-breathe" : ""}`
+          }`}
+        />
+      )}
       <div
         className={
           variant === "cloud"
@@ -424,7 +389,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
     resize();
     window.addEventListener("resize", resize);
 
-    /** Recursive midpoint-displacement jagged Force Lightning bolt */
     const buildLightningPath = (
       x1: number,
       y1: number,
@@ -447,7 +411,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
 
-      // Outer violet-electric aura
       ctx.beginPath();
       ctx.moveTo(pts[0][0], pts[0][1]);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
@@ -457,7 +420,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       ctx.shadowBlur = 22;
       ctx.stroke();
 
-      // Blazing white-violet core
       ctx.strokeStyle = coreColor;
       ctx.lineWidth = width;
       ctx.shadowColor = "#e9d5ff";
@@ -471,7 +433,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      // 1. Deep space twinkling starfield
       for (const s of stars) {
         const tw = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(ts / 900 + s.phase));
         ctx.fillStyle = `rgba(226, 232, 240, ${tw})`;
@@ -480,7 +441,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
         ctx.fill();
       }
 
-      // 2. Lightsaber geometry (defensive diagonal guard across right/center-right)
       const swayX = shouldAnimate ? Math.sin(ts / 1400) * 6 : 0;
       const swayY = shouldAnimate ? Math.cos(ts / 1700) * 4 : 0;
 
@@ -491,12 +451,10 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       const tipX = w * 0.87 + swayX;
       const tipY = h * 0.16 + swayY;
 
-      // Capture point along the lightsaber blade where Force Lightning hits & is absorbed!
       const captureT = shouldAnimate ? 0.46 + Math.sin(ts / 650) * 0.14 : 0.48;
       const capX = emitterX + (tipX - emitterX) * captureT;
       const capY = emitterY + (tipY - emitterY) * captureT;
 
-      // 3. Draw crackling Sith Force Lightning arcs flying IN and being CAPTURED on the blade
       const originLeftX = w * 0.06;
       const originLeftY = h * (0.24 + (shouldAnimate ? Math.sin(ts / 850) * 0.06 : 0));
       const originTopX = w * 0.28;
@@ -505,14 +463,12 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       const bolt1 = buildLightningPath(originLeftX, originLeftY, capX, capY, 72, 5);
       strokeBolt(bolt1, "rgba(168, 85, 247, 0.55)", "rgba(243, 232, 255, 0.92)", 1.9);
 
-      // Secondary upper lightning arc also pulled into the lightsaber blade
       const cap2T = Math.min(0.82, captureT + 0.16);
       const cap2X = emitterX + (tipX - emitterX) * cap2T;
       const cap2Y = emitterY + (tipY - emitterY) * cap2T;
       const bolt2 = buildLightningPath(originTopX, originTopY, cap2X, cap2Y, 58, 5);
       strokeBolt(bolt2, "rgba(147, 51, 234, 0.45)", "rgba(233, 213, 255, 0.82)", 1.5);
 
-      // Subtle third arc branching from left into the lower blade
       if (!shouldAnimate || Math.sin(ts / 180) > -0.35) {
         const cap3T = Math.max(0.18, captureT - 0.16);
         const cap3X = emitterX + (tipX - emitterX) * cap3T;
@@ -521,12 +477,10 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
         strokeBolt(bolt3, "rgba(192, 132, 252, 0.4)", "rgba(245, 208, 254, 0.78)", 1.2);
       }
 
-      // 4. Draw Lightsaber Plasma Blade (multi-layer humming cyan-blue glow + blazing white core)
       const humFlicker = shouldAnimate ? 0.88 + Math.random() * 0.24 : 1;
       ctx.save();
       ctx.lineCap = "round";
 
-      // Wide ambient plasma aura
       ctx.strokeStyle = `rgba(14, 165, 233, ${0.24 * humFlicker})`;
       ctx.lineWidth = 34;
       ctx.shadowColor = "#38bdf8";
@@ -536,7 +490,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       ctx.lineTo(tipX, tipY);
       ctx.stroke();
 
-      // Intense mid plasma sheath
       ctx.strokeStyle = `rgba(56, 189, 248, ${0.72 * humFlicker})`;
       ctx.lineWidth = 14;
       ctx.shadowColor = "#0ea5e9";
@@ -546,7 +499,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       ctx.lineTo(tipX, tipY);
       ctx.stroke();
 
-      // White-hot plasma core
       ctx.strokeStyle = "#f8fafc";
       ctx.lineWidth = 5.2;
       ctx.shadowColor = "#ffffff";
@@ -557,7 +509,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       ctx.stroke();
       ctx.restore();
 
-      // 5. Captured lightning crawling tightly along the blade surface
       const crawlStartT = Math.max(0.08, captureT - 0.28);
       const crawlEndT = Math.min(0.94, captureT + 0.28);
       const crawlBolt = buildLightningPath(
@@ -570,7 +521,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       );
       strokeBolt(crawlBolt, "rgba(192, 132, 252, 0.55)", "rgba(255, 255, 255, 0.9)", 1.2);
 
-      // 6. Metallic Lightsaber Hilt (emitter shroud + grip bands + pommel)
       ctx.save();
       ctx.lineCap = "butt";
       ctx.strokeStyle = "#64748b";
@@ -580,7 +530,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       ctx.lineTo(emitterX, emitterY);
       ctx.stroke();
 
-      // Dark ribbed grip section
       const gx1 = hiltEndX + (emitterX - hiltEndX) * 0.18;
       const gy1 = hiltEndY + (emitterY - hiltEndY) * 0.18;
       const gx2 = hiltEndX + (emitterX - hiltEndX) * 0.72;
@@ -594,7 +543,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Emitter ring highlight
       ctx.strokeStyle = "#e2e8f0";
       ctx.lineWidth = 17;
       ctx.beginPath();
@@ -603,7 +551,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       ctx.stroke();
       ctx.restore();
 
-      // 7. Blazing Plasma-Lightning Clash Capture Flare on the blade
       const flareRadius = 56 * (shouldAnimate ? 0.85 + Math.random() * 0.3 : 1);
       const clashGrad = ctx.createRadialGradient(capX, capY, 2, capX, capY, flareRadius);
       clashGrad.addColorStop(0, "rgba(255, 255, 255, 0.95)");
@@ -615,7 +562,6 @@ const StarWarsBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
       ctx.arc(capX, capY, flareRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      // 8. Flying electric clash sparks radiating from the capture point
       if (shouldAnimate) {
         for (let k = 0; k < 3; k++) {
           const angle = Math.random() * Math.PI * 2;
@@ -808,8 +754,11 @@ const DmcEmbersBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
   );
 };
 
-/** Apple Liquid Glass ambient luminous mesh gradient orbs */
-const AppleLiquidGlassBackdrop: React.FC<{ animated: boolean }> = ({ animated }) => {
+/** Apple Liquid Glass ambient luminous mesh gradient orbs + subtle Apple watermark */
+const AppleLiquidGlassBackdrop: React.FC<{ watermarkUrl: string | null; animated: boolean }> = ({
+  watermarkUrl,
+  animated,
+}) => {
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
       <div
@@ -827,65 +776,90 @@ const AppleLiquidGlassBackdrop: React.FC<{ animated: boolean }> = ({ animated })
           animated ? "irondock-liquid-float" : ""
         }`}
       />
-      <div className="fixed bottom-16 lg:bottom-5 right-5 opacity-[0.12] select-none">
-        <img
-          src="/themes/apple-logo.png"
-          alt=""
-          draggable={false}
-          className="h-32 w-32 object-contain"
-        />
-      </div>
+      {watermarkUrl && (
+        <div className="fixed bottom-16 lg:bottom-5 right-5 opacity-[0.12] select-none">
+          <img src={watermarkUrl} alt="" draggable={false} className="h-32 w-32 object-contain" />
+        </div>
+      )}
     </div>
   );
 };
 
-/** Authentic distribution watermark for Debian & SUSE Linux */
-const DistroWatermark: React.FC<{ themeId: "debian" | "suse" }> = ({ themeId }) => (
-  <div
-    aria-hidden="true"
-    className="pointer-events-none fixed bottom-16 lg:bottom-5 right-5 z-0 opacity-[0.14] select-none"
-  >
-    <ThemeEmblem
-      themeId={themeId}
-      className={themeId === "suse" ? "w-52 h-auto" : "h-36 w-36"}
-    />
-  </div>
-);
+/** Generic custom community wallpaper backdrop ("effect": "image_bg") */
+const CustomImageBackdrop: React.FC<{ bgUrl: string | null }> = ({ bgUrl }) => {
+  if (!bgUrl) return null;
+  return (
+    <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none">
+      <img src={bgUrl} alt="" draggable={false} className="h-full w-full object-cover opacity-[0.26]" />
+      <div className="absolute inset-0 bg-gradient-to-br from-black/75 via-black/45 to-black/35" />
+    </div>
+  );
+};
+
+/** Subtle distribution/brand watermark in bottom-right corner */
+const DistroWatermark: React.FC<{ watermarkUrl: string | null; wide?: boolean }> = ({
+  watermarkUrl,
+  wide = false,
+}) => {
+  if (!watermarkUrl) return null;
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed bottom-16 lg:bottom-5 right-5 z-0 opacity-[0.14] select-none"
+    >
+      <img
+        src={watermarkUrl}
+        alt=""
+        draggable={false}
+        className={wide ? "w-52 h-auto object-contain" : "h-36 w-36 object-contain"}
+      />
+    </div>
+  );
+};
 
 interface ThemeBackdropProps {
-  themeId: string;
+  theme?: CustomThemeDefinition | null;
   showMatrixRain: boolean;
   animationsEnabled: boolean;
 }
 
 export const ThemeBackdrop: React.FC<ThemeBackdropProps> = ({
-  themeId,
+  theme,
   showMatrixRain,
   animationsEnabled,
 }) => {
   if (showMatrixRain) {
     return <MatrixRainCanvas active={true} />;
   }
-  if (themeId === "apple") {
-    return <AppleLiquidGlassBackdrop animated={animationsEnabled} />;
+  if (!theme) return null;
+
+  const effect = theme.effect || "none";
+  const bgUrl = getThemeAssetUrl(theme.id, theme.background_asset);
+  const wmUrl = getThemeAssetUrl(theme.id, theme.watermark_asset || theme.emblem_asset);
+
+  if (effect === "apple_glass") {
+    return <AppleLiquidGlassBackdrop watermarkUrl={wmUrl} animated={animationsEnabled} />;
   }
-  if (themeId === "fma") {
-    return <FmaTransmutationBackdrop animated={animationsEnabled} />;
+  if (effect === "fma_circle") {
+    return <FmaTransmutationBackdrop imageUrl={bgUrl} animated={animationsEnabled} />;
   }
-  if (themeId === "dmc") {
+  if (effect === "dmc_embers") {
     return <DmcEmbersBackdrop animated={animationsEnabled} />;
   }
-  if (themeId === "ff7_cloud") {
-    return <Ff7Backdrop variant="cloud" animated={animationsEnabled} />;
+  if (effect === "ff7_cloud") {
+    return <Ff7Backdrop variant="cloud" bgUrl={bgUrl} animated={animationsEnabled} />;
   }
-  if (themeId === "ff7_sephiroth") {
-    return <Ff7Backdrop variant="sephiroth" animated={animationsEnabled} />;
+  if (effect === "ff7_sephiroth") {
+    return <Ff7Backdrop variant="sephiroth" bgUrl={bgUrl} animated={animationsEnabled} />;
   }
-  if (themeId === "star_wars") {
+  if (effect === "star_wars") {
     return <StarWarsBackdrop animated={animationsEnabled} />;
   }
-  if (themeId === "debian" || themeId === "suse") {
-    return <DistroWatermark themeId={themeId} />;
+  if (effect === "distro_watermark") {
+    return <DistroWatermark watermarkUrl={wmUrl} wide={theme.id === "suse"} />;
+  }
+  if (effect === "image_bg") {
+    return <CustomImageBackdrop bgUrl={bgUrl} />;
   }
   return null;
 };

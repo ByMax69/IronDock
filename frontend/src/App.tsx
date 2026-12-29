@@ -57,7 +57,7 @@ function parseStandaloneConsoleRoute(): { vmId: string; proto: ConsoleTab | null
 const Shell: React.FC = () => {
   const { user, loading, canOperate, logout } = useAuth();
   const { connected, host, vms, containers } = useRealtime();
-  const { effectiveConfig, darkMode, setDarkMode, showMatrixRain } = useUiConfig();
+  const { effectiveConfig, activeTheme, darkMode, setDarkMode, showMatrixRain } = useUiConfig();
   const {
     updateAvailable,
     currentBuildId,
@@ -306,7 +306,7 @@ const Shell: React.FC = () => {
   return (
     <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-pf-surface dark:bg-pf-surface-dark">
       <ThemeBackdrop
-        themeId={effectiveConfig.theme_id}
+        theme={activeTheme}
         showMatrixRain={showMatrixRain}
         animationsEnabled={effectiveConfig.matrix_rain_enabled}
       />
@@ -331,9 +331,9 @@ const Shell: React.FC = () => {
             <Menu className="h-5 w-5" />
           </button>
           <div className="flex items-center gap-2 min-w-0">
-            {["debian", "suse", "fma", "dmc", "apple", "matrix", "ff7_cloud", "ff7_sephiroth", "star_wars"].includes(effectiveConfig.theme_id) ? (
+            {activeTheme && (activeTheme.emblem_asset || (activeTheme.emblem_preset && activeTheme.emblem_preset !== "none")) ? (
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-white/10 ring-1 ring-white/15 overflow-hidden p-0.5">
-                <ThemeEmblem themeId={effectiveConfig.theme_id} className="h-6 w-6" />
+                <ThemeEmblem theme={activeTheme} className="h-6 w-6" />
               </div>
             ) : (
               <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-pf-blue text-white">

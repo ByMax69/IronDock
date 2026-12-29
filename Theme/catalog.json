@@ -1,0 +1,207 @@
+{
+  "schema_version": 1,
+  "store_name": "IronDock Official Theme Store",
+  "description": "Catalogue officiel des thèmes importables pour IronDock (OS, Jeux, Anime, Sci-Fi & Terminal).",
+  "themes": [
+    {
+      "id": "matrix",
+      "name": "Matrix Terminal",
+      "description": "Esthétique hacker phosphore vert, typographie monospace, lueur CRT et pluie numérique Matrix animée.",
+      "author": "IronDock",
+      "version": "1.0.0",
+      "category": "Tech & Terminal",
+      "base_mode": "dark",
+      "manifest_path": "matrix/theme.json",
+      "assets_path": "",
+      "has_sound": false,
+      "has_animation": true,
+      "preview": {
+        "bg": "#020803",
+        "card": "#061409",
+        "primary": "#00b84c",
+        "accent": "#00ff41",
+        "border": "#166534"
+      }
+    },
+    {
+      "id": "apple",
+      "name": "Apple Liquid Glass",
+      "description": "Design Liquid Glass (macOS / iOS) : verre translucide flouté, reflets spéculaires, menu clair, logo Apple brillant et orbes pastel.",
+      "author": "IronDock",
+      "version": "1.0.0",
+      "category": "OS & Systèmes",
+      "base_mode": "light",
+      "manifest_path": "apple/theme.json",
+      "assets_path": "apple/assets",
+      "has_sound": false,
+      "has_animation": true,
+      "preview": {
+        "bg": "#ebf2fc",
+        "card": "#ffffff",
+        "primary": "#0071e3",
+        "accent": "#a78bfa",
+        "border": "#fbcfe8"
+      }
+    },
+    {
+      "id": "debian",
+      "name": "Debian Linux",
+      "description": "Vrai logo officiel Debian (#d70a53) en emblème et filigrane sur fond charbon sobre et lisible.",
+      "author": "IronDock",
+      "version": "1.0.0",
+      "category": "OS & Systèmes",
+      "base_mode": "dark",
+      "manifest_path": "debian/theme.json",
+      "assets_path": "debian/assets",
+      "has_sound": false,
+      "has_animation": false,
+      "preview": {
+        "bg": "#141013",
+        "card": "#1e171c",
+        "primary": "#d70a53",
+        "accent": "#fb7185",
+        "border": "#5c1d38"
+      }
+    },
+    {
+      "id": "suse",
+      "name": "SUSE Linux (Chameleon)",
+      "description": "Vrai logo officiel caméléon SUSE (#30ba78 & #73ba25) en emblème et filigrane sur fond forêt sombre.",
+      "author": "IronDock",
+      "version": "1.0.0",
+      "category": "OS & Systèmes",
+      "base_mode": "dark",
+      "manifest_path": "suse/theme.json",
+      "assets_path": "suse/assets",
+      "has_sound": false,
+      "has_animation": false,
+      "preview": {
+        "bg": "#0c1b17",
+        "card": "#122620",
+        "primary": "#30ba78",
+        "accent": "#73ba25",
+        "border": "#1f5141"
+      }
+    },
+    {
+      "id": "fma",
+      "name": "Fullmetal Alchemist: Brotherhood",
+      "description": "Croix de Flamel + véritable cercle de transmutation humaine vectorisé en rotation animée, rouge carmin et or d'Amestris.",
+      "author": "IronDock",
+      "version": "1.0.0",
+      "category": "Anime & Pop Culture",
+      "base_mode": "dark",
+      "manifest_path": "fma/theme.json",
+      "assets_path": "fma/assets",
+      "has_sound": false,
+      "has_animation": true,
+      "preview": {
+        "bg": "#14100d",
+        "card": "#1f1813",
+        "primary": "#b91c1c",
+        "accent": "#eab308",
+        "border": "#78350f"
+      }
+    },
+    {
+      "id": "dmc",
+      "name": "Devil May Cry",
+      "description": "Épées Rebellion & Yamato, braises cramoisies, éclairs/entailles bleu électrique animés et filigrane rang SSS.",
+      "author": "IronDock",
+      "version": "1.0.0",
+      "category": "Jeux Vidéo",
+      "base_mode": "dark",
+      "manifest_path": "dmc/theme.json",
+      "assets_path": "",
+      "has_sound": false,
+      "has_animation": true,
+      "preview": {
+        "bg": "#0b090e",
+        "card": "#16111c",
+        "primary": "#dc2626",
+        "accent": "#38bdf8",
+        "border": "#5b1a36"
+      }
+    },
+    {
+      "id": "ff7_cloud",
+      "name": "Final Fantasy VII — Cloud",
+      "description": "Option Cloud Strife : visuel officiel Midgar & Buster Sword, particules Mako et son de validation Final Fantasy VII.",
+      "author": "IronDock",
+      "version": "1.0.0",
+      "category": "Jeux Vidéo",
+      "base_mode": "dark",
+      "manifest_path": "ff7_cloud/theme.json",
+      "assets_path": "ff7_cloud/assets",
+      "has_sound": true,
+      "has_animation": true,
+      "preview": {
+        "bg": "#061110",
+        "card": "#0b1b19",
+        "primary": "#0d9488",
+        "accent": "#2dd4bf",
+        "border": "#134e4a"
+      }
+    },
+    {
+      "id": "ff7_sephiroth",
+      "name": "Final Fantasy VII — Sephiroth",
+      "description": "Option Sephiroth de face animé avec sa Masamune (reflet lame, braises, plumes noires) et son de validation FF7.",
+      "author": "IronDock",
+      "version": "1.0.0",
+      "category": "Jeux Vidéo",
+      "base_mode": "dark",
+      "manifest_path": "ff7_sephiroth/theme.json",
+      "assets_path": "ff7_sephiroth/assets",
+      "has_sound": true,
+      "has_animation": true,
+      "preview": {
+        "bg": "#120807",
+        "card": "#1d0e0c",
+        "primary": "#ea580c",
+        "accent": "#fb923c",
+        "border": "#7c2d12"
+      }
+    },
+    {
+      "id": "star_wars",
+      "name": "Star Wars (Sabre Laser & Force)",
+      "description": "Sabre laser animé capturant des éclairs de Force dans l'espace profond + bruitage sabre laser / Force à chaque validation.",
+      "author": "IronDock",
+      "version": "1.0.0",
+      "category": "Cinéma & Sci-Fi",
+      "base_mode": "dark",
+      "manifest_path": "star_wars/theme.json",
+      "assets_path": "",
+      "has_sound": true,
+      "has_animation": true,
+      "preview": {
+        "bg": "#050811",
+        "card": "#0b1222",
+        "primary": "#0ea5e9",
+        "accent": "#c084fc",
+        "border": "#2e4270"
+      }
+    },
+    {
+      "id": "ocean",
+      "name": "Ocean Deep",
+      "description": "Palette bleu nuit / cyan à fort contraste pensée pour les salles serveurs et la supervision 24/7.",
+      "author": "IronDock",
+      "version": "1.0.0",
+      "category": "Tech & Terminal",
+      "base_mode": "dark",
+      "manifest_path": "ocean/theme.json",
+      "assets_path": "",
+      "has_sound": false,
+      "has_animation": false,
+      "preview": {
+        "bg": "#0a1222",
+        "card": "#101c34",
+        "primary": "#0284c7",
+        "accent": "#38bdf8",
+        "border": "#1e3a5f"
+      }
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 
 from app.core.audit import record_audit_event
 from app.core.security import AuthenticatedUser, extract_client_ip, require_role
@@ -29,6 +30,9 @@ from app.models.schemas import (
     SmartScheduleUpdate,
     TelemetrySettingsResponse,
     TelemetrySettingsUpdate,
+    ThemeImportRequest,
+    ThemeStoreCatalogResponse,
+    ThemeStoreConfigUpdate,
     TmpfsCreateRequest,
     TmpfsListResponse,
     TmpfsMountInfo,
@@ -442,3 +446,144 @@ async def update_ui_settings(
     )
     await services.telemetry_hub.broadcast_now(force_inventory=True)
     return updated
+
+
+# --- Git Theme Store, Import, Delete & Validated Theme Assets ---
+@router.get("/ui/themes/store", response_model=ThemeStoreCatalogResponse)
+async def get_theme_store_catalog(
+    repo_url: str | None = Query(default=None, max_length=256),
+    branch: str | None = Query(default=None, max_length=64),
+    source: str = Query(default="auto", pattern="^(auto|git|local)$"),
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> ThemeStoreCatalogResponse:
+    try:
+        return await services.theme_store_service.fetch_catalog(
+            repo_url=repo_url,
+            branch=branch,
+            source=source,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/ui/themes/store/config", response_model=UiSettings)
+async def update_theme_store_config(
+    body: ThemeStoreConfigUpdate,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("admin")),
+    services: ServiceContainer = Depends(get_services),
+) -> UiSettings:
+    clean_url = body.repo_url.strip()
+    if clean_url and clean_url.lower() != "local":
+        try:
+            from app.services.theme_store_service import resolve_git_theme_base_url, validate_remote_store_url
+
+            base_url = resolve_git_theme_base_url(clean_url, body.branch)
+            validate_remote_store_url(base_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    updated = await asyncio.to_thread(
+        services.ui_settings_service.update_store_config,
+        body.repo_url,
+        body.branch,
+    )
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="ui.theme_store.config",
+        target=f"{updated.theme_store_repo_url}@{updated.theme_store_branch}",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    return updated
+
+
+@router.post("/ui/themes/import", response_model=UiSettings)
+async def import_ui_theme(
+    body: ThemeImportRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("admin")),
+    services: ServiceContainer = Depends(get_services),
+) -> UiSettings:
+    try:
+        if body.store_theme_id:
+            updated = await services.theme_store_service.import_from_store(
+                store_theme_id=body.store_theme_id,
+                repo_url=body.repo_url,
+                branch=body.branch,
+                source=body.source,
+                activate=body.activate,
+            )
+            target_label = f"store:{body.store_theme_id}"
+        elif body.theme_definition is not None:
+            updated = await asyncio.to_thread(
+                services.theme_store_service.import_from_json,
+                body.theme_definition,
+                body.activate,
+            )
+            target_label = f"json:{body.theme_definition.id}"
+        else:
+            raise HTTPException(
+                status_code=422,
+                detail="Fournissez soit 'store_theme_id' (Store Git), soit 'theme_definition' (JSON).",
+            )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="ui.theme.import",
+        target=target_label,
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    return updated
+
+
+@router.delete("/ui/themes/{theme_id}", response_model=UiSettings)
+async def delete_ui_theme(
+    theme_id: str,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_role("admin")),
+    services: ServiceContainer = Depends(get_services),
+) -> UiSettings:
+    try:
+        updated = await asyncio.to_thread(services.theme_store_service.delete_theme, theme_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="ui.theme.delete",
+        target=theme_id,
+        outcome="success",
+        client_ip=extract_client_ip(request),
+    )
+    return updated
+
+
+@router.get("/ui/themes/{theme_id}/assets/{filename}", include_in_schema=False)
+async def get_ui_theme_asset(
+    theme_id: str,
+    filename: str,
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> FileResponse:
+    try:
+        file_path, media_type = services.theme_store_service.resolve_asset_file(theme_id, filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return FileResponse(
+        str(file_path),
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=3600"},
+    )

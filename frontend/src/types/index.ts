@@ -537,9 +537,41 @@ export interface ModulesConfig {
   tmpfs: boolean;
 }
 
+export type ThemeStylePreset =
+  | "none"
+  | "matrix"
+  | "apple"
+  | "debian"
+  | "suse"
+  | "fma"
+  | "dmc"
+  | "ff7_cloud"
+  | "ff7_sephiroth"
+  | "star_wars"
+  | "ocean";
+
+export type ThemeEffectType =
+  | "none"
+  | "matrix_rain"
+  | "apple_glass"
+  | "fma_circle"
+  | "dmc_embers"
+  | "ff7_cloud"
+  | "ff7_sephiroth"
+  | "star_wars"
+  | "distro_watermark"
+  | "image_bg";
+
+export type ThemeSoundPack = "none" | "ff7" | "star_wars";
+export type ThemeEmblemPreset = "none" | "matrix" | "fma" | "dmc" | "star_wars";
+
 export interface CustomThemeDefinition {
   id: string;
   name: string;
+  description?: string;
+  author?: string;
+  version?: string;
+  category?: string;
   base_mode: "dark" | "light";
   primary: string;
   accent: string;
@@ -550,6 +582,14 @@ export interface CustomThemeDefinition {
   border: string;
   monospace: boolean;
   matrix_rain: boolean;
+  style_preset?: ThemeStylePreset;
+  effect?: ThemeEffectType;
+  sound_pack?: ThemeSoundPack;
+  emblem_preset?: ThemeEmblemPreset;
+  emblem_asset?: string;
+  background_asset?: string;
+  watermark_asset?: string;
+  source?: "custom" | "store" | "json";
 }
 
 export interface UiSettings {
@@ -559,5 +599,56 @@ export interface UiSettings {
   theme_id: string;
   shape_style: ShapeStyle;
   matrix_rain_enabled: boolean;
+  theme_store_repo_url: string;
+  theme_store_branch: string;
   custom_themes: CustomThemeDefinition[];
+}
+
+export interface ThemeStorePreview {
+  bg: string;
+  card: string;
+  primary: string;
+  accent: string;
+  border: string;
+}
+
+export interface ThemeStoreItem {
+  id: string;
+  name: string;
+  description: string;
+  author: string;
+  version: string;
+  category: string;
+  base_mode: "dark" | "light";
+  manifest_path: string;
+  assets_path: string;
+  has_sound: boolean;
+  has_animation: boolean;
+  installed: boolean;
+  preview: ThemeStorePreview;
+}
+
+export interface ThemeStoreCatalogResponse {
+  store_name: string;
+  description: string;
+  repo_url: string;
+  branch: string;
+  source_used: "git" | "local";
+  resolved_catalog_url: string;
+  warning?: string | null;
+  items: ThemeStoreItem[];
+}
+
+export interface ThemeStoreConfigUpdate {
+  repo_url: string;
+  branch: string;
+}
+
+export interface ThemeImportRequest {
+  store_theme_id?: string;
+  repo_url?: string;
+  branch?: string;
+  source?: "auto" | "git" | "local";
+  activate?: boolean;
+  theme_definition?: CustomThemeDefinition;
 }

@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Box,
   CheckCircle2,
+  Download,
+  GitBranch,
   GripVertical,
   HardDrive,
   LayoutGrid,
@@ -11,18 +13,21 @@ import {
   Network,
   Palette,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   ShieldCheck,
   Sparkles,
+  Store,
   Trash2,
+  Upload,
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { api } from "../api/client";
 import { ThemeEmblem } from "./ThemeBackdropAndEmblem";
 import { useAuth } from "../context/AuthContext";
 import { useUiConfig } from "../context/UiConfigContext";
-import { hasThemeSound, playThemeConfirmSound } from "../themes/soundEffects";
 import {
   BUILTIN_THEMES,
   DASHBOARD_SECTION_LABELS,
@@ -31,12 +36,16 @@ import {
   NAV_SECTION_LABELS,
   SHAPE_STYLES,
 } from "../themes/registry";
+import { hasThemeSound, playThemeConfirmSound } from "../themes/soundEffects";
 import type {
   CustomThemeDefinition,
   DashboardSectionId,
   ModulesConfig,
   NavSectionId,
   ShapeStyle,
+  ThemeEffectType,
+  ThemeSoundPack,
+  ThemeStoreCatalogResponse,
   UiSettings,
 } from "../types";
 
@@ -98,12 +107,14 @@ export const AppearanceSettingsPanel: React.FC = () => {
   const {
     serverConfig,
     effectiveConfig,
+    activeTheme,
     soundEnabled,
     setSoundEnabled,
     hasLocalOverrides,
     updateLocalPrefs,
     clearLocalPrefs,
     saveServerConfig,
+    syncServerConfig,
   } = useUiConfig();
 
   const [draft, setDraft] = useState<UiSettings>(effectiveConfig);
@@ -112,11 +123,22 @@ export const AppearanceSettingsPanel: React.FC = () => {
   const [draggingDashId, setDraggingDashId] = useState<DashboardSectionId | null>(null);
   const [draggingNavId, setDraggingNavId] = useState<NavSectionId | null>(null);
 
+  // Git Theme Store state
+  const [storeOpen, setStoreOpen] = useState(true);
+  const [storeRepoUrl, setStoreRepoUrl] = useState(effectiveConfig.theme_store_repo_url);
+  const [storeBranch, setStoreBranch] = useState(effectiveConfig.theme_store_branch);
+  const [storeCatalog, setStoreCatalog] = useState<ThemeStoreCatalogResponse | null>(null);
+  const [storeLoading, setStoreLoading] = useState(false);
+  const [storeBusyId, setStoreBusyId] = useState<string | null>(null);
+  const [storeFilter, setStoreFilter] = useState("");
+
   // Custom Theme Builder state
   const [builderOpen, setBuilderOpen] = useState(false);
+  const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
   const [newTheme, setNewTheme] = useState<CustomThemeDefinition>({
     id: "cyber-amber",
     name: "Cyber Amber",
+    description: "Palette personnalisée ambre haute lisibilité.",
     base_mode: "dark",
     primary: "#d97706",
     accent: "#fbbf24",
@@ -127,15 +149,46 @@ export const AppearanceSettingsPanel: React.FC = () => {
     border: "#78350f",
     monospace: true,
     matrix_rain: false,
+    style_preset: "none",
+    effect: "none",
+    sound_pack: "none",
+    emblem_preset: "none",
+    emblem_asset: "",
+    background_asset: "",
+    watermark_asset: "",
+    source: "custom",
   });
 
   useEffect(() => {
     setDraft(effectiveConfig);
+    setStoreRepoUrl(effectiveConfig.theme_store_repo_url);
+    setStoreBranch(effectiveConfig.theme_store_branch);
   }, [effectiveConfig]);
+
+  const loadThemeStore = async (opts?: { repoUrl?: string; branch?: string; source?: "auto" | "git" | "local" }) => {
+    setStoreLoading(true);
+    try {
+      const cat = await api.getThemeStore({
+        repo_url: opts?.repoUrl ?? storeRepoUrl,
+        branch: opts?.branch ?? storeBranch,
+        source: opts?.source ?? "auto",
+      });
+      setStoreCatalog(cat);
+    } catch (err: any) {
+      setToast({ type: "err", msg: err?.message || "Impossible de charger le Store de thèmes Git." });
+    } finally {
+      setStoreLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (storeOpen && !storeCatalog && !storeLoading) {
+      loadThemeStore();
+    }
+  }, [storeOpen]);
 
   const applyImmediate = (next: UiSettings) => {
     setDraft(next);
-    // Live preview for theme, shape, order, matrix rain immediately
     updateLocalPrefs({
       dashboard_order: next.dashboard_order,
       nav_order: next.nav_order,
@@ -145,10 +198,10 @@ export const AppearanceSettingsPanel: React.FC = () => {
     });
   };
 
-  const selectTheme = (themeId: string) => {
+  const selectTheme = (themeId: string, soundPack?: string) => {
     applyImmediate({ ...draft, theme_id: themeId });
-    if (soundEnabled && hasThemeSound(themeId)) {
-      playThemeConfirmSound(themeId);
+    if (soundEnabled && hasThemeSound(themeId, soundPack)) {
+      playThemeConfirmSound(themeId, soundPack);
     }
   };
 
@@ -157,13 +210,127 @@ export const AppearanceSettingsPanel: React.FC = () => {
     setSaving(true);
     setToast(null);
     try {
-      await saveServerConfig(draft);
+      await saveServerConfig({
+        ...draft,
+        theme_store_repo_url: storeRepoUrl,
+        theme_store_branch: storeBranch,
+      });
       setToast({
         type: "ok",
         msg: "Configuration des modules, de l'ordre d'affichage, du thème et des formes enregistrée sur le serveur.",
       });
     } catch (err: any) {
       setToast({ type: "err", msg: err?.message || "Échec de l'enregistrement sur le serveur." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveStoreRepo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    setSaving(true);
+    setToast(null);
+    try {
+      const updated = await api.updateThemeStoreConfig({
+        repo_url: storeRepoUrl.trim() || "local",
+        branch: storeBranch.trim() || "main",
+      });
+      syncServerConfig(updated);
+      await loadThemeStore({ repoUrl: updated.theme_store_repo_url, branch: updated.theme_store_branch, source: "auto" });
+      setToast({
+        type: "ok",
+        msg: `Lien Git du Store enregistré (${updated.theme_store_repo_url} • branche ${updated.theme_store_branch}).`,
+      });
+    } catch (err: any) {
+      setToast({ type: "err", msg: err?.message || "URL Git invalide ou refusée." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleImportFromStore = async (themeId: string, activate = true) => {
+    if (!isAdmin) return;
+    setStoreBusyId(themeId);
+    setToast(null);
+    try {
+      const updated = await api.importTheme({
+        store_theme_id: themeId,
+        repo_url: storeRepoUrl,
+        branch: storeBranch,
+        source: storeCatalog?.source_used || "auto",
+        activate,
+      });
+      syncServerConfig(updated);
+      const imported = updated.custom_themes.find((t) => t.id === themeId);
+      if (activate && soundEnabled && imported && hasThemeSound(imported.id, imported.sound_pack)) {
+        playThemeConfirmSound(imported.id, imported.sound_pack);
+      }
+      setStoreCatalog((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((it) => (it.id === themeId ? { ...it, installed: true } : it)),
+            }
+          : prev
+      );
+      setToast({
+        type: "ok",
+        msg: `Thème « ${imported?.name || themeId} » importé${activate ? " et activé" : ""} avec succès.`,
+      });
+    } catch (err: any) {
+      setToast({ type: "err", msg: err?.message || "Échec de l'importation du thème." });
+    } finally {
+      setStoreBusyId(null);
+    }
+  };
+
+  const handleDeleteTheme = async (themeId: string, themeName: string) => {
+    if (!isAdmin) return;
+    setStoreBusyId(themeId);
+    setToast(null);
+    try {
+      const updated = await api.deleteTheme(themeId);
+      syncServerConfig(updated);
+      setStoreCatalog((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((it) => (it.id === themeId ? { ...it, installed: false } : it)),
+            }
+          : prev
+      );
+      setToast({ type: "ok", msg: `Thème « ${themeName} » supprimé.` });
+    } catch (err: any) {
+      setToast({ type: "err", msg: err?.message || "Impossible de supprimer ce thème." });
+    } finally {
+      setStoreBusyId(null);
+    }
+  };
+
+  const handleJsonFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !isAdmin) return;
+    setSaving(true);
+    setToast(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as CustomThemeDefinition;
+      const updated = await api.importTheme({
+        theme_definition: {
+          ...parsed,
+          source: "json",
+        },
+        activate: true,
+      });
+      syncServerConfig(updated);
+      setToast({ type: "ok", msg: `Thème JSON « ${parsed.name || parsed.id} » importé et activé.` });
+    } catch (err: any) {
+      setToast({
+        type: "err",
+        msg: err?.message || "Fichier JSON de thème invalide (vérifiez id, name et couleurs #RRGGBB).",
+      });
     } finally {
       setSaving(false);
     }
@@ -177,6 +344,8 @@ export const AppearanceSettingsPanel: React.FC = () => {
       try {
         await saveServerConfig({
           ...DEFAULT_UI_SETTINGS,
+          theme_store_repo_url: storeRepoUrl,
+          theme_store_branch: storeBranch,
           custom_themes: draft.custom_themes,
         });
         setToast({ type: "ok", msg: "Affichage réinitialisé aux valeurs par défaut (thème de base + rectangle)." });
@@ -201,10 +370,10 @@ export const AppearanceSettingsPanel: React.FC = () => {
       .replace(/[^a-z0-9_-]+/g, "-")
       .replace(/^-+|-+$/g, "");
 
-    if (slug.length < 2 || BUILTIN_THEMES.some((t) => t.id === slug)) {
+    if (slug.length < 2 || slug === "default") {
       setToast({
         type: "err",
-        msg: "Identifiant de thème invalide ou réservé (choisissez ex. 'mon-theme').",
+        msg: "Identifiant de thème invalide ou réservé ('default' est protégé).",
       });
       return;
     }
@@ -226,39 +395,19 @@ export const AppearanceSettingsPanel: React.FC = () => {
       ...newTheme,
       id: slug,
       name: newTheme.name.trim() || slug,
-    };
-    const nextCustom = [...draft.custom_themes.filter((t) => t.id !== slug), cleanTheme];
-    const nextDraft: UiSettings = {
-      ...draft,
-      custom_themes: nextCustom,
-      theme_id: slug,
+      source: "custom",
     };
     setSaving(true);
     try {
-      await saveServerConfig(nextDraft);
+      const updated = await api.importTheme({
+        theme_definition: cleanTheme,
+        activate: true,
+      });
+      syncServerConfig(updated);
       setBuilderOpen(false);
-      setToast({ type: "ok", msg: `Thème personnalisé « ${cleanTheme.name} » créé et activé.` });
+      setToast({ type: "ok", msg: `Thème personnalisé « ${cleanTheme.name} » ajouté et activé.` });
     } catch (err: any) {
       setToast({ type: "err", msg: err?.message || "Impossible d'enregistrer le thème personnalisé." });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDeleteCustomTheme = async (themeId: string) => {
-    if (!isAdmin) return;
-    const nextCustom = draft.custom_themes.filter((t) => t.id !== themeId);
-    const nextDraft: UiSettings = {
-      ...draft,
-      custom_themes: nextCustom,
-      theme_id: draft.theme_id === themeId ? "default" : draft.theme_id,
-    };
-    setSaving(true);
-    try {
-      await saveServerConfig(nextDraft);
-      setToast({ type: "ok", msg: "Thème personnalisé supprimé." });
-    } catch (err: any) {
-      setToast({ type: "err", msg: err?.message || "Impossible de supprimer le thème." });
     } finally {
       setSaving(false);
     }
@@ -280,14 +429,29 @@ export const AppearanceSettingsPanel: React.FC = () => {
     draft.shape_style !== serverConfig.shape_style ||
     draft.matrix_rain_enabled !== serverConfig.matrix_rain_enabled;
 
+  const filteredStoreItems = (storeCatalog?.items || []).filter((it) => {
+    const q = storeFilter.trim().toLowerCase();
+    if (!q) return true;
+    return `${it.name} ${it.id} ${it.category} ${it.description}`.toLowerCase().includes(q);
+  });
+
   return (
     <div className="space-y-5">
+      {/* Hidden JSON file picker for local theme import */}
+      <input
+        ref={jsonFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        onChange={handleJsonFileImport}
+        className="hidden"
+      />
+
       {/* Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-slate-500 dark:text-slate-400">
           {isAdmin
-            ? "Activez uniquement les modules utiles, réorganisez l'ordre d'affichage et choisissez votre thème et style de formes."
-            : "Personnalisez localement l'ordre d'affichage, votre thème (Base, Matrix…) et le style de formes sur cet appareil."}
+            ? "Activez uniquement les modules utiles, réorganisez l'ordre par glisser-déposer et importez ou supprimez vos thèmes depuis le Store Git."
+            : "Personnalisez localement l'ordre d'affichage, le thème actif parmi ceux installés et le style de formes sur cet appareil."}
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -394,7 +558,6 @@ export const AppearanceSettingsPanel: React.FC = () => {
           2. ORDRE D'AFFICHAGE PERSONNALISABLE (GLISSER-DÉPOSER FLUIDE)
          ================================================================ */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Dashboard Sections Order */}
         <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-3">
           <div className="border-b border-slate-200 dark:border-slate-700 pb-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">Ordre des blocs du Dashboard</h2>
@@ -481,7 +644,6 @@ export const AppearanceSettingsPanel: React.FC = () => {
           </div>
         </div>
 
-        {/* Navigation Menu Order */}
         <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-3">
           <div className="border-b border-slate-200 dark:border-slate-700 pb-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">Ordre du menu de navigation</h2>
@@ -566,37 +728,63 @@ export const AppearanceSettingsPanel: React.FC = () => {
       </div>
 
       {/* ================================================================
-          3. THÈMES (BASE, MATRIX, OCEAN & CRÉATEUR PERSONNALISÉ)
+          3. THÈMES INSTALLÉS (ACTIVER, AJOUTER, IMPORTER OU SUPPRIMER)
          ================================================================ */}
       <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-2.5">
           <div className="flex items-center gap-2">
             <Palette className="h-4 w-4 text-pf-blue dark:text-pf-blue-light" />
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Thèmes visuels (Base OpenShift, Matrix &amp; Personnalisés)
+              Thèmes installés ({1 + draft.custom_themes.length})
             </h2>
           </div>
-          {isAdmin && (
+
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setBuilderOpen((v) => !v)}
-              className="inline-flex items-center gap-1 rounded border border-pf-blue px-2.5 py-1 text-xs font-semibold text-pf-blue dark:text-pf-blue-light hover:bg-pf-blue hover:text-white transition"
+              onClick={() => setStoreOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-semibold transition ${
+                storeOpen
+                  ? "border-pf-blue bg-pf-blue text-white"
+                  : "border-pf-blue text-pf-blue dark:text-pf-blue-light hover:bg-pf-blue hover:text-white"
+              }`}
             >
-              <Plus className="h-3.5 w-3.5" />
-              {builderOpen ? "Masquer le créateur" : "Créer un thème personnalisé"}
+              <Store className="h-3.5 w-3.5" />
+              {storeOpen ? "Masquer le Store Git" : "Ouvrir le Store de thèmes Git"}
             </button>
-          )}
+
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => jsonFileInputRef.current?.click()}
+                  disabled={saving}
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-600 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-pf-blue"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Importer JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBuilderOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-600 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-pf-blue"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {builderOpen ? "Fermer le créateur" : "Créer un thème"}
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
-        {/* Built-in Themes (non-FF7) + Unified Final Fantasy VII card with Cloud / Sephiroth options */}
+        {/* Installed Themes Grid: Protected Base Theme + Imported / Custom Themes */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          {BUILTIN_THEMES.filter((t) => t.id !== "ff7_cloud" && t.id !== "ff7_sephiroth").map((t) => {
+          {BUILTIN_THEMES.map((t) => {
             const active = draft.theme_id === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
-                data-no-theme-sfx={hasThemeSound(t.id) ? "true" : undefined}
                 onClick={() => selectTheme(t.id)}
                 className={`text-left rounded border p-3.5 transition space-y-2 ${
                   active
@@ -605,15 +793,17 @@ export const AppearanceSettingsPanel: React.FC = () => {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <ThemeEmblem themeId={t.id} className="h-6 w-6 shrink-0" />
-                    <span className="font-bold text-slate-900 dark:text-white truncate">{t.name}</span>
-                  </div>
-                  {active && (
-                    <span className="rounded-full bg-pf-blue px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
-                      Actif
+                  <span className="font-bold text-slate-900 dark:text-white truncate">{t.name}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="rounded bg-slate-200/80 dark:bg-slate-700 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300">
+                      Base
                     </span>
-                  )}
+                    {active && (
+                      <span className="rounded-full bg-pf-blue px-2 py-0.5 text-[10px] font-bold text-white">
+                        Actif
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">{t.description}</p>
                 <div className="flex items-center gap-1.5 pt-1">
@@ -631,114 +821,14 @@ export const AppearanceSettingsPanel: React.FC = () => {
             );
           })}
 
-          {/* Dedicated Final Fantasy VII Theme Card with Cloud & Sephiroth Options */}
-          {(() => {
-            const isCloud = draft.theme_id === "ff7_cloud";
-            const isSephiroth = draft.theme_id === "ff7_sephiroth";
-            const isFf7Active = isCloud || isSephiroth;
-            const previewBg = isSephiroth ? "/themes/ff7-sephiroth-bg.webp" : "/themes/ff7-cloud-bg.webp";
-            const activeMeta = BUILTIN_THEMES.find(
-              (t) => t.id === (isSephiroth ? "ff7_sephiroth" : "ff7_cloud")
-            )!;
-            return (
-              <div
-                onClick={() => {
-                  if (!isFf7Active) selectTheme("ff7_cloud");
-                }}
-                className={`cursor-pointer rounded border p-3.5 transition space-y-2.5 flex flex-col justify-between ${
-                  isFf7Active
-                    ? "border-pf-blue ring-2 ring-pf-blue/30 bg-pf-blue/5"
-                    : "border-pf-border dark:border-pf-border-dark hover:border-pf-blue"
-                }`}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <ThemeEmblem
-                        themeId={isSephiroth ? "ff7_sephiroth" : "ff7_cloud"}
-                        className="h-6 w-6 shrink-0"
-                      />
-                      <span className="font-bold text-slate-900 dark:text-white truncate">
-                        Final Fantasy VII
-                      </span>
-                    </div>
-                    {isFf7Active && (
-                      <span className="rounded-full bg-pf-blue px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
-                        {isSephiroth ? "Sephiroth" : "Cloud"}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Real artwork mini preview */}
-                  <div className="relative h-16 w-full overflow-hidden rounded border border-slate-500/30">
-                    <img
-                      src={previewBg}
-                      alt={isSephiroth ? "Aperçu FF7 Sephiroth" : "Aperçu FF7 Cloud"}
-                      className="h-full w-full object-cover"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
-                    <span className="absolute bottom-1 left-2 text-[10px] font-semibold text-white drop-shadow">
-                      {isSephiroth ? "Nibelheim • Masamune" : "Midgar • Buster Sword & Mako"}
-                    </span>
-                  </div>
-
-                  {/* Option switcher: Cloud vs Sephiroth */}
-                  <div className="grid grid-cols-2 gap-1.5" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      data-no-theme-sfx="true"
-                      onClick={() => selectTheme("ff7_cloud")}
-                      className={`inline-flex items-center justify-center gap-1.5 rounded border px-2 py-1.5 text-[11px] font-semibold transition ${
-                        isCloud
-                          ? "border-teal-400 bg-teal-600 text-white shadow-sm"
-                          : "border-slate-300 dark:border-slate-600 bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:border-teal-400"
-                      }`}
-                    >
-                      <ThemeEmblem themeId="ff7_cloud" className="h-4 w-4 shrink-0" />
-                      <span>Cloud</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-no-theme-sfx="true"
-                      onClick={() => selectTheme("ff7_sephiroth")}
-                      className={`inline-flex items-center justify-center gap-1.5 rounded border px-2 py-1.5 text-[11px] font-semibold transition ${
-                        isSephiroth
-                          ? "border-orange-400 bg-orange-600 text-white shadow-sm"
-                          : "border-slate-300 dark:border-slate-600 bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:border-orange-400"
-                      }`}
-                    >
-                      <ThemeEmblem themeId="ff7_sephiroth" className="h-4 w-4 shrink-0" />
-                      <span>Sephiroth</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 pt-0.5">
-                  {[
-                    activeMeta.preview.bg,
-                    activeMeta.preview.card,
-                    activeMeta.preview.primary,
-                    activeMeta.preview.accent,
-                    activeMeta.preview.border,
-                  ].map((col, i) => (
-                    <span
-                      key={i}
-                      className="h-4 w-6 rounded border border-slate-500/40"
-                      style={{ backgroundColor: col }}
-                    />
-                  ))}
-                </div>
-              </div>
-            );
-          })()}
-
-          {/* Custom Themes */}
           {draft.custom_themes.map((ct) => {
             const active = draft.theme_id === ct.id;
+            const busy = storeBusyId === ct.id;
             return (
               <div
                 key={ct.id}
-                onClick={() => applyImmediate({ ...draft, theme_id: ct.id })}
+                data-no-theme-sfx={hasThemeSound(ct.id, ct.sound_pack) ? "true" : undefined}
+                onClick={() => selectTheme(ct.id, ct.sound_pack)}
                 className={`cursor-pointer rounded border p-3.5 transition space-y-2 ${
                   active
                     ? "border-pf-blue ring-2 ring-pf-blue/30 bg-pf-blue/5"
@@ -746,8 +836,11 @@ export const AppearanceSettingsPanel: React.FC = () => {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-900 dark:text-white truncate">{ct.name}</span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ThemeEmblem theme={ct} className="h-6 w-6 shrink-0" />
+                    <span className="font-bold text-slate-900 dark:text-white truncate">{ct.name}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {active && (
                       <span className="rounded-full bg-pf-blue px-2 py-0.5 text-[10px] font-bold text-white">
                         Actif
@@ -756,36 +849,49 @@ export const AppearanceSettingsPanel: React.FC = () => {
                     {isAdmin && (
                       <button
                         type="button"
+                        disabled={busy}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleDeleteCustomTheme(ct.id);
+                          handleDeleteTheme(ct.id, ct.name);
                         }}
                         title="Supprimer ce thème"
-                        className="rounded p-1 text-red-500 hover:bg-red-500/10"
+                        className="rounded p-1 text-red-500 hover:bg-red-500/15 disabled:opacity-40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
                 </div>
-                <div className="text-[11px] text-slate-500 font-mono">
-                  Personnalisé ({ct.base_mode}) {ct.monospace ? "• Mono" : ""} {ct.matrix_rain ? "• Matrix" : ""}
-                </div>
-                <div className="flex items-center gap-1.5 pt-1">
-                  {[ct.surface, ct.card, ct.primary, ct.accent, ct.border].map((col, i) => (
-                    <span
-                      key={i}
-                      className="h-4 w-6 rounded border border-slate-500/40"
-                      style={{ backgroundColor: col }}
-                    />
-                  ))}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                  {ct.description || `Thème ${ct.source === "store" ? "importé du Store Git" : "personnalisé"} (${ct.base_mode}).`}
+                </p>
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <div className="flex items-center gap-1.5">
+                    {[ct.surface, ct.card, ct.primary, ct.accent, ct.border].map((col, i) => (
+                      <span
+                        key={i}
+                        className="h-4 w-5 rounded border border-slate-500/40"
+                        style={{ backgroundColor: col }}
+                      />
+                    ))}
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {ct.source === "store" ? "Git Store" : ct.source === "json" ? "JSON" : "Perso"}
+                    {ct.sound_pack && ct.sound_pack !== "none" ? " • Son" : ""}
+                  </span>
                 </div>
               </div>
             );
           })}
         </div>
 
-        {/* Background Animations & Theme Validation Sound Effects Toggles */}
+        {draft.custom_themes.length === 0 && (
+          <div className="rounded border border-dashed border-slate-300 dark:border-slate-700 p-3 text-xs text-slate-500 dark:text-slate-400">
+            Aucun thème supplémentaire installé pour le moment. Importez Matrix, Apple Liquid Glass, Debian, SUSE, FMA, Devil May Cry, Final Fantasy VII (Cloud / Sephiroth) ou Star Wars directement depuis le <strong>Store de thèmes Git</strong> ci-dessous.
+          </div>
+        )}
+
+        {/* Background Animations & Validation Sound Toggles */}
         <div className="flex flex-wrap items-center gap-3">
           <label className="inline-flex items-center gap-2.5 rounded border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
             <input
@@ -796,7 +902,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
             />
             <Sparkles className="h-4 w-4 text-emerald-500 shrink-0" />
             <span>
-              Activer les <strong>animations d&apos;arrière-plan des thèmes</strong> (Matrix, FMA, DMC, FF7 Sephiroth/Cloud, Star Wars sabre laser &amp; éclairs, Apple Liquid Glass)
+              Activer les <strong>animations d&apos;arrière-plan</strong> des thèmes importés
             </span>
           </label>
 
@@ -817,11 +923,11 @@ export const AppearanceSettingsPanel: React.FC = () => {
                 <strong>Effets sonores de validation</strong> (FF7 &amp; Star Wars)
               </span>
             </label>
-            {hasThemeSound(draft.theme_id) && (
+            {activeTheme && hasThemeSound(activeTheme.id, activeTheme.sound_pack) && (
               <button
                 type="button"
                 data-no-theme-sfx="true"
-                onClick={() => playThemeConfirmSound(draft.theme_id)}
+                onClick={() => playThemeConfirmSound(activeTheme.id, activeTheme.sound_pack)}
                 className="rounded border border-sky-500/50 bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/25"
               >
                 Tester le son
@@ -837,7 +943,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
             className="rounded border border-pf-blue/40 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-3 text-xs"
           >
             <h3 className="font-bold text-slate-900 dark:text-white">
-              Nouveau thème personnalisé (palette hexadécimale validée)
+              Créer un thème personnalisé (palette hexadécimale validée)
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
@@ -846,7 +952,7 @@ export const AppearanceSettingsPanel: React.FC = () => {
                   type="text"
                   required
                   minLength={2}
-                  maxLength={40}
+                  maxLength={60}
                   value={newTheme.name}
                   onChange={(e) => setNewTheme({ ...newTheme, name: e.target.value })}
                   className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5"
@@ -872,6 +978,41 @@ export const AppearanceSettingsPanel: React.FC = () => {
                 >
                   <option value="dark">Sombre (Dark)</option>
                   <option value="light">Clair (Light)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">Animation d&apos;arrière-plan</label>
+                <select
+                  value={newTheme.effect || "none"}
+                  onChange={(e) =>
+                    setNewTheme({
+                      ...newTheme,
+                      effect: e.target.value as ThemeEffectType,
+                      matrix_rain: e.target.value === "matrix_rain",
+                    })
+                  }
+                  className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                >
+                  <option value="none">Aucune</option>
+                  <option value="matrix_rain">Pluie numérique Matrix</option>
+                  <option value="star_wars">Sabre laser &amp; éclairs Star Wars</option>
+                  <option value="dmc_embers">Braises &amp; entailles</option>
+                  <option value="apple_glass">Orbes pastel flottants</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">Son de validation</label>
+                <select
+                  value={newTheme.sound_pack || "none"}
+                  onChange={(e) => setNewTheme({ ...newTheme, sound_pack: e.target.value as ThemeSoundPack })}
+                  className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                >
+                  <option value="none">Aucun</option>
+                  <option value="ff7">Final Fantasy VII</option>
+                  <option value="star_wars">Star Wars (Sabre laser)</option>
                 </select>
               </div>
             </div>
@@ -904,24 +1045,14 @@ export const AppearanceSettingsPanel: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={newTheme.monospace}
-                    onChange={(e) => setNewTheme({ ...newTheme, monospace: e.target.checked })}
-                  />
-                  <span>Police Monospace</span>
-                </label>
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={newTheme.matrix_rain}
-                    onChange={(e) => setNewTheme({ ...newTheme, matrix_rain: e.target.checked })}
-                  />
-                  <span>Pluie numérique Matrix</span>
-                </label>
-              </div>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newTheme.monospace}
+                  onChange={(e) => setNewTheme({ ...newTheme, monospace: e.target.checked })}
+                />
+                <span>Police Monospace</span>
+              </label>
 
               <button
                 type="submit"
@@ -936,7 +1067,209 @@ export const AppearanceSettingsPanel: React.FC = () => {
       </div>
 
       {/* ================================================================
-          4. STYLES DE FORMES (RECTANGLE, ARRONDI, ROND/PILL, STRICT, VERRE)
+          4. STORE DE THÈMES GIT (URL GIT CONFIGURABLE + IMPORT EN 1 CLIC)
+         ================================================================ */}
+      {storeOpen && (
+        <div className="rounded border border-pf-blue/40 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-2.5">
+            <div className="flex items-center gap-2">
+              <Store className="h-4 w-4 text-pf-blue dark:text-pf-blue-light" />
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Store de thèmes Git (dossier <code className="font-mono text-xs">Theme/</code>)
+              </h2>
+            </div>
+            {storeCatalog && (
+              <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                Source : {storeCatalog.source_used === "git" ? "Dépôt Git distant" : "Catalogue local Theme/"}
+              </span>
+            )}
+          </div>
+
+          {/* Git Repository Link Configuration */}
+          <form onSubmit={handleSaveStoreRepo} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end text-xs">
+            <div className="md:col-span-6">
+              <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                Lien du dépôt Git du Store (GitHub, GitLab, URL brute ou <code className="font-mono">local</code>)
+              </label>
+              <input
+                type="text"
+                disabled={!isAdmin}
+                value={storeRepoUrl}
+                onChange={(e) => setStoreRepoUrl(e.target.value)}
+                placeholder="https://github.com/ByMax69/IronDock"
+                className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1">
+                <GitBranch className="h-3 w-3" />
+                Branche
+              </label>
+              <input
+                type="text"
+                disabled={!isAdmin}
+                value={storeBranch}
+                onChange={(e) => setStoreBranch(e.target.value)}
+                placeholder="main"
+                className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
+              />
+            </div>
+            <div className="md:col-span-4 flex flex-wrap gap-1.5">
+              {isAdmin && (
+                <button
+                  type="submit"
+                  disabled={saving || storeLoading}
+                  className="inline-flex items-center gap-1 rounded bg-pf-blue px-3 py-1.5 font-semibold text-white hover:bg-pf-blue-hover disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Enregistrer
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={storeLoading}
+                onClick={() => loadThemeStore({ source: "auto" })}
+                className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${storeLoading ? "animate-spin" : ""}`} />
+                Actualiser
+              </button>
+              <button
+                type="button"
+                disabled={storeLoading}
+                onClick={() => loadThemeStore({ source: "local" })}
+                className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue disabled:opacity-50"
+                title="Charger le catalogue local Theme/ embarqué (mode hors-ligne)"
+              >
+                Local
+              </button>
+            </div>
+          </form>
+
+          {storeCatalog?.warning && (
+            <div className="rounded border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/40 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+              {storeCatalog.warning}
+            </div>
+          )}
+
+          {/* Store Filter */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <input
+              type="text"
+              value={storeFilter}
+              onChange={(e) => setStoreFilter(e.target.value)}
+              placeholder="Filtrer le Store (ex. FF7, Star Wars, Debian, Apple, Matrix...)"
+              className="w-full sm:w-80 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs"
+            />
+            {storeCatalog && (
+              <span className="text-[11px] text-slate-500">
+                {filteredStoreItems.length} thème(s) disponible(s) dans le Store
+              </span>
+            )}
+          </div>
+
+          {/* Store Themes Grid */}
+          {storeLoading && !storeCatalog ? (
+            <div className="py-8 text-center text-xs text-slate-500">Chargement du catalogue Git...</div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              {filteredStoreItems.map((item) => {
+                const busy = storeBusyId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className={`rounded border p-3.5 flex flex-col justify-between gap-3 ${
+                      item.installed
+                        ? "border-emerald-500/50 bg-emerald-500/5"
+                        : "border-pf-border dark:border-pf-border-dark bg-slate-50/50 dark:bg-slate-900/30"
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 dark:text-white truncate">{item.name}</div>
+                          <div className="text-[10px] text-slate-500">
+                            {item.category} • v{item.version} {item.author ? `• ${item.author}` : ""}
+                          </div>
+                        </div>
+                        {item.installed ? (
+                          <span className="rounded-full bg-emerald-600/20 text-emerald-600 dark:text-emerald-300 px-2 py-0.5 text-[10px] font-bold shrink-0">
+                            Installé
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-2 py-0.5 text-[10px] font-medium shrink-0">
+                            Disponible
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">{item.description}</p>
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <div className="flex items-center gap-1">
+                          {[
+                            item.preview.bg,
+                            item.preview.card,
+                            item.preview.primary,
+                            item.preview.accent,
+                            item.preview.border,
+                          ].map((col, idx) => (
+                            <span
+                              key={idx}
+                              className="h-4 w-5 rounded border border-slate-500/40"
+                              style={{ backgroundColor: col }}
+                            />
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1 text-[10px] font-mono text-slate-500">
+                          {item.has_animation && (
+                            <span className="rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 px-1.5 py-0.5">
+                              Animé
+                            </span>
+                          )}
+                          {item.has_sound && (
+                            <span className="rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 px-1.5 py-0.5">
+                              Son
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {isAdmin && (
+                      <div className="flex items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleImportFromStore(item.id, true)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded bg-pf-blue px-2.5 py-1.5 font-semibold text-white hover:bg-pf-blue-hover disabled:opacity-50"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          {busy ? "Import..." : item.installed ? "Réimporter & Activer" : "Importer & Activer"}
+                        </button>
+                        {item.installed && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDeleteTheme(item.id, item.name)}
+                            className="inline-flex items-center justify-center rounded border border-red-400/70 px-2.5 py-1.5 text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+                            title="Supprimer ce thème"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================================================================
+          5. STYLES DE FORMES (RECTANGLE, ARRONDI, ROND/PILL, STRICT, VERRE)
          ================================================================ */}
       <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-3">
         <div className="border-b border-slate-200 dark:border-slate-700 pb-2">
@@ -944,18 +1277,18 @@ export const AppearanceSettingsPanel: React.FC = () => {
             Style et géométrie des éléments (Rond, Rectangle, Strict, Verre…)
           </h2>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Modifie instantanément la forme des cartes, boutons, champs de saisie et badges sur toute l&apos;interface.
+            Modifie instantanément l&apos;arrondi et la finition des cartes, boutons, champs et badges sur toute l&apos;application.
           </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-          {SHAPE_STYLES.map((sh) => {
-            const active = draft.shape_style === sh.id;
+          {SHAPE_STYLES.map((st) => {
+            const active = draft.shape_style === st.id;
             return (
               <button
-                key={sh.id}
+                key={st.id}
                 type="button"
-                onClick={() => applyImmediate({ ...draft, shape_style: sh.id as ShapeStyle })}
+                onClick={() => applyImmediate({ ...draft, shape_style: st.id as ShapeStyle })}
                 className={`text-left rounded border p-3 transition space-y-2 ${
                   active
                     ? "border-pf-blue ring-2 ring-pf-blue/30 bg-pf-blue/5"
@@ -963,42 +1296,17 @@ export const AppearanceSettingsPanel: React.FC = () => {
                 }`}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="font-bold text-slate-900 dark:text-white">{sh.name}</span>
-                  {active && <CheckCircle2 className="h-4 w-4 text-pf-blue shrink-0" />}
+                  <span className="font-bold text-slate-900 dark:text-white">{st.name}</span>
+                  {active && <CheckCircle2 className="h-3.5 w-3.5 text-pf-blue shrink-0" />}
                 </div>
-                <div className="py-1 flex items-center gap-2">
+                <div className="py-1">
                   <div
-                    className={`h-7 w-14 border-2 border-pf-blue bg-pf-blue/20 ${sh.previewClass}`}
-                    style={{
-                      borderRadius:
-                        sh.id === "sharp"
-                          ? "0px"
-                          : sh.id === "rectangle"
-                          ? "4px"
-                          : sh.id === "rounded"
-                          ? "12px"
-                          : sh.id === "pill"
-                          ? "9999px"
-                          : "14px",
-                    }}
-                  />
-                  <div
-                    className="h-5 w-10 bg-pf-blue"
-                    style={{
-                      borderRadius:
-                        sh.id === "sharp"
-                          ? "0px"
-                          : sh.id === "rectangle"
-                          ? "4px"
-                          : sh.id === "rounded"
-                          ? "8px"
-                          : sh.id === "pill"
-                          ? "9999px"
-                          : "10px",
-                    }}
-                  />
+                    className={`h-7 w-full border border-pf-blue/60 bg-pf-blue/20 flex items-center justify-center text-[10px] font-semibold text-pf-blue dark:text-pf-blue-light ${st.previewClass}`}
+                  >
+                    Aperçu
+                  </div>
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">{sh.description}</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{st.description}</p>
               </button>
             );
           })}

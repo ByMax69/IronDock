@@ -523,7 +523,7 @@ def test_ui_settings_modules_order_themes_shapes_and_security(client: TestClient
     bad_shape = {**cfg, "shape_style": "invalid_shape"}
     assert client.put("/api/v1/ui/settings", json=bad_shape, headers=admin_headers).status_code == 422
 
-    # 4. Valid update: Matrix theme, Pill shape, custom theme, custom order, disable SMART & VMs
+    # 4. Valid update: custom theme active, Pill shape, custom order, disable SMART & VMs
     updated_payload = {
         "modules": {
             "vms": False,
@@ -535,7 +535,7 @@ def test_ui_settings_modules_order_themes_shapes_and_security(client: TestClient
         },
         "dashboard_order": ["network", "smart", "mounts", "resources"],
         "nav_order": ["dashboard", "containers", "storage", "vms"],
-        "theme_id": "matrix",
+        "theme_id": "cyber-amber",
         "shape_style": "pill",
         "matrix_rain_enabled": True,
         "custom_themes": [
@@ -558,7 +558,7 @@ def test_ui_settings_modules_order_themes_shapes_and_security(client: TestClient
     upd = client.put("/api/v1/ui/settings", json=updated_payload, headers=admin_headers)
     assert upd.status_code == 200
     body = upd.json()
-    assert body["theme_id"] == "matrix"
+    assert body["theme_id"] == "cyber-amber"
     assert body["shape_style"] == "pill"
     assert body["dashboard_order"] == ["network", "smart", "mounts", "resources"]
     assert body["modules"]["vms"] is False and body["modules"]["smart"] is False
@@ -572,26 +572,16 @@ def test_ui_settings_modules_order_themes_shapes_and_security(client: TestClient
         assert snap["smart"] is None
         assert all(a["source"] != "smart" for a in snap["alerts"])
 
-    # 6. All newly added built-in themes (apple, debian, suse, fma, dmc, ff7_cloud, ff7_sephiroth, star_wars) are accepted
-    for theme_id in ("apple", "debian", "suse", "fma", "dmc", "ff7_cloud", "ff7_sephiroth", "star_wars"):
-        resp = client.put(
-            "/api/v1/ui/settings",
-            json={**updated_payload, "theme_id": theme_id},
-            headers=admin_headers,
-        )
-        assert resp.status_code == 200
-        assert resp.json()["theme_id"] == theme_id
-
-    # Attempt to shadow a built-in theme ID ("debian") with a custom theme must be stripped by sanitizer
+    # 6. Attempt to shadow protected base theme ID ("default") with a custom theme must be stripped
     shadow_resp = client.put(
         "/api/v1/ui/settings",
         json={
             **updated_payload,
-            "theme_id": "debian",
+            "theme_id": "default",
             "custom_themes": [
                 {
-                    "id": "debian",
-                    "name": "Fake Debian",
+                    "id": "default",
+                    "name": "Fake Base",
                     "base_mode": "dark",
                     "primary": "#112233",
                     "accent": "#445566",
@@ -609,6 +599,100 @@ def test_ui_settings_modules_order_themes_shapes_and_security(client: TestClient
     )
     assert shadow_resp.status_code == 200
     assert shadow_resp.json()["custom_themes"] == []
+
+
+def test_git_theme_store_import_delete_assets_and_ssrf_guard(client):
+    """Git Theme Store (Theme/) supports browsing, importing, serving assets, deleting themes & blocks SSRF."""
+    admin_headers = _auth_headers(client, "admin", "admin123!")
+    viewer_headers = _auth_headers(client, "viewer", "viewer123!")
+
+    # 1. Browse local Theme/ catalog (contains all 10 packaged themes)
+    cat_resp = client.get("/api/v1/ui/themes/store?source=local", headers=viewer_headers)
+    assert cat_resp.status_code == 200
+    cat = cat_resp.json()
+    assert cat["source_used"] == "local"
+    ids = {it["id"] for it in cat["items"]}
+    assert {"matrix", "apple", "debian", "suse", "fma", "dmc", "ff7_cloud", "ff7_sephiroth", "star_wars", "ocean"}.issubset(ids)
+
+    # 2. Viewer cannot configure store URL, import, or delete themes (403)
+    assert client.put(
+        "/api/v1/ui/themes/store/config",
+        json={"repo_url": "local", "branch": "main"},
+        headers=viewer_headers,
+    ).status_code == 403
+    assert client.post(
+        "/api/v1/ui/themes/import",
+        json={"store_theme_id": "star_wars", "source": "local", "activate": True},
+        headers=viewer_headers,
+    ).status_code == 403
+
+    # 3. Anti-SSRF: loopback / cloud metadata / file URLs rejected on store config & fetch
+    for bad_url in (
+        "http://127.0.0.1:8080/Theme",
+        "http://169.254.169.254/latest/meta-data",
+        "file:///etc/passwd",
+        "http://localhost/Theme",
+    ):
+        assert client.put(
+            "/api/v1/ui/themes/store/config",
+            json={"repo_url": bad_url, "branch": "main"},
+            headers=admin_headers,
+        ).status_code == 422
+
+    # 4. Admin can save store URL (GitHub URL -> raw.githubusercontent.com)
+    from app.services.theme_store_service import resolve_git_theme_base_url, validate_image_asset_bytes
+
+    assert (
+        resolve_git_theme_base_url("https://github.com/ByMax69/IronDock", "main")
+        == "https://raw.githubusercontent.com/ByMax69/IronDock/main/Theme"
+    )
+    assert (
+        resolve_git_theme_base_url("https://gitlab.com/org/themes.git", "dev")
+        == "https://gitlab.com/org/themes/-/raw/dev/Theme"
+    )
+
+    # Magic-byte image validator rejects forged PNG / SVG XSS
+    import pytest as _pytest
+
+    with _pytest.raises(ValueError):
+        validate_image_asset_bytes("evil.svg", b"<svg onload=alert(1)></svg>")
+    with _pytest.raises(ValueError):
+        validate_image_asset_bytes("fake.png", b"not-a-real-png")
+
+    # 5. Admin imports Star Wars & FF7 Sephiroth from Store and activates them
+    imp_sw = client.post(
+        "/api/v1/ui/themes/import",
+        json={"store_theme_id": "star_wars", "source": "local", "activate": True},
+        headers=admin_headers,
+    )
+    assert imp_sw.status_code == 200
+    assert imp_sw.json()["theme_id"] == "star_wars"
+
+    imp_seph = client.post(
+        "/api/v1/ui/themes/import",
+        json={"store_theme_id": "ff7_sephiroth", "source": "local", "activate": True},
+        headers=admin_headers,
+    )
+    assert imp_seph.status_code == 200
+    assert imp_seph.json()["theme_id"] == "ff7_sephiroth"
+
+    # 6. Imported theme image asset is served safely on same-origin and blocks path traversal
+    asset_ok = client.get("/api/v1/ui/themes/ff7_sephiroth/assets/ff7-sephiroth-bg.webp", headers=viewer_headers)
+    assert asset_ok.status_code == 200
+    assert asset_ok.headers["content-type"] == "image/webp"
+
+    asset_bad = client.get("/api/v1/ui/themes/ff7_sephiroth/assets/evil.svg", headers=viewer_headers)
+    assert asset_bad.status_code == 400
+
+    # 7. Deleting the active theme switches cleanly back to "default"; deleting "default" is rejected (400)
+    assert client.delete("/api/v1/ui/themes/default", headers=admin_headers).status_code == 400
+
+    del_resp = client.delete("/api/v1/ui/themes/ff7_sephiroth", headers=admin_headers)
+    assert del_resp.status_code == 200
+    assert del_resp.json()["theme_id"] == "default"
+    remaining_ids = {t["id"] for t in del_resp.json()["custom_themes"]}
+    assert "ff7_sephiroth" not in remaining_ids
+    assert "star_wars" in remaining_ids
 
 
 def test_per_vm_console_pwa_manifest_and_anti_leak(client):

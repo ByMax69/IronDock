@@ -149,7 +149,23 @@ export function playStarWarsConfirmSound(): void {
   noise.stop(now + 0.11);
 }
 
-export function playThemeConfirmSound(themeId: string): void {
+export function playSoundPack(soundPack?: string | null): void {
+  if (soundPack === "ff7") {
+    playFf7ConfirmSound();
+  } else if (soundPack === "star_wars") {
+    playStarWarsConfirmSound();
+  }
+}
+
+export function hasSoundPack(soundPack?: string | null): boolean {
+  return soundPack === "ff7" || soundPack === "star_wars";
+}
+
+export function playThemeConfirmSound(themeId: string, soundPack?: string | null): void {
+  if (soundPack && soundPack !== "none") {
+    playSoundPack(soundPack);
+    return;
+  }
   if (themeId === "ff7_cloud" || themeId === "ff7_sephiroth") {
     playFf7ConfirmSound();
   } else if (themeId === "star_wars") {
@@ -157,6 +173,7 @@ export function playThemeConfirmSound(themeId: string): void {
   }
 }
 
-export function hasThemeSound(themeId: string): boolean {
+export function hasThemeSound(themeId: string, soundPack?: string | null): boolean {
+  if (hasSoundPack(soundPack)) return true;
   return themeId === "ff7_cloud" || themeId === "ff7_sephiroth" || themeId === "star_wars";
 }

@@ -192,8 +192,13 @@ Format : `application/json` (UTF-8)
 | `GET` | `/host/tmpfs` | `viewer+` | Liste les volumes RAM `tmpfs` (gérés + système visibles) et le plafond RAM recommandé. |
 | `POST` | `/host/tmpfs` | `admin` | Monte un nouveau `tmpfs` RAM sous `TMPFS_BASE_DIR` (`name`, `size_mb`, `mode`, `noexec`, `nosuid`, `nodev`). |
 | `DELETE` | `/host/tmpfs/{name}` | `admin` | Démonte proprement un `tmpfs` géré sous `TMPFS_BASE_DIR`. |
-| `GET` | `/ui/settings` | `viewer+` | Lit la configuration modulaire (`modules`, `dashboard_order`, `nav_order`, `theme_id` parmi `default`/`matrix`/`ocean`/`apple`/`debian`/`suse`/`fma`/`dmc`/`ff7_cloud`/`ff7_sephiroth`/`star_wars` ou custom, `shape_style`, `matrix_rain_enabled`, `custom_themes`). |
-| `PUT` | `/ui/settings` | `admin` | Met à jour et persiste (`/data/ui_settings.json` `0600`) les modules actifs, l'ordre, le thème (validation stricte `#RRGGBB` anti-injection CSS, protection anti-shadowing des IDs intégrés) et le style de formes. |
+| `GET` | `/ui/settings` | `viewer+` | Lit la configuration modulaire (`modules`, `dashboard_order`, `nav_order`, `theme_id`, `shape_style`, `matrix_rain_enabled`, `theme_store_repo_url`, `theme_store_branch`, `custom_themes`). |
+| `PUT` | `/ui/settings` | `admin` | Met à jour et persiste (`/data/ui_settings.json` `0600`) les modules actifs, l'ordre, le thème actif (validation stricte `#RRGGBB` anti-injection CSS, protection du thème de base `default`) et le style de formes. |
+| `GET` | `/ui/themes/store` | `viewer+` | Charge le catalogue `Theme/catalog.json` depuis le dépôt Git configuré (`GitHub`/`GitLab`/URL brute avec garde anti-SSRF) ou le catalogue local embarqué (`?source=auto\|git\|local`). |
+| `PUT` | `/ui/themes/store/config` | `admin` | Enregistre et valide (anti-SSRF) le lien du dépôt Git (`repo_url`) et la branche (`branch`) du Store de thèmes. |
+| `POST` | `/ui/themes/import` | `admin` | Importe un thème depuis le Store Git (`store_theme_id`, téléchargement validé par *magic bytes* PNG/JPEG/WebP dans `/data/themes/<id>/`) ou par manifeste JSON direct (`theme_definition`). |
+| `DELETE` | `/ui/themes/{theme_id}` | `admin` | Supprime un thème installé et nettoie ses assets locaux (rejet `400` sur `default`, bascule auto sur `default` si le thème supprimé était actif). |
+| `GET` | `/ui/themes/{theme_id}/assets/{filename}` | `viewer+` | Sert en same-origin (`'self'`) une image validée (`.png`/`.webp`/`.jpg`/`.jpeg`) d'un thème importé (anti-path-traversal, `X-Content-Type-Options: nosniff`). |
 
 **Exemple de payload `GET /api/v1/host/smart`** :
 ```json

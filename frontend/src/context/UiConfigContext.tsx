@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { api } from "../api/client";
 import { applyThemeAndShapeToDocument, DEFAULT_UI_SETTINGS } from "../themes/registry";
 import { hasThemeSound, playThemeConfirmSound } from "../themes/soundEffects";
-import type { DashboardSectionId, NavSectionId, ShapeStyle, UiSettings } from "../types";
+import type { CustomThemeDefinition, DashboardSectionId, NavSectionId, ShapeStyle, UiSettings } from "../types";
 import { useAuth } from "./AuthContext";
 
 const LOCAL_PREFS_KEY = "irondock_ui_local_prefs_v1";
@@ -19,6 +19,7 @@ interface LocalUiOverrides {
 interface UiConfigContextValue {
   serverConfig: UiSettings;
   effectiveConfig: UiSettings;
+  activeTheme: CustomThemeDefinition | null;
   darkMode: boolean;
   setDarkMode: (dark: boolean) => void;
   soundEnabled: boolean;
@@ -29,6 +30,7 @@ interface UiConfigContextValue {
   updateLocalPrefs: (patch: LocalUiOverrides) => void;
   clearLocalPrefs: () => void;
   saveServerConfig: (next: UiSettings) => Promise<UiSettings>;
+  syncServerConfig: (saved: UiSettings) => void;
 }
 
 const UiConfigContext = createContext<UiConfigContextValue | null>(null);
@@ -91,12 +93,20 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [user?.username]);
 
   const effectiveConfig: UiSettings = useMemo(() => {
+    const candidateThemeId = localOverrides.theme_id ?? serverConfig.theme_id;
+    const validThemeId =
+      candidateThemeId === "default" || serverConfig.custom_themes.some((t) => t.id === candidateThemeId)
+        ? candidateThemeId
+        : serverConfig.theme_id;
+
     return {
       modules: serverConfig.modules,
       custom_themes: serverConfig.custom_themes,
+      theme_store_repo_url: serverConfig.theme_store_repo_url,
+      theme_store_branch: serverConfig.theme_store_branch,
       dashboard_order: localOverrides.dashboard_order ?? serverConfig.dashboard_order,
       nav_order: localOverrides.nav_order ?? serverConfig.nav_order,
-      theme_id: localOverrides.theme_id ?? serverConfig.theme_id,
+      theme_id: validThemeId,
       shape_style: localOverrides.shape_style ?? serverConfig.shape_style,
       matrix_rain_enabled:
         localOverrides.matrix_rain_enabled !== undefined
@@ -104,6 +114,10 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           : serverConfig.matrix_rain_enabled,
     };
   }, [serverConfig, localOverrides]);
+
+  const activeTheme: CustomThemeDefinition | null = useMemo(() => {
+    return effectiveConfig.custom_themes.find((t) => t.id === effectiveConfig.theme_id) || null;
+  }, [effectiveConfig.custom_themes, effectiveConfig.theme_id]);
 
   const [themeRainEligible, setThemeRainEligible] = useState(false);
 
@@ -117,16 +131,17 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setThemeRainEligible(showMatrixRain);
   }, [effectiveConfig.theme_id, effectiveConfig.shape_style, effectiveConfig.custom_themes, darkMode]);
 
-  // Global validation sound listener for FF7 & Star Wars themes
+  // Global validation sound listener for themed sound packs (FF7 & Star Wars)
   const lastSoundAtRef = useRef(0);
   useEffect(() => {
-    if (!soundEnabled || !hasThemeSound(effectiveConfig.theme_id)) return;
+    const pack = activeTheme?.sound_pack;
+    if (!soundEnabled || !hasThemeSound(effectiveConfig.theme_id, pack)) return;
 
     const triggerSound = () => {
       const now = Date.now();
       if (now - lastSoundAtRef.current < 90) return;
       lastSoundAtRef.current = now;
-      playThemeConfirmSound(effectiveConfig.theme_id);
+      playThemeConfirmSound(effectiveConfig.theme_id, pack);
     };
 
     const onClick = (ev: MouseEvent) => {
@@ -136,7 +151,6 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'button:not(:disabled), input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled), input[type="submit"]:not(:disabled), [role="button"]'
       );
       if (!interactive) return;
-      // Skip if explicitly marked silent (e.g. sound-preview button triggers its own sound)
       if (interactive.hasAttribute("data-no-theme-sfx")) return;
       triggerSound();
     };
@@ -161,7 +175,7 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       document.removeEventListener("change", onChange, true);
       document.removeEventListener("submit", onSubmit, true);
     };
-  }, [soundEnabled, effectiveConfig.theme_id]);
+  }, [soundEnabled, effectiveConfig.theme_id, activeTheme?.sound_pack]);
 
   const updateLocalPrefs = useCallback((patch: LocalUiOverrides) => {
     setLocalOverrides((prev) => {
@@ -184,6 +198,25 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, []);
 
+  const syncServerConfig = useCallback((saved: UiSettings) => {
+    setServerConfig(saved);
+    setLocalOverrides((prev) => {
+      // Clear local theme override so freshly imported/deleted theme reflects immediately
+      const next = { ...prev };
+      delete next.theme_id;
+      try {
+        if (Object.keys(next).length === 0) {
+          localStorage.removeItem(LOCAL_PREFS_KEY);
+        } else {
+          localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
   const saveServerConfig = useCallback(async (next: UiSettings): Promise<UiSettings> => {
     const saved = await api.updateUiSettings(next);
     setServerConfig(saved);
@@ -201,6 +234,7 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       value={{
         serverConfig,
         effectiveConfig,
+        activeTheme,
         darkMode,
         setDarkMode,
         soundEnabled,
@@ -211,6 +245,7 @@ export const UiConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updateLocalPrefs,
         clearLocalPrefs,
         saveServerConfig,
+        syncServerConfig,
       }}
     >
       {children}

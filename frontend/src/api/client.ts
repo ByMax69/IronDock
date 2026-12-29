@@ -20,6 +20,9 @@ import type {
   SmartScheduleListResponse,
   TelemetrySettings,
   TelemetrySettingsUpdate,
+  ThemeImportRequest,
+  ThemeStoreCatalogResponse,
+  ThemeStoreConfigUpdate,
   TmpfsCreateRequest,
   TmpfsListResponse,
   TmpfsMountInfo,
@@ -223,5 +226,27 @@ export const api = {
     request<UiSettings>("/api/v1/ui/settings", {
       method: "PUT",
       body: JSON.stringify(payload),
+    }),
+  getThemeStore: (params?: { repo_url?: string; branch?: string; source?: "auto" | "git" | "local" }) => {
+    const qs = new URLSearchParams();
+    if (params?.repo_url !== undefined) qs.set("repo_url", params.repo_url);
+    if (params?.branch !== undefined) qs.set("branch", params.branch);
+    if (params?.source) qs.set("source", params.source);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<ThemeStoreCatalogResponse>(`/api/v1/ui/themes/store${suffix}`);
+  },
+  updateThemeStoreConfig: (payload: ThemeStoreConfigUpdate) =>
+    request<UiSettings>("/api/v1/ui/themes/store/config", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  importTheme: (payload: ThemeImportRequest) =>
+    request<UiSettings>("/api/v1/ui/themes/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteTheme: (themeId: string) =>
+    request<UiSettings>(`/api/v1/ui/themes/${encodeURIComponent(themeId)}`, {
+      method: "DELETE",
     }),
 };

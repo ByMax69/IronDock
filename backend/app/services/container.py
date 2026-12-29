@@ -17,6 +17,7 @@ from app.services.sfr_box_service import SfrBoxService
 from app.services.smart_scheduler import SmartSchedulerService
 from app.services.smart_service import SmartService
 from app.services.telemetry_hub import TelemetryHub
+from app.services.theme_store_service import ThemeStoreService
 from app.services.tmpfs_service import TmpfsService
 from app.services.ui_settings_service import UiSettingsService
 from app.services.upnp_service import UpnpBoxService
@@ -27,6 +28,7 @@ class ServiceContainer:
     settings: Settings
     mock_state: MockInfrastructureState | None
     ui_settings_service: UiSettingsService
+    theme_store_service: ThemeStoreService
     upnp_service: UpnpBoxService
     sfr_box_service: SfrBoxService
     host_service: HostMetricsService
@@ -43,6 +45,7 @@ class ServiceContainer:
 def build_services(settings: Settings) -> ServiceContainer:
     mock_state = MockInfrastructureState(history_points=settings.network_history_points) if settings.mock_mode else None
     ui_settings_service = UiSettingsService(settings)
+    theme_store_service = ThemeStoreService(settings, ui_settings_service)
     upnp_service = UpnpBoxService(settings)
     sfr_box_service = SfrBoxService(settings)
     host_service = HostMetricsService(settings, mock_state, upnp_service, sfr_box_service)
@@ -66,6 +69,7 @@ def build_services(settings: Settings) -> ServiceContainer:
         settings=settings,
         mock_state=mock_state,
         ui_settings_service=ui_settings_service,
+        theme_store_service=theme_store_service,
         upnp_service=upnp_service,
         sfr_box_service=sfr_box_service,
         host_service=host_service,

@@ -19,7 +19,7 @@
 - **Architecture Modulaire, Ordre d'affichage, Thèmes & Formes** :
   - **Modules activables/désactivables** (VMs, Docker, Réseau, Points de montage, SMART, `tmpfs`) — un module désactivé est masqué de l'UI et son polling backend est stoppé.
   - **Ordre personnalisable par glisser-déposer à la souris** (et au doigt sur mobile) des blocs du Dashboard et des onglets de navigation.
-  - **Système de thèmes extensible avec vrais logos, artworks, animations & effets sonores** : thème de base **IronDock (OpenShift Clair/Sombre)**, **Matrix Terminal** (pluie numérique `<canvas>`), **Apple Liquid Glass** (verre translucide flouté, reflets spéculaires, menu clair et orbes pastel), **Debian Linux** (vrai logo officiel Debian), **SUSE Linux** (vrai logo officiel caméléon SUSE), **Fullmetal Alchemist: Brotherhood** (Croix de Flamel + véritable cercle de transmutation humaine vectorisé en rotation animée), **Devil May Cry** (épées Rebellion & Yamato, braises/entailles animées et rang `SSS`), **Final Fantasy VII** (**Option Cloud** Midgar/Buster Sword & particules Mako + **Option Sephiroth** de face animé avec sa Masamune, reflet lame, braises & plumes noires + **bruit de validation FF7** via Web Audio API), **Star Wars** (**sabre laser animé capturant des éclairs de Force** dans un champ d'étoiles + **bruitage sabre laser / Force** à chaque validation), **Ocean Deep**, et **créateur de thèmes personnalisés** (palette hexadécimale validée).
+  - **Store de thèmes Git (`Theme/`), import & suppression** : seul le thème de base **IronDock (OpenShift Clair/Sombre)** est permanent ; tous les autres thèmes (**Matrix Terminal**, **Apple Liquid Glass**, **Debian**, **SUSE Linux**, **Fullmetal Alchemist: Brotherhood**, **Devil May Cry**, **Final Fantasy VII — Option Cloud & Option Sephiroth de face animé + son FF7**, **Star Wars — Sabre laser capturant les éclairs de Force + son sabre laser**, **Ocean Deep**) sont packagés dans le dossier Git [`Theme/`](./Theme/README.md). Depuis l'application (*Paramètres → Modules, Affichage & Thèmes*), vous pouvez **configurer un lien Git** (GitHub/GitLab/URL brute ou catalogue local hors-ligne), **importer** les thèmes souhaités en 1 clic (ou via fichier JSON / créateur visuel) et **supprimer** à tout moment n'importe quel thème installé.
   - **Styles de formes** : *Rectangle (Base)*, *Arrondi doux*, *Rond / Pill*, *Strict (90°)* et *Verre (Glass)*.
 - **Authentification au choix** : **Comptes locaux** (PBKDF2), **Utilisateurs natifs de l'OS Linux** (`/etc/shadow` `libcrypt` / PAM avec mapping de groupes `sudo`/`docker`/`libvirt` → RBAC) et **Keycloak SSO** (OpenID Connect Authorization Code + PKCE `S256` + vérification cryptographique JWKS).
 - **Sécurité auditée** : JWT `HttpOnly`, protection anti-CSRF (`Origin`/`Referer`), CSP stricte, `Cache-Control: no-store` sur `/api/*`, `FORWARDED_ALLOW_IPS` restreint, zéro appel shell et rapport d'audit complet dans [`docs/security-audit.md`](./docs/security-audit.md).
@@ -72,6 +72,7 @@ docker compose -f deploy/docker-compose.hardened.yml up -d --build
 
 ```text
 cockpit/
+├── Theme/                           # Store Git de thèmes importables (catalog.json + packages)
 ├── docs/                            # cdc.md, hld.md, lld.md, operations.md
 ├── backend/
 │   ├── app/

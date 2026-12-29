@@ -58,6 +58,7 @@ COPY --from=backend-builder /wheels /wheels
 RUN pip install --no-cache-dir /wheels/* && rm -rf /wheels
 
 COPY backend/app /app/app
+COPY Theme /app/Theme
 COPY --from=frontend-builder /build/frontend/dist /app/static
 
 EXPOSE 8000

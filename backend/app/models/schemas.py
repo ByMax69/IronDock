@@ -616,10 +616,40 @@ class HealthResponse(BaseModel):
     connectors: ConnectorHealth
 
 
-# --- Modular UI, Layout Order, Themes & Shapes ---
+# --- Modular UI, Layout Order, Themes, Git Theme Store & Shapes ---
 ShapeStyle = Literal["rectangle", "rounded", "pill", "sharp", "glass"]
 DashboardSectionId = Literal["resources", "network", "mounts", "smart"]
 NavSectionId = Literal["dashboard", "vms", "containers", "storage"]
+
+ThemeStylePreset = Literal[
+    "none",
+    "matrix",
+    "apple",
+    "debian",
+    "suse",
+    "fma",
+    "dmc",
+    "ff7_cloud",
+    "ff7_sephiroth",
+    "star_wars",
+    "ocean",
+]
+ThemeEffectType = Literal[
+    "none",
+    "matrix_rain",
+    "apple_glass",
+    "fma_circle",
+    "dmc_embers",
+    "ff7_cloud",
+    "ff7_sephiroth",
+    "star_wars",
+    "distro_watermark",
+    "image_bg",
+]
+ThemeSoundPack = Literal["none", "ff7", "star_wars"]
+ThemeEmblemPreset = Literal["none", "matrix", "fma", "dmc", "star_wars"]
+
+_SAFE_ASSET_PATTERN = r"^(?:|[a-zA-Z0-9._-]{1,64}\.(?:png|webp|jpg|jpeg))$"
 
 
 class ModulesConfig(BaseModel):
@@ -633,7 +663,11 @@ class ModulesConfig(BaseModel):
 
 class CustomThemeDefinition(BaseModel):
     id: str = Field(min_length=2, max_length=32, pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
-    name: str = Field(min_length=2, max_length=40)
+    name: str = Field(min_length=2, max_length=60)
+    description: str = Field(default="", max_length=240)
+    author: str = Field(default="", max_length=64)
+    version: str = Field(default="1.0.0", max_length=24)
+    category: str = Field(default="Personnalisé", max_length=40)
     base_mode: Literal["dark", "light"] = "dark"
     primary: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
     accent: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
@@ -644,6 +678,14 @@ class CustomThemeDefinition(BaseModel):
     border: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
     monospace: bool = False
     matrix_rain: bool = False
+    style_preset: ThemeStylePreset = "none"
+    effect: ThemeEffectType = "none"
+    sound_pack: ThemeSoundPack = "none"
+    emblem_preset: ThemeEmblemPreset = "none"
+    emblem_asset: str = Field(default="", pattern=_SAFE_ASSET_PATTERN)
+    background_asset: str = Field(default="", pattern=_SAFE_ASSET_PATTERN)
+    watermark_asset: str = Field(default="", pattern=_SAFE_ASSET_PATTERN)
+    source: Literal["custom", "store", "json"] = "custom"
 
 
 class UiSettings(BaseModel):
@@ -657,4 +699,55 @@ class UiSettings(BaseModel):
     theme_id: str = Field(default="default", min_length=2, max_length=32, pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
     shape_style: ShapeStyle = "rectangle"
     matrix_rain_enabled: bool = True
-    custom_themes: list[CustomThemeDefinition] = Field(default_factory=list, max_length=10)
+    theme_store_repo_url: str = Field(default="https://github.com/ByMax69/IronDock", max_length=256)
+    theme_store_branch: str = Field(default="main", min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9._/-]{1,64}$")
+    custom_themes: list[CustomThemeDefinition] = Field(default_factory=list, max_length=32)
+
+
+class ThemeStorePreview(BaseModel):
+    bg: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    card: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    primary: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    accent: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    border: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class ThemeStoreItem(BaseModel):
+    id: str = Field(min_length=2, max_length=32, pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
+    name: str = Field(min_length=2, max_length=60)
+    description: str = Field(default="", max_length=240)
+    author: str = Field(default="", max_length=64)
+    version: str = Field(default="1.0.0", max_length=24)
+    category: str = Field(default="Communauté", max_length=40)
+    base_mode: Literal["dark", "light"] = "dark"
+    manifest_path: str = Field(min_length=3, max_length=128)
+    assets_path: str = Field(default="", max_length=128)
+    has_sound: bool = False
+    has_animation: bool = False
+    installed: bool = False
+    preview: ThemeStorePreview
+
+
+class ThemeStoreCatalogResponse(BaseModel):
+    store_name: str = "IronDock Theme Store"
+    description: str = ""
+    repo_url: str
+    branch: str
+    source_used: Literal["git", "local"]
+    resolved_catalog_url: str
+    warning: str | None = None
+    items: list[ThemeStoreItem] = Field(default_factory=list)
+
+
+class ThemeStoreConfigUpdate(BaseModel):
+    repo_url: str = Field(default="https://github.com/ByMax69/IronDock", max_length=256)
+    branch: str = Field(default="main", min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9._/-]{1,64}$")
+
+
+class ThemeImportRequest(BaseModel):
+    store_theme_id: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
+    repo_url: str | None = Field(default=None, max_length=256)
+    branch: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9._/-]{1,64}$")
+    source: Literal["auto", "git", "local"] = "auto"
+    activate: bool = True
+    theme_definition: CustomThemeDefinition | None = None
