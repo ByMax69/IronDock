@@ -161,7 +161,9 @@ async def ingest_ntfy_alert(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="La réception d'alertes NTFY entrantes est désactivée.",
             )
-        if not services.ntfy_service.has_incoming_secret() or not services.ntfy_service.verify_incoming_secret(secret_header):
+        if not services.ntfy_service.has_incoming_secret(topic=body.topic) or not services.ntfy_service.verify_incoming_secret(
+            secret_header, topic=body.topic
+        ):
             record_audit_event(
                 actor="ntfy-webhook",
                 role="anonymous",

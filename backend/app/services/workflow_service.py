@@ -51,7 +51,7 @@ MAX_RUN_HISTORY = 100
 ALERT_TRIGGER_COOLDOWN_SECONDS = 900.0
 SAFE_SNAP_PREFIX_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$")
 ALLOWED_CONTAINER_ACTIONS = {"start", "stop", "restart"}
-ALLOWED_VM_ACTIONS = {"start", "shutdown", "reboot"}
+ALLOWED_VM_ACTIONS = {"start", "shutdown", "destroy", "reboot", "reset"}
 
 _DOWN_TEXT_RE = re.compile(
     r"(?:\bdown\b|\boffline\b|hors[\s-]ligne|\bcritical\b|\bcritique\b|\bfailed\b|\bunhealthy\b|"
@@ -570,7 +570,7 @@ class WorkflowService:
                 disk_only = bool(step.params.get("disk_only", False))
                 vid = await self._resolve_vm_id(step.target.strip())
                 snap_name = f"{prefix}-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
-                snap = await self.libvirt_service.create_snapshot(
+                _, _, snap = await self.libvirt_service.create_snapshot(
                     vid,
                     name=snap_name,
                     description=f"Créé par workflow IronDock ({trigger_context})"[:240],
@@ -1217,7 +1217,7 @@ class WorkflowService:
                                 raw_title = _decode_rfc2047(str(frame.get("title") or ""))
                                 raw_tags = [str(t) for t in (frame.get("tags") or []) if isinstance(t, str)]
                                 evt_topic = str(frame.get("topic") or default_topic).strip().strip("/")
-                                if self.ntfy_service.has_incoming_secret():
+                                if self.ntfy_service.has_incoming_secret(topic=evt_topic):
                                     # Accept secret via line "secret:<val>" or tag "secret:<val>"
                                     provided = None
                                     for t in raw_tags:
@@ -1229,18 +1229,24 @@ class WorkflowService:
                                             if msg_line.strip().lower().startswith("secret:"):
                                                 provided = msg_line.split(":", 1)[1].strip()
                                                 break
-                                    if not self.ntfy_service.verify_incoming_secret(provided):
+                                    if not self.ntfy_service.verify_incoming_secret(provided, topic=evt_topic):
+                                        scope_label = (
+                                            f"secret dédié au topic '{evt_topic}'"
+                                            if self.ntfy_service.has_dedicated_topic_secret(evt_topic)
+                                            else "secret partagé global"
+                                        )
                                         st = self.ntfy_service.get_listener_status()
                                         st.last_event_at = datetime.now(timezone.utc).isoformat()
                                         st.last_event_summary = f"[{evt_topic}] {(raw_title or raw_msg)[:80]}"[:200]
                                         st.last_match_result = (
-                                            "Message ignoré : secret partagé configuré dans Paramètres → NTFY "
-                                            "mais absent ou invalide dans la notification (ajoutez 'secret:...' ou supprimez le secret)."
+                                            f"Message ignoré sur '{evt_topic}' : {scope_label} absent ou invalide "
+                                            "(ajoutez 'secret:...' dans le message/tag ou ajustez le secret dans Paramètres → NTFY)."
                                         )
                                         self.ntfy_service.set_listener_status(st)
                                         logger.warning(
-                                            "Ignored NTFY incoming message on topic '%s' (invalid or missing secret)",
+                                            "Ignored NTFY incoming message on topic '%s' (invalid or missing %s)",
                                             evt_topic,
+                                            scope_label,
                                         )
                                         continue
 

@@ -151,6 +151,7 @@ class NtfyService:
             "incoming_topic": "",
             "incoming_topics": [],
             "incoming_secret": "",
+            "incoming_topic_secrets": {},
         }
         self._listener_status = NtfyListenerStatus()
         self._alert_sent_ts: dict[str, float] = {}
@@ -179,6 +180,8 @@ class NtfyService:
                         self._state[k] = legacy_alerts
                 if not isinstance(self._state.get("topic_routes"), dict):
                     self._state["topic_routes"] = NtfyTopicRoutes().model_dump()
+                if not isinstance(self._state.get("incoming_topic_secrets"), dict):
+                    self._state["incoming_topic_secrets"] = {}
         except Exception as exc:
             logger.warning("Could not load NTFY settings (%s): %s", self._file, exc)
 
@@ -217,6 +220,13 @@ class NtfyService:
         conn_al = bool(self._state.get("notify_on_connector_alerts", True))
         routes = NtfyTopicRoutes.model_validate(self._state.get("topic_routes") or {})
 
+        topic_secrets_raw = self._state.get("incoming_topic_secrets") or {}
+        topic_secrets_set = sorted(
+            str(k).strip()
+            for k, v in topic_secrets_raw.items()
+            if str(k).strip() and str(v or "").strip()
+        )
+
         return NtfySettings(
             enabled=bool(self._state["enabled"]),
             server_url=str(self._state["server_url"]),
@@ -240,6 +250,7 @@ class NtfyService:
             incoming_topic=incoming_topics[0] if incoming_topics else "",
             incoming_topics=incoming_topics,
             incoming_secret_set=bool(self._state["incoming_secret"]),
+            incoming_topic_secrets_set=topic_secrets_set,
             listener_status=self.get_listener_status(),
         )
 
@@ -308,6 +319,31 @@ class NtfyService:
         elif payload.incoming_secret is not None and payload.incoming_secret.strip():
             self._state["incoming_secret"] = payload.incoming_secret.strip()
 
+        existing_topic_secrets: dict[str, str] = {
+            str(k).strip(): str(v).strip()
+            for k, v in (self._state.get("incoming_topic_secrets") or {}).items()
+            if str(k).strip() and str(v or "").strip()
+        }
+        for raw_clear_topic in payload.clear_incoming_topic_secrets:
+            clean_t = raw_clear_topic.strip().strip("/")
+            if clean_t:
+                existing_topic_secrets.pop(clean_t, None)
+        if payload.incoming_topic_secrets is not None:
+            for raw_t, raw_sec in payload.incoming_topic_secrets.items():
+                try:
+                    clean_t = validate_ntfy_topic(raw_t, allow_empty=False)
+                except ValueError as exc:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+                clean_sec = (raw_sec or "").strip()[:256]
+                if clean_sec:
+                    existing_topic_secrets[clean_t] = clean_sec
+        if len(existing_topic_secrets) > 40:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Maximum 40 secrets par topic autorisés.",
+            )
+        self._state["incoming_topic_secrets"] = existing_topic_secrets
+
         self._save()
         return self.get_settings()
 
@@ -320,16 +356,31 @@ class NtfyService:
             return {"Authorization": f"Basic {base64.b64encode(raw).decode('ascii')}"}
         return {}
 
-    def verify_incoming_secret(self, provided: str | None) -> bool:
-        expected = str(self._state.get("incoming_secret") or "")
+    def resolve_incoming_secret(self, topic: str | None = None) -> str:
+        """Return the effective shared secret for a topic (dedicated topic secret first, else global default)."""
+        clean_topic = (topic or "").strip().strip("/")
+        topic_secrets = self._state.get("incoming_topic_secrets") or {}
+        if clean_topic and isinstance(topic_secrets, dict):
+            per_topic = str(topic_secrets.get(clean_topic) or "").strip()
+            if per_topic:
+                return per_topic
+        return str(self._state.get("incoming_secret") or "").strip()
+
+    def verify_incoming_secret(self, provided: str | None, *, topic: str | None = None) -> bool:
+        expected = self.resolve_incoming_secret(topic)
         if not expected:
             return True
         if not provided:
             return False
         return hmac.compare_digest(expected, provided.strip())
 
-    def has_incoming_secret(self) -> bool:
-        return bool(self._state.get("incoming_secret"))
+    def has_incoming_secret(self, *, topic: str | None = None) -> bool:
+        return bool(self.resolve_incoming_secret(topic))
+
+    def has_dedicated_topic_secret(self, topic: str | None) -> bool:
+        clean_topic = (topic or "").strip().strip("/")
+        topic_secrets = self._state.get("incoming_topic_secrets") or {}
+        return bool(clean_topic and isinstance(topic_secrets, dict) and str(topic_secrets.get(clean_topic) or "").strip())
 
     def get_incoming_stream_config(self) -> tuple[bool, str, list[str], bool, dict[str, str]]:
         incoming_topics = [str(t) for t in (self._state.get("incoming_topics") or []) if str(t).strip()]

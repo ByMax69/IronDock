@@ -88,6 +88,8 @@ export const NtfySettingsPanel: React.FC = () => {
   const [clearPassword, setClearPassword] = useState(false);
   const [incomingSecret, setIncomingSecret] = useState("");
   const [clearIncomingSecret, setClearIncomingSecret] = useState(false);
+  const [topicSecrets, setTopicSecrets] = useState<Record<string, string>>({});
+  const [clearTopicSecrets, setClearTopicSecrets] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [toast, setToast] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
@@ -167,12 +169,29 @@ export const NtfySettingsPanel: React.FC = () => {
     if (!settings) return;
     const next = settings.incoming_topics.filter((t) => t !== topicToRemove);
     setSettings({ ...settings, incoming_topics: next, incoming_topic: next[0] || "" });
+    setTopicSecrets((prev) => {
+      const copy = { ...prev };
+      delete copy[topicToRemove];
+      return copy;
+    });
+    setClearTopicSecrets((prev) => ({ ...prev, [topicToRemove]: true }));
   };
 
   const persistCurrentSettings = async (): Promise<NtfySettings> => {
     if (!settings) throw new Error("Paramètres non chargés.");
     const nextOutTopics = mergeTopicList(settings.topics, newOutTopic);
     const nextInTopics = mergeTopicList(settings.incoming_topics, newInTopic);
+    const nonEmptyTopicSecrets: Record<string, string> = {};
+    for (const [k, v] of Object.entries(topicSecrets)) {
+      const cleanK = k.trim();
+      const cleanV = v.trim();
+      if (cleanK && cleanV) {
+        nonEmptyTopicSecrets[cleanK] = cleanV;
+      }
+    }
+    const topicsToClear = Object.entries(clearTopicSecrets)
+      .filter(([, flagged]) => flagged)
+      .map(([k]) => k);
     const updated = await api.updateNtfySettings({
       enabled: settings.enabled,
       server_url: settings.server_url.trim() || "https://ntfy.sh",
@@ -203,6 +222,8 @@ export const NtfySettingsPanel: React.FC = () => {
       incoming_topics: nextInTopics,
       incoming_secret: incomingSecret.trim() ? incomingSecret.trim() : undefined,
       clear_incoming_secret: clearIncomingSecret,
+      incoming_topic_secrets: Object.keys(nonEmptyTopicSecrets).length > 0 ? nonEmptyTopicSecrets : undefined,
+      clear_incoming_topic_secrets: topicsToClear,
     });
     setSettings(updated);
     setNewOutTopic("");
@@ -213,6 +234,8 @@ export const NtfySettingsPanel: React.FC = () => {
     setClearPassword(false);
     setIncomingSecret("");
     setClearIncomingSecret(false);
+    setTopicSecrets({});
+    setClearTopicSecrets({});
     return updated;
   };
 
@@ -710,42 +733,111 @@ export const NtfySettingsPanel: React.FC = () => {
               </button>
             </div>
 
-            {settings.incoming_topics.length > 0 ? (
-              <div className="flex flex-wrap gap-2 pt-1">
-                {settings.incoming_topics.map((t) => (
-                  <span
-                    key={t}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-violet-300/80 dark:border-violet-800 bg-violet-50/80 dark:bg-violet-950/50 pl-2.5 pr-1.5 py-1 font-mono text-[11px] font-semibold text-violet-800 dark:text-violet-200"
-                  >
-                    <span>{t}</span>
-                    <button
-                      type="button"
-                      onClick={() => removeInTopic(t)}
-                      title={`Supprimer le topic écouté ${t}`}
-                      className="rounded-full p-0.5 text-red-500 hover:bg-red-100 dark:hover:bg-red-950/70"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[11px] text-slate-400">
-                Aucun topic entrant configuré. Ajoutez un ou plusieurs topics à écouter puis cliquez sur « Enregistrer ».
-              </p>
-            )}
+            {(() => {
+              const workflowOnlyTopics = (settings.listener_status.topics || []).filter(
+                (t) => !settings.incoming_topics.includes(t)
+              );
+              const rows: { topic: string; fromWorkflow: boolean }[] = [
+                ...settings.incoming_topics.map((t) => ({ topic: t, fromWorkflow: false })),
+                ...workflowOnlyTopics.map((t) => ({ topic: t, fromWorkflow: true })),
+              ];
+              if (rows.length === 0) {
+                return (
+                  <p className="text-[11px] text-slate-400">
+                    Aucun topic entrant configuré. Ajoutez un ou plusieurs topics à écouter puis cliquez sur « Enregistrer ».
+                  </p>
+                );
+              }
+              return (
+                <div className="divide-y divide-slate-200/80 dark:divide-slate-700/70 rounded border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/40">
+                  {rows.map(({ topic: t, fromWorkflow }) => {
+                    const hasDedicated =
+                      (settings.incoming_topic_secrets_set || []).includes(t) && !clearTopicSecrets[t];
+                    return (
+                      <div
+                        key={t}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="inline-flex items-center rounded-full border border-violet-300/80 dark:border-violet-800 bg-violet-50/80 dark:bg-violet-950/50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-violet-800 dark:text-violet-200 truncate">
+                            {t}
+                          </span>
+                          {fromWorkflow && (
+                            <span
+                              title="Topic ajouté automatiquement par un workflow actif"
+                              className="rounded bg-slate-200/80 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-600 dark:text-slate-300 shrink-0"
+                            >
+                              workflow
+                            </span>
+                          )}
+                          {hasDedicated && (
+                            <span className="rounded bg-emerald-100 dark:bg-emerald-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
+                              Secret dédié
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 sm:w-80 shrink-0">
+                          <input
+                            type="password"
+                            aria-label={`Secret dédié pour le topic ${t}`}
+                            placeholder={
+                              hasDedicated
+                                ? "•••••••• (secret dédié — vide pour conserver)"
+                                : "Secret dédié à ce topic (optionnel)"
+                            }
+                            value={topicSecrets[t] || ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setTopicSecrets((prev) => ({ ...prev, [t]: val }));
+                              if (val) {
+                                setClearTopicSecrets((prev) => ({ ...prev, [t]: false }));
+                              }
+                            }}
+                            className="flex-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1 font-mono text-[11px]"
+                          />
+                          {hasDedicated && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setClearTopicSecrets((prev) => ({ ...prev, [t]: true }));
+                                setTopicSecrets((prev) => ({ ...prev, [t]: "" }));
+                              }}
+                              title={`Effacer le secret dédié du topic ${t}`}
+                              className="rounded border border-amber-300 dark:border-amber-700 px-1.5 py-1 text-[10px] font-medium text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/50 shrink-0"
+                            >
+                              Effacer
+                            </button>
+                          )}
+                          {!fromWorkflow && (
+                            <button
+                              type="button"
+                              onClick={() => removeInTopic(t)}
+                              title={`Supprimer le topic écouté ${t}`}
+                              className="rounded p-1 text-red-500 hover:bg-red-100 dark:hover:bg-red-950/70 shrink-0"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="space-y-1">
             <label className="block font-medium text-slate-600 dark:text-slate-300">
-              Secret partagé de sécurité {settings.incoming_secret_set ? "(défini)" : "(fortement recommandé)"}
+              Secret partagé global par défaut {settings.incoming_secret_set ? "(défini)" : "(optionnel)"}
             </label>
             <input
               type="password"
               placeholder={
                 settings.incoming_secret_set
                   ? "•••••••• (laisser vide pour conserver)"
-                  : "Mot de passe partagé anti-déclenchement non autorisé"
+                  : "Utilisé uniquement pour les topics sans secret dédié ci-dessus"
               }
               value={incomingSecret}
               onChange={(e) => {
@@ -754,6 +846,9 @@ export const NtfySettingsPanel: React.FC = () => {
               }}
               className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
             />
+            <p className="text-[11px] text-slate-400">
+              Si un topic possède son propre secret dédié ci-dessus, seul ce secret est accepté pour ce topic (le secret global ou celui d&apos;un autre topic est refusé).
+            </p>
             {settings.incoming_secret_set && (
               <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 cursor-pointer">
                 <input
@@ -761,7 +856,7 @@ export const NtfySettingsPanel: React.FC = () => {
                   checked={clearIncomingSecret}
                   onChange={(e) => setClearIncomingSecret(e.target.checked)}
                 />
-                <span>Supprimer le secret partagé</span>
+                <span>Supprimer le secret partagé global</span>
               </label>
             )}
           </div>

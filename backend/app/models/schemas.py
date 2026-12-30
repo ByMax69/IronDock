@@ -836,6 +836,7 @@ class NtfySettings(BaseModel):
     incoming_topic: str = Field(default="", max_length=64)
     incoming_topics: list[str] = Field(default_factory=list, max_length=20)
     incoming_secret_set: bool = False
+    incoming_topic_secrets_set: list[str] = Field(default_factory=list)
     listener_status: NtfyListenerStatus = Field(default_factory=NtfyListenerStatus)
 
 
@@ -865,6 +866,8 @@ class NtfySettingsUpdate(BaseModel):
     incoming_topics: list[str] | None = Field(default=None, max_length=20)
     incoming_secret: str | None = Field(default=None, max_length=256)
     clear_incoming_secret: bool = False
+    incoming_topic_secrets: dict[str, str] | None = None
+    clear_incoming_topic_secrets: list[str] = Field(default_factory=list, max_length=40)
 
 
 class NtfyTestRequest(BaseModel):

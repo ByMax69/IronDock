@@ -735,6 +735,7 @@ export interface NtfySettings {
   incoming_topic: string;
   incoming_topics: string[];
   incoming_secret_set: boolean;
+  incoming_topic_secrets_set: string[];
   listener_status: NtfyListenerStatus;
 }
 
@@ -764,6 +765,8 @@ export interface NtfySettingsUpdate {
   incoming_topics: string[];
   incoming_secret?: string | null;
   clear_incoming_secret?: boolean;
+  incoming_topic_secrets?: Record<string, string>;
+  clear_incoming_topic_secrets?: string[];
 }
 
 export interface NtfyTestResponse {

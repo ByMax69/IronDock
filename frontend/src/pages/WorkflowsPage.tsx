@@ -1113,6 +1113,8 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                         <option value="reboot">Redémarrer (reboot)</option>
                         <option value="start">Démarrer (start)</option>
                         <option value="shutdown">Arrêter ACPI (shutdown)</option>
+                        <option value="destroy">Forcer l&apos;arrêt (destroy)</option>
+                        <option value="reset">Réinitialiser à froid (reset)</option>
                       </select>
                     </div>
                   </div>

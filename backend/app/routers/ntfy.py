@@ -69,9 +69,9 @@ async def test_ntfy_notification(
     # onto subscribed incoming topics when incoming NTFY is enabled without an incompatible shared secret.
     if res.status == "ok" and (services.settings.mock_mode or services.settings.irondock_env == "test"):
         st = services.ntfy_service.get_listener_status()
-        if st.enabled and st.topics and not services.ntfy_service.has_incoming_secret():
+        if st.enabled and st.topics:
             for t in res.topics:
-                if t in st.topics:
+                if t in st.topics and not services.ntfy_service.has_incoming_secret(topic=t):
                     await services.workflow_service.ingest_ntfy_event(
                         NtfyIncomingEvent(
                             topic=t,

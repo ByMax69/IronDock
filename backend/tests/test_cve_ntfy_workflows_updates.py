@@ -1015,3 +1015,139 @@ def test_ntfy_settings_test_push_triggers_title_message_and_combined_workflows(c
     for wf_id in wf_ids:
         assert by_id[wf_id]["run_count"] == 1
         assert by_id[wf_id]["last_status"] == "success"
+
+
+def test_ntfy_per_topic_incoming_secrets_isolation_and_vm_stop_actions(client: TestClient) -> None:
+    """Verify distinct shared secrets per incoming NTFY topic are strictly isolated and never leaked, plus VM destroy/snapshot."""
+    admin_h = _login_headers(client, "admin", "admin123!")
+    op_h = _login_headers(client, "operator", "operator123!")
+
+    # Configure distinct secrets for topic-alpha and topic-beta, plus a global fallback secret
+    cfg = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topics": ["topic-alpha", "topic-beta", "topic-gamma"],
+            "incoming_enabled": True,
+            "incoming_topics": ["topic-alpha", "topic-beta", "topic-gamma"],
+            "incoming_secret": "global-fallback-secret",
+            "incoming_topic_secrets": {
+                "topic-alpha": "secret-only-for-alpha",
+                "topic-beta": "secret-only-for-beta",
+            },
+        },
+        headers=admin_h,
+    )
+    assert cfg.status_code == 200
+    body = cfg.json()
+    assert body["incoming_secret_set"] is True
+    assert body["incoming_topic_secrets_set"] == ["topic-alpha", "topic-beta"]
+    # Secrets MUST NEVER be echoed back in API responses
+    raw_json = json.dumps(body)
+    assert "secret-only-for-alpha" not in raw_json
+    assert "secret-only-for-beta" not in raw_json
+    assert "global-fallback-secret" not in raw_json
+
+    # Create workflows on topic-alpha (VM destroy) and topic-beta (container stop)
+    wf_a = client.post(
+        "/api/v1/workflows",
+        json={
+            "name": "Stop VM alpha",
+            "enabled": True,
+            "trigger": {"type": "ntfy", "ntfy_topic": "topic-alpha", "match_text": "stop-vm"},
+            "steps": [
+                {"action_type": "vm_snapshot", "target": "rhel9-prod-app01", "params": {"name_prefix": "prestop", "disk_only": True}},
+                {"action_type": "vm_action", "target": "rhel9-prod-app01", "params": {"action": "destroy"}},
+            ],
+        },
+        headers=op_h,
+    )
+    assert wf_a.status_code == 200
+
+    wf_b = client.post(
+        "/api/v1/workflows",
+        json={
+            "name": "Stop container beta",
+            "enabled": True,
+            "trigger": {"type": "ntfy", "ntfy_topic": "topic-beta", "match_text": "stop-app"},
+            "steps": [{"action_type": "container_action", "target": "traefik-edge-proxy", "params": {"action": "stop"}}],
+        },
+        headers=op_h,
+    )
+    assert wf_b.status_code == 200
+
+    # Cross-topic secret reuse MUST fail with 401 (beta's secret or global secret rejected on topic-alpha)
+    client.cookies.clear()
+    for wrong_secret in ("secret-only-for-beta", "global-fallback-secret", "wrong"):
+        denied = client.post(
+            "/api/v1/workflows/ntfy-ingest",
+            json={"topic": "topic-alpha", "title": "Stop", "message": "stop-vm", "tags": []},
+            headers={"X-IronDock-Secret": wrong_secret},
+        )
+        assert denied.status_code == 401
+
+    # Alpha's own secret succeeds and executes both vm_snapshot + vm_action(destroy) cleanly
+    ok_a = client.post(
+        "/api/v1/workflows/ntfy-ingest",
+        json={"topic": "topic-alpha", "title": "Stop", "message": "stop-vm", "tags": []},
+        headers={"X-IronDock-Secret": "secret-only-for-alpha"},
+    )
+    assert ok_a.status_code == 200
+    assert ok_a.json()["matched_workflows"] == 1
+    assert ok_a.json()["runs"][0]["status"] == "success"
+    assert len(ok_a.json()["runs"][0]["step_results"]) == 2
+    assert all(sr["status"] == "success" for sr in ok_a.json()["runs"][0]["step_results"])
+
+    # Beta's own secret succeeds on topic-beta (and alpha's secret is rejected on topic-beta)
+    assert (
+        client.post(
+            "/api/v1/workflows/ntfy-ingest",
+            json={"topic": "topic-beta", "title": "Stop", "message": "stop-app", "tags": []},
+            headers={"X-IronDock-Secret": "secret-only-for-alpha"},
+        ).status_code
+        == 401
+    )
+    ok_b = client.post(
+        "/api/v1/workflows/ntfy-ingest",
+        json={"topic": "topic-beta", "title": "Stop", "message": "stop-app", "tags": []},
+        headers={"X-IronDock-Secret": "secret-only-for-beta"},
+    )
+    assert ok_b.status_code == 200
+    assert ok_b.json()["matched_workflows"] == 1
+    assert ok_b.json()["runs"][0]["status"] == "success"
+
+    # Topic-gamma (no dedicated secret) falls back to global-fallback-secret
+    assert (
+        client.post(
+            "/api/v1/workflows/ntfy-ingest",
+            json={"topic": "topic-gamma", "title": "Ping", "message": "hello", "tags": []},
+            headers={"X-IronDock-Secret": "secret-only-for-alpha"},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.post(
+            "/api/v1/workflows/ntfy-ingest",
+            json={"topic": "topic-gamma", "title": "Ping", "message": "hello", "tags": []},
+            headers={"X-IronDock-Secret": "global-fallback-secret"},
+        ).status_code
+        == 200
+    )
+
+    # Clearing topic-alpha's dedicated secret removes it while preserving topic-beta's secret
+    admin_h = _login_headers(client, "admin", "admin123!")
+    cleared = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topics": ["topic-alpha", "topic-beta", "topic-gamma"],
+            "incoming_enabled": True,
+            "incoming_topics": ["topic-alpha", "topic-beta", "topic-gamma"],
+            "clear_incoming_topic_secrets": ["topic-alpha"],
+        },
+        headers=admin_h,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["incoming_topic_secrets_set"] == ["topic-beta"]
