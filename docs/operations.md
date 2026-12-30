@@ -254,6 +254,16 @@ sudo update-grub && sudo systemctl enable --now serial-getty@ttyS0.service
 - Dans **Paramètres → Modules, Affichage & Thèmes → Store de thèmes Git**, renseignez l'URL d'un dépôt GitHub / GitLab (par défaut `https://github.com/ByMax69/IronDock`, branche `main`) ou `local` pour un serveur hors-ligne, puis cliquez sur **Importer & Activer**.
 - Tout thème importé ou créé peut être **supprimé** en 1 clic (le thème de base `IronDock` reste toujours protégé et sert de repli automatique). Les images téléchargées sont stockées dans `/data/themes/<id>/` après validation des *magic bytes* (PNG/JPEG/WebP uniquement, max 2 Mo) et protection anti-SSRF.
 
+### 5.6. Un workflow NTFY ne se déclenche pas à la réception d'une notification
+1. **Vérifier le bandeau « Réception NTFY entrante »** en haut de la page **Workflows** :
+   - La case **Activer la réception d'alertes NTFY pour déclencher les Workflows** dans *Paramètres → Notifications NTFY* doit être cochée.
+   - Les topics définis directement sur les workflows actifs sont automatiquement ajoutés à l'abonnement en direct (en plus des topics entrants globaux).
+2. **Lire la ligne « Dernière notif reçue » & « Diagnostic »** dans le bandeau Workflows (ou dans *Paramètres → Notifications NTFY*) :
+   - **Secret partagé actif** : si un secret partagé est configuré dans *Paramètres → Notifications NTFY*, toute notification reçue sur le flux NTFY sans ligne/tag `secret:<votre_secret>` est ignorée (indiqué explicitement dans le diagnostic). Supprimez le secret si votre outil tiers (ex. Uptime Kuma) ne peut pas l'inclure, ou ajoutez `secret:<votre_secret>` dans le message/tag.
+   - **État UP / DOWN** : vérifiez l'état détecté (`UP`, `DOWN` ou `UNKNOWN`) face au filtre du workflow (`Toute notification`, `DOWN uniquement` ou `UP uniquement`).
+   - **Mot-clé** : utilisez la partie stable du titre/message (ex. le nom du service plutôt qu'une ligne contenant un horodatage changeant). La comparaison ignore la casse, les accents et les espaces multiples, et le préfixe `#` sur les tags est normalisé automatiquement.
+3. **Tester en 1 clic** : utilisez le bouton **Tester notif** sur la carte du workflow pour pré-remplir et exécuter une simulation ciblée avec diagnostic immédiat.
+
 ---
 
 ## 6. Limites Connues & Points de Vigilance

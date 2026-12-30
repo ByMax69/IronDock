@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from email.header import decode_header
 import json
 import logging
 import os
 import re
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from fastapi import HTTPException, status
@@ -49,21 +53,98 @@ ALLOWED_CONTAINER_ACTIONS = {"start", "stop", "restart"}
 ALLOWED_VM_ACTIONS = {"start", "shutdown", "reboot"}
 
 _DOWN_TEXT_RE = re.compile(
-    r"(?:\bdown\b|\boffline\b|hors[\s-]ligne|\bcritical\b|\bcritique\b|\bfailed\b|\bunhealthy\b|\bunreachable\b|\bdead\b|\berror\b|\[down\])",
+    r"(?:\bdown\b|\boffline\b|hors[\s-]ligne|\bcritical\b|\bcritique\b|\bfailed\b|\bunhealthy\b|"
+    r"\bunreachable\b|\bdead\b|\berror\b|\berreur\b|\bpanne\b|\bindisponible\b|\binjoignable\b|"
+    r"arr[eê]t[eé]e?s?|\b[eé]chec\b|\btimeout\b|\bexpir[eé]\b|\bko\b|\bcrash(?:ed)?\b|\bstopped\b|"
+    r"\bdegraded\b|\bdisconnect(?:ed)?\b|\[down\]|🔴|❌|🚨|💀|⛔|❗)",
     re.IGNORECASE,
 )
 _UP_TEXT_RE = re.compile(
-    r"(?:\bup\b|\bonline\b|en[\s-]ligne|\brecovered\b|\bresolved\b|\bhealthy\b|\brestored\b|r[eé]solu|r[eé]tabli|\[up\])",
+    r"(?:\bup\b|\bonline\b|en[\s-]ligne|\brecovered\b|\bresolved\b|\bhealthy\b|\brestored\b|"
+    r"r[eé]solu|r[eé]tabli|\bdisponible\b|d[eé]marr[eé]e?s?|op[eé]rationnel|\bsucc[eè]s\b|"
+    r"\bok\b|\brunning\b|\bconnected\b|back[\s-]online|\[up\]|🟢|✅|✔️|💚|👍)",
     re.IGNORECASE,
 )
-_DOWN_TAGS = {"red_circle", "rotating_light", "x", "skull", "fire", "warning", "down", "offline", "critical", "alert"}
-_UP_TAGS = {"green_circle", "white_check_mark", "heavy_check_mark", "up", "online", "recovered", "resolved", "ok", "healthy"}
+_RECOVERY_OVERRIDE_RE = re.compile(
+    r"(?:\brecovered\b|\bresolved\b|\brestored\b|r[eé]tabli|r[eé]solu|is\s+up|back\s+up|back\s+online|est\s+up|est\s+en\s+ligne)",
+    re.IGNORECASE,
+)
+_DOWN_TAGS = {
+    "red_circle",
+    "rotating_light",
+    "x",
+    "cross_mark",
+    "skull",
+    "fire",
+    "warning",
+    "down",
+    "offline",
+    "critical",
+    "alert",
+    "error",
+    "ko",
+    "sos",
+}
+_UP_TAGS = {
+    "green_circle",
+    "white_check_mark",
+    "heavy_check_mark",
+    "up",
+    "online",
+    "recovered",
+    "resolved",
+    "ok",
+    "healthy",
+    "success",
+    "tada",
+}
+
+
+def _decode_rfc2047(raw: str) -> str:
+    """Decode RFC 2047 encoded headers (e.g. '=?UTF-8?B?...?=') when present in incoming NTFY titles."""
+    val = raw or ""
+    if "=?" not in val:
+        return val
+    try:
+        parts: list[str] = []
+        for chunk, charset in decode_header(val):
+            if isinstance(chunk, bytes):
+                parts.append(chunk.decode(charset or "utf-8", errors="replace"))
+            else:
+                parts.append(str(chunk))
+        return "".join(parts)
+    except Exception:
+        return val
+
+
+def _normalize_match_text(text: str) -> tuple[str, str]:
+    """Return (collapsed_lower, accent_folded_lower) for resilient substring matching."""
+    collapsed = re.sub(r"\s+", " ", (text or "")).strip().lower()
+    folded = "".join(
+        ch for ch in unicodedata.normalize("NFKD", collapsed) if unicodedata.category(ch) != "Mn"
+    )
+    return collapsed, folded
+
+
+def _classify_text_state(text: str) -> str:
+    text_down = bool(_DOWN_TEXT_RE.search(text))
+    text_up = bool(_UP_TEXT_RE.search(text))
+    if text_up and not text_down:
+        return "up"
+    if text_down and not text_up:
+        return "down"
+    if text_up and text_down:
+        if _RECOVERY_OVERRIDE_RE.search(text):
+            return "up"
+        return "down"
+    return "unknown"
 
 
 def detect_ntfy_notification_state(event: NtfyIncomingEvent) -> str:
     """Classify an incoming NTFY notification as 'down', 'up', or 'unknown' (Uptime Kuma / Healthchecks / NTFY style)."""
-    tags_lower = {t.strip().lower() for t in event.tags if t.strip()}
-    text = f"{event.title} {event.message}"
+    tags_lower = {t.strip().lstrip("#").lower() for t in event.tags if t.strip()}
+    title = _decode_rfc2047(event.title)
+    message = event.message or ""
 
     tag_down = bool(tags_lower & _DOWN_TAGS)
     tag_up = bool(tags_lower & _UP_TAGS)
@@ -72,18 +153,21 @@ def detect_ntfy_notification_state(event: NtfyIncomingEvent) -> str:
     if tag_down and not tag_up:
         return "down"
 
-    text_down = bool(_DOWN_TEXT_RE.search(text))
-    text_up = bool(_UP_TEXT_RE.search(text))
-    if text_up and not text_down:
-        return "up"
-    if text_down and not text_up:
-        return "down"
-    if text_up and text_down:
-        # e.g. "Service recovered (was down)" -> prefer UP if explicit recovery word present
-        if re.search(r"(?:\brecovered\b|\bresolved\b|\brestored\b|r[eé]tabli|is\s+up|back\s+up)", text, re.IGNORECASE):
-            return "up"
-        return "down"
-    return "unknown"
+    # Prefer explicit UP/DOWN indicator in title first (e.g. "[Service] ✅ Up" with body "was down for 2m")
+    title_state = _classify_text_state(title)
+    if title_state != "unknown":
+        return title_state
+
+    return _classify_text_state(f"{title} {message}")
+
+
+def _resolve_safe_redirect_url(current_url: str, location: str) -> str:
+    """Resolve an HTTP redirect while preserving SSRF validation on the target server base URL."""
+    target = urljoin(current_url, location)
+    parsed = urlparse(target)
+    base = f"{parsed.scheme}://{parsed.netloc}"
+    validate_ntfy_server_url(base)
+    return target
 
 
 def _strip_secret_lines(message: str) -> str:
@@ -100,7 +184,7 @@ def _build_ntfy_sample(
     tags: list[str],
     timestamp: str | None = None,
 ) -> NtfyTopicNotificationSample:
-    clean_title = (title or "").strip()[:200]
+    clean_title = _decode_rfc2047(title).strip()[:200]
     clean_msg = _strip_secret_lines(message)[:500]
     clean_tags = [t.strip()[:32] for t in tags if t.strip() and not t.strip().lower().startswith("secret:")]
     first_line = next((ln.strip() for ln in clean_msg.splitlines() if ln.strip()), "")
@@ -167,6 +251,9 @@ class WorkflowService:
         self._recent_ntfy_samples: list[NtfyTopicNotificationSample] = []
         self._lock = asyncio.Lock()
         self._listener_task: asyncio.Task[None] | None = None
+        self._listener_topics: list[str] = []
+        self._dispatch_tasks: set[asyncio.Task[None]] = set()
+        self._on_workflow_executed: Callable[[], Awaitable[None]] | None = None
         self._alert_cooldowns: dict[str, float] = {}
 
         self._load()
@@ -174,6 +261,9 @@ class WorkflowService:
             self._seed_demo_workflows()
         if settings.mock_mode and not self._recent_ntfy_samples:
             self._seed_demo_ntfy_samples()
+
+    def set_on_workflow_executed(self, callback: Callable[[], Awaitable[None]] | None) -> None:
+        self._on_workflow_executed = callback
 
     def _seed_demo_workflows(self) -> None:
         now = datetime.now(timezone.utc)
@@ -633,29 +723,50 @@ class WorkflowService:
 
         return record
 
-    def _matches_ntfy_workflow(self, wf: WorkflowDefinition, event: NtfyIncomingEvent, global_topics: list[str]) -> bool:
-        if not wf.enabled or wf.trigger.type != "ntfy":
-            return False
-        wf_topic = wf.trigger.ntfy_topic.strip()
-        evt_topic = event.topic.strip()
+    def _check_ntfy_workflow_match(
+        self,
+        wf: WorkflowDefinition,
+        event: NtfyIncomingEvent,
+        global_topics: list[str],
+    ) -> tuple[bool, str | None]:
+        if not wf.enabled:
+            return False, "workflow en pause"
+        if wf.trigger.type != "ntfy":
+            return False, None
+
+        wf_topic = wf.trigger.ntfy_topic.strip().strip("/")
+        evt_topic = event.topic.strip().strip("/")
         if wf_topic:
             if evt_topic and evt_topic != wf_topic:
-                return False
+                return False, f"topic reçu '{evt_topic}' ≠ '{wf_topic}'"
         elif global_topics and evt_topic and evt_topic not in global_topics:
-            return False
-        haystack = f"{event.title} {event.message}".lower()
-        needle = wf.trigger.match_text.strip().lower()
-        if needle and needle not in haystack:
-            return False
-        tag_filter = wf.trigger.match_tag.strip().lower()
-        if tag_filter and tag_filter not in {t.strip().lower() for t in event.tags}:
-            return False
+            return False, f"topic '{evt_topic}' hors topics globaux ({', '.join(global_topics)})"
+
+        decoded_title = _decode_rfc2047(event.title)
+        hay_raw, hay_folded = _normalize_match_text(f"{decoded_title} {event.message}")
+        needle_raw, needle_folded = _normalize_match_text(wf.trigger.match_text)
+        if needle_raw and needle_raw not in hay_raw and needle_folded not in hay_folded:
+            return False, f"mot-clé '{wf.trigger.match_text.strip()}' absent du titre/message"
+
+        raw_tag_filter = wf.trigger.match_tag.strip()
+        if raw_tag_filter:
+            required_tags = [t.strip().lstrip("#").lower() for t in raw_tag_filter.split(",") if t.strip().lstrip("#")]
+            event_tags = {t.strip().lstrip("#").lower() for t in event.tags if t.strip()}
+            missing = [rt for rt in required_tags if rt not in event_tags]
+            if missing:
+                return False, f"tag requis '#{missing[0]}' absent"
+
         req_state = wf.trigger.ntfy_state
         if req_state in {"up", "down"}:
             detected = detect_ntfy_notification_state(event)
             if detected != req_state:
-                return False
-        return True
+                return False, f"état détecté '{detected.upper()}' ≠ attendu '{req_state.upper()}'"
+
+        return True, None
+
+    def _matches_ntfy_workflow(self, wf: WorkflowDefinition, event: NtfyIncomingEvent, global_topics: list[str]) -> bool:
+        matched, _ = self._check_ntfy_workflow_match(wf, event, global_topics)
+        return matched
 
     async def ingest_ntfy_event(
         self,
@@ -663,38 +774,75 @@ class WorkflowService:
         *,
         triggered_by: str,
     ) -> NtfyIngestResponse:
+        decoded_title = _decode_rfc2047(event.title)
+        normalized_event = event.model_copy(
+            update={
+                "topic": event.topic.strip().strip("/"),
+                "title": decoded_title[:200],
+            }
+        )
         global_topics = self.ntfy_service.get_settings().incoming_topics
-        sample_topic = event.topic.strip() or (global_topics[0] if global_topics else "direct")
+        sample_topic = normalized_event.topic or (global_topics[0] if global_topics else "direct")
+        detected_state = detect_ntfy_notification_state(normalized_event)
         self._recent_ntfy_samples.insert(
             0,
             _build_ntfy_sample(
                 topic=sample_topic,
-                title=event.title,
-                message=event.message,
-                tags=event.tags,
+                title=normalized_event.title,
+                message=normalized_event.message,
+                tags=normalized_event.tags,
                 timestamp=datetime.now(timezone.utc).isoformat(),
             ),
         )
         self._recent_ntfy_samples = self._recent_ntfy_samples[:100]
 
-        matched = [wf for wf in self._workflows.values() if self._matches_ntfy_workflow(wf, event, global_topics)]
+        matched: list[WorkflowDefinition] = []
+        topic_mismatch_reasons: list[str] = []
+        other_mismatch_reasons: list[str] = []
+        for wf in self._workflows.values():
+            if wf.trigger.type != "ntfy":
+                continue
+            ok, reason = self._check_ntfy_workflow_match(wf, normalized_event, global_topics)
+            if ok:
+                matched.append(wf)
+            elif reason and wf.enabled:
+                entry = f"« {wf.name} » ({reason})"
+                if reason.startswith("topic "):
+                    other_mismatch_reasons.append(entry)
+                else:
+                    topic_mismatch_reasons.append(entry)
+        mismatch_reasons = topic_mismatch_reasons + other_mismatch_reasons
+
+        preview_text = (normalized_event.title or _strip_secret_lines(normalized_event.message))[:80]
+        event_summary = f"[{sample_topic}] {preview_text or '(vide)'} — état: {detected_state.upper()}"
 
         # Update listener stats
         st = self.ntfy_service.get_listener_status()
         st.last_event_at = datetime.now(timezone.utc).isoformat()
+        st.last_event_summary = event_summary[:200]
         st.events_received += 1
-        self.ntfy_service.set_listener_status(st)
 
         if not matched:
+            if mismatch_reasons:
+                diag = "; ".join(mismatch_reasons[:3])
+                msg = f"Aucun workflow NTFY actif ne correspond à cette alerte — {diag}."
+            else:
+                msg = "Aucun workflow NTFY actif configuré."
+            st.last_match_result = msg[:240]
+            self.ntfy_service.set_listener_status(st)
             return NtfyIngestResponse(
                 status="ignored",
                 matched_workflows=0,
                 runs=[],
-                message="Aucun workflow NTFY actif ne correspond à cette alerte.",
+                message=msg,
             )
 
+        names = ", ".join(wf.name for wf in matched[:3])
+        st.last_match_result = f"{len(matched)} workflow(s) déclenché(s) : {names}"[:240]
+        self.ntfy_service.set_listener_status(st)
+
         fallback_topic = global_topics[0] if global_topics else "direct"
-        detail = f"Topic={event.topic or fallback_topic} | {event.title or event.message[:80]}"
+        detail = f"Topic={normalized_event.topic or fallback_topic} | {normalized_event.title or normalized_event.message[:80]}"
         runs: list[WorkflowRunRecord] = []
         for wf in matched:
             run = await self.execute_workflow(
@@ -704,11 +852,17 @@ class WorkflowService:
             )
             runs.append(run)
 
+        if self._on_workflow_executed:
+            try:
+                await self._on_workflow_executed()
+            except Exception as exc:
+                logger.debug("Post-workflow telemetry broadcast failed: %s", exc)
+
         return NtfyIngestResponse(
             status="ok",
             matched_workflows=len(matched),
             runs=runs,
-            message=f"{len(matched)} workflow(s) déclenché(s) suite à l'alerte NTFY.",
+            message=f"{len(matched)} workflow(s) déclenché(s) suite à l'alerte NTFY ({names}).",
         )
 
     async def fetch_ntfy_topic_samples(self, topic: str | None = None) -> NtfyTopicSamplesResponse:
@@ -748,7 +902,7 @@ class WorkflowService:
             )
 
         poll_url = f"{server_url}/{clean_topic}/json?poll=1&since=all"
-        auth_headers = self.ntfy_service.build_auth_headers()
+        auth_headers = {**self.ntfy_service.build_auth_headers(), "Accept-Encoding": "identity"}
         remote_samples: list[NtfyTopicNotificationSample] = []
         warning: str | None = None
         try:
@@ -757,7 +911,14 @@ class WorkflowService:
                 verify=cfg.verify_ssl,
                 follow_redirects=False,
             ) as client:
-                resp = await client.get(poll_url, headers=auth_headers)
+                target_url = poll_url
+                resp = await client.get(target_url, headers=auth_headers)
+                for _ in range(2):
+                    if resp.status_code in {301, 302, 307, 308} and resp.headers.get("location"):
+                        target_url = _resolve_safe_redirect_url(target_url, resp.headers["location"])
+                        resp = await client.get(target_url, headers=auth_headers)
+                    else:
+                        break
             if 200 <= resp.status_code < 300:
                 raw_text = resp.content[: 512 * 1024].decode("utf-8", errors="ignore")
                 for line in reversed(raw_text.splitlines()):
@@ -822,6 +983,34 @@ class WorkflowService:
                     trigger_detail=f"{alert.title} ({alert.severity})",
                 )
 
+    def _effective_listener_topics(self, configured_topics: list[str]) -> list[str]:
+        """Combine NTFY Settings incoming topics with explicit topics defined on enabled NTFY workflows."""
+        merged: list[str] = []
+        seen: set[str] = set()
+        for raw in configured_topics:
+            clean = raw.strip().strip("/")
+            if clean and clean not in seen:
+                seen.add(clean)
+                merged.append(clean)
+        for wf in self._workflows.values():
+            if wf.enabled and wf.trigger.type == "ntfy":
+                clean = wf.trigger.ntfy_topic.strip().strip("/")
+                if clean and clean not in seen:
+                    seen.add(clean)
+                    merged.append(clean)
+            if len(merged) >= 20:
+                break
+        return merged
+
+    async def sync_listener_if_topics_changed(self) -> None:
+        """Restart the NTFY incoming listener when workflow CRUD adds/removes subscribed topics."""
+        enabled, _server_url, configured_topics, _verify_ssl, _auth_headers = self.ntfy_service.get_incoming_stream_config()
+        if not enabled:
+            return
+        effective = self._effective_listener_topics(configured_topics)
+        if effective != self._listener_topics:
+            await self.restart_listener()
+
     async def start(self) -> None:
         await self.restart_listener()
 
@@ -833,21 +1022,30 @@ class WorkflowService:
             except asyncio.CancelledError:
                 pass
         self._listener_task = None
+        for task in list(self._dispatch_tasks):
+            if not task.done():
+                task.cancel()
+        self._dispatch_tasks.clear()
         st = self.ntfy_service.get_listener_status()
         st.connected = False
         self.ntfy_service.set_listener_status(st)
 
     async def restart_listener(self) -> None:
         await self.stop()
-        enabled, server_url, topics, verify_ssl, auth_headers = self.ntfy_service.get_incoming_stream_config()
+        enabled, server_url, configured_topics, verify_ssl, auth_headers = self.ntfy_service.get_incoming_stream_config()
+        topics = self._effective_listener_topics(configured_topics)
+        self._listener_topics = list(topics)
+        prev = self.ntfy_service.get_listener_status()
         joined_topics = ", ".join(topics)
         st = NtfyListenerStatus(
             enabled=enabled and bool(topics),
             connected=False,
             topic=joined_topics,
             topics=topics,
-            events_received=self.ntfy_service.get_listener_status().events_received,
-            last_event_at=self.ntfy_service.get_listener_status().last_event_at,
+            events_received=prev.events_received,
+            last_event_at=prev.last_event_at,
+            last_event_summary=prev.last_event_summary,
+            last_match_result=prev.last_match_result,
         )
         if not enabled or not topics:
             self.ntfy_service.set_listener_status(st)
@@ -860,9 +1058,20 @@ class WorkflowService:
 
         self.ntfy_service.set_listener_status(st)
         self._listener_task = asyncio.create_task(
-            self._ntfy_listener_loop(server_url, topics, verify_ssl, auth_headers),
+            self._ntfy_listener_loop(server_url.rstrip("/"), topics, verify_ssl, auth_headers),
             name="irondock-ntfy-listener",
         )
+
+    def _spawn_stream_ingest(self, event: NtfyIncomingEvent) -> None:
+        async def _runner() -> None:
+            try:
+                await self.ingest_ntfy_event(event, triggered_by=f"ntfy:{event.topic}")
+            except Exception as exc:
+                logger.warning("Error ingesting NTFY event on topic '%s': %s", event.topic, exc)
+
+        task = asyncio.create_task(_runner(), name=f"irondock-ntfy-dispatch-{event.topic}")
+        self._dispatch_tasks.add(task)
+        task.add_done_callback(self._dispatch_tasks.discard)
 
     async def _ntfy_listener_loop(
         self,
@@ -873,65 +1082,93 @@ class WorkflowService:
     ) -> None:
         backoff = 2.0
         topics_path = ",".join(topics)
-        stream_url = f"{server_url}/{topics_path}/json"
+        base_stream_url = f"{server_url}/{topics_path}/json"
         default_topic = topics[0] if topics else ""
+        # Disable compression & caching so reverse proxies (Nginx/Traefik/Cloudflare) never buffer NDJSON lines
+        stream_headers = {
+            **auth_headers,
+            "Accept-Encoding": "identity",
+            "Cache-Control": "no-cache",
+        }
         while True:
             try:
                 async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(connect=10.0, read=None, write=10.0, pool=10.0),
+                    # NTFY emits keepalive frames every ~30-45s; a 120s read timeout detects silently dropped TCP sockets
+                    timeout=httpx.Timeout(connect=10.0, read=120.0, write=10.0, pool=10.0),
                     verify=verify_ssl,
                     follow_redirects=False,
                 ) as client:
-                    async with client.stream("GET", stream_url, headers=auth_headers) as resp:
-                        if resp.status_code != 200:
-                            raise RuntimeError(f"HTTP {resp.status_code} sur {stream_url}")
-                        backoff = 2.0
-                        st = self.ntfy_service.get_listener_status()
-                        st.connected = True
-                        st.last_error = None
-                        self.ntfy_service.set_listener_status(st)
-                        logger.info("Connected to NTFY incoming stream: %s", stream_url)
+                    stream_url = base_stream_url
+                    for _ in range(3):
+                        async with client.stream("GET", stream_url, headers=stream_headers) as resp:
+                            if resp.status_code in {301, 302, 307, 308} and resp.headers.get("location"):
+                                stream_url = _resolve_safe_redirect_url(stream_url, resp.headers["location"])
+                                continue
+                            if resp.status_code != 200:
+                                raise RuntimeError(f"HTTP {resp.status_code} sur {stream_url}")
+                            backoff = 2.0
+                            st = self.ntfy_service.get_listener_status()
+                            st.connected = True
+                            st.last_error = None
+                            self.ntfy_service.set_listener_status(st)
+                            logger.info("Connected to NTFY incoming stream: %s", stream_url)
 
-                        async for line in resp.aiter_lines():
-                            if not line.strip():
-                                continue
-                            try:
-                                frame = json.loads(line)
-                            except json.JSONDecodeError:
-                                continue
-                            if frame.get("event") != "message":
-                                continue
-                            # Optional shared-secret validation inside incoming NTFY messages
-                            raw_msg = str(frame.get("message") or "")
-                            raw_title = str(frame.get("title") or "")
-                            raw_tags = [str(t) for t in (frame.get("tags") or []) if isinstance(t, str)]
-                            evt_topic = str(frame.get("topic") or default_topic)
-                            if self.ntfy_service.has_incoming_secret():
-                                # Accept secret via X-IronDock-Secret style line "secret:<val>" or tag "secret:<val>"
-                                provided = None
-                                for t in raw_tags:
-                                    if t.startswith("secret:"):
-                                        provided = t[len("secret:") :]
-                                        break
-                                if not provided:
-                                    for msg_line in raw_msg.splitlines():
-                                        if msg_line.lower().startswith("secret:"):
-                                            provided = msg_line.split(":", 1)[1].strip()
-                                            break
-                                if not self.ntfy_service.verify_incoming_secret(provided):
-                                    logger.warning("Ignored NTFY incoming message on topic '%s' (invalid or missing secret)", evt_topic)
+                            async for line in resp.aiter_lines():
+                                if not line.strip():
                                     continue
+                                try:
+                                    frame = json.loads(line)
+                                except json.JSONDecodeError:
+                                    continue
+                                if frame.get("event") != "message":
+                                    continue
+                                # Optional shared-secret validation inside incoming NTFY messages
+                                raw_msg = str(frame.get("message") or "")
+                                raw_title = _decode_rfc2047(str(frame.get("title") or ""))
+                                raw_tags = [str(t) for t in (frame.get("tags") or []) if isinstance(t, str)]
+                                evt_topic = str(frame.get("topic") or default_topic).strip().strip("/")
+                                if self.ntfy_service.has_incoming_secret():
+                                    # Accept secret via line "secret:<val>" or tag "secret:<val>"
+                                    provided = None
+                                    for t in raw_tags:
+                                        if t.lower().startswith("secret:"):
+                                            provided = t.split(":", 1)[1].strip()
+                                            break
+                                    if not provided:
+                                        for msg_line in raw_msg.splitlines():
+                                            if msg_line.strip().lower().startswith("secret:"):
+                                                provided = msg_line.split(":", 1)[1].strip()
+                                                break
+                                    if not self.ntfy_service.verify_incoming_secret(provided):
+                                        st = self.ntfy_service.get_listener_status()
+                                        st.last_event_at = datetime.now(timezone.utc).isoformat()
+                                        st.last_event_summary = f"[{evt_topic}] {(raw_title or raw_msg)[:80]}"[:200]
+                                        st.last_match_result = (
+                                            "Message ignoré : secret partagé configuré dans Paramètres → NTFY "
+                                            "mais absent ou invalide dans la notification (ajoutez 'secret:...' ou supprimez le secret)."
+                                        )
+                                        self.ntfy_service.set_listener_status(st)
+                                        logger.warning(
+                                            "Ignored NTFY incoming message on topic '%s' (invalid or missing secret)",
+                                            evt_topic,
+                                        )
+                                        continue
 
-                            event = NtfyIncomingEvent(
-                                topic=evt_topic,
-                                title=raw_title[:200],
-                                message=raw_msg[:2048],
-                                tags=raw_tags[:16],
-                                priority=frame.get("priority"),
-                            )
-                            await self.ingest_ntfy_event(event, triggered_by=f"ntfy:{event.topic}")
+                                event = NtfyIncomingEvent(
+                                    topic=evt_topic,
+                                    title=raw_title[:200],
+                                    message=raw_msg[:2048],
+                                    tags=raw_tags[:16],
+                                    priority=frame.get("priority"),
+                                )
+                                self._spawn_stream_ingest(event)
+                            break
+                await asyncio.sleep(1.0)
             except asyncio.CancelledError:
                 break
+            except httpx.ReadTimeout:
+                logger.debug("NTFY stream keepalive read timeout on %s; reconnecting", base_stream_url)
+                await asyncio.sleep(1.0)
             except Exception as exc:
                 st = self.ntfy_service.get_listener_status()
                 st.connected = False

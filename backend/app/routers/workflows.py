@@ -46,6 +46,7 @@ async def create_workflow(
     services: ServiceContainer = Depends(get_services),
 ) -> WorkflowDefinition:
     wf = services.workflow_service.create_workflow(body)
+    await services.workflow_service.sync_listener_if_topics_changed()
     record_audit_event(
         actor=user.username,
         role=user.role,
@@ -66,6 +67,7 @@ async def replace_workflow(
     services: ServiceContainer = Depends(get_services),
 ) -> WorkflowDefinition:
     wf = services.workflow_service.update_workflow(workflow_id, body)
+    await services.workflow_service.sync_listener_if_topics_changed()
     record_audit_event(
         actor=user.username,
         role=user.role,
@@ -86,6 +88,7 @@ async def patch_workflow(
     services: ServiceContainer = Depends(get_services),
 ) -> WorkflowDefinition:
     wf = services.workflow_service.update_workflow(workflow_id, body)
+    await services.workflow_service.sync_listener_if_topics_changed()
     record_audit_event(
         actor=user.username,
         role=user.role,
@@ -105,6 +108,7 @@ async def delete_workflow(
     services: ServiceContainer = Depends(get_services),
 ) -> dict[str, str]:
     services.workflow_service.delete_workflow(workflow_id)
+    await services.workflow_service.sync_listener_if_topics_changed()
     record_audit_event(
         actor=user.username,
         role=user.role,

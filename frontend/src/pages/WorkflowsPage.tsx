@@ -97,7 +97,7 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
   // Simulate incoming NTFY alert state
   const [showSim, setShowSim] = useState(false);
   const [simTopic, setSimTopic] = useState("");
-  const [simTitle, setSimTitle] = useState("Alerte NTFY");
+  const [simTitle, setSimTitle] = useState("[DOWN] Alerte NTFY");
   const [simMessage, setSimMessage] = useState("restart-traefik");
   const [simTags, setSimTags] = useState("ops");
   const [simBusy, setSimBusy] = useState(false);
@@ -290,6 +290,18 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
     }
   };
 
+  const openSimForWorkflow = (wf: WorkflowDefinition) => {
+    setSimTopic(wf.trigger.ntfy_topic || data?.ntfy_listener.topics?.[0] || "");
+    const prefix =
+      wf.trigger.ntfy_state === "down" ? "[DOWN] " : wf.trigger.ntfy_state === "up" ? "[UP] " : "";
+    const kw = wf.trigger.match_text || wf.name;
+    setSimTitle(`${prefix}${kw}`.slice(0, 120));
+    setSimMessage(kw);
+    setSimTags(wf.trigger.match_tag ? wf.trigger.match_tag.replace(/^#+/, "") : "");
+    setShowSim(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   const handleSimulateNtfy = async (e: React.FormEvent) => {
     e.preventDefault();
     setSimBusy(true);
@@ -301,7 +313,7 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
         message: simMessage.trim(),
         tags: simTags
           .split(",")
-          .map((t) => t.trim())
+          .map((t) => t.trim().replace(/^#+/, ""))
           .filter(Boolean),
       });
       setToast({
@@ -310,8 +322,8 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
       });
       if (res.matched_workflows > 0) {
         triggerRefresh();
-        await load();
       }
+      await load();
     } catch (err: any) {
       setToast({ type: "err", msg: err?.message || "Erreur lors de la simulation NTFY." });
     } finally {
@@ -338,6 +350,9 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
   };
 
   const listener = data?.ntfy_listener;
+  const activeNtfyWorkflowsCount = (data?.workflows || []).filter(
+    (w) => w.enabled && w.trigger.type === "ntfy"
+  ).length;
 
   return (
     <div className="space-y-5">
@@ -391,44 +406,89 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
       </div>
 
       {/* NTFY Listener Status Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark px-4 py-2.5 text-xs shadow-sm">
-        <div className="flex items-center gap-2.5">
-          <Radio
-            className={`h-4 w-4 ${
-              listener?.connected ? "text-emerald-500" : listener?.enabled ? "text-amber-500" : "text-slate-400"
-            }`}
-          />
-          <span className="font-semibold text-slate-800 dark:text-slate-100">
-            Réception NTFY entrante :
-          </span>
-          {listener?.connected ? (
-            <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-              Connecté aux topics{" "}
-              <span className="font-mono">
-                {listener.topics?.length ? listener.topics.join(", ") : listener.topic}
-              </span>{" "}
-              ({listener.events_received} événement(s))
+      <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark px-4 py-2.5 text-xs shadow-sm space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Radio
+              className={`h-4 w-4 ${
+                listener?.connected ? "text-emerald-500" : listener?.enabled ? "text-amber-500" : "text-slate-400"
+              }`}
+            />
+            <span className="font-semibold text-slate-800 dark:text-slate-100">
+              Réception NTFY entrante :
             </span>
-          ) : listener?.enabled ? (
-            <span className="text-amber-600 dark:text-amber-400">
-              En reconnexion ({listener.topics?.length ? listener.topics.join(", ") : listener.topic}){" "}
-              {listener.last_error ? `— ${listener.last_error}` : ""}
-            </span>
-          ) : (
-            <span className="text-slate-500 dark:text-slate-400">
-              Désactivée (activez-la dans <em>Paramètres → Notifications NTFY</em> pour écouter un topic en direct)
-            </span>
-          )}
+            {listener?.connected ? (
+              <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                Connecté aux topics{" "}
+                <span className="font-mono">
+                  {listener.topics?.length ? listener.topics.join(", ") : listener.topic}
+                </span>{" "}
+                ({listener.events_received} événement(s))
+              </span>
+            ) : listener?.enabled ? (
+              <span className="text-amber-600 dark:text-amber-400">
+                En reconnexion ({listener.topics?.length ? listener.topics.join(", ") : listener.topic}){" "}
+                {listener.last_error ? `— ${listener.last_error}` : ""}
+              </span>
+            ) : (
+              <span className="text-slate-500 dark:text-slate-400">
+                Désactivée (activez-la dans <em>Paramètres → Notifications NTFY</em> pour écouter les topics en direct)
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={load}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-pf-blue dark:text-pf-blue-light hover:underline"
+          >
+            <RefreshCw className="h-3 w-3" />
+            Actualiser
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={load}
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-pf-blue dark:text-pf-blue-light hover:underline"
-        >
-          <RefreshCw className="h-3 w-3" />
-          Actualiser
-        </button>
+
+        {(listener?.last_event_summary || listener?.last_match_result) && (
+          <div className="border-t border-slate-200/70 dark:border-slate-700/70 pt-2 text-[11px] text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5 min-w-0">
+              {listener.last_event_summary && (
+                <div className="truncate">
+                  <span className="text-slate-400">Dernière notif reçue : </span>
+                  <span className="font-mono text-slate-800 dark:text-slate-100">{listener.last_event_summary}</span>
+                </div>
+              )}
+              {listener.last_match_result && (
+                <div className="text-slate-500 dark:text-slate-400">
+                  <span className="text-slate-400">Diagnostic : </span>
+                  <span>{listener.last_match_result}</span>
+                </div>
+              )}
+            </div>
+            {listener.last_event_at && (
+              <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                {formatDate(listener.last_event_at)}
+              </span>
+            )}
+          </div>
+        )}
       </div>
+
+      {!loading && activeNtfyWorkflowsCount > 0 && !listener?.enabled && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              <strong>{activeNtfyWorkflowsCount} workflow(s) NTFY actif(s)</strong>, mais la réception d&apos;alertes NTFY entrantes est désactivée : les vraies notifications NTFY ne déclencheront aucun workflow tant qu&apos;elle reste éteinte.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="inline-flex items-center gap-1 rounded bg-amber-600 px-2.5 py-1 font-semibold text-white hover:bg-amber-700 shrink-0"
+          >
+            <Settings className="h-3.5 w-3.5" />
+            Activer dans Paramètres NTFY
+          </button>
+        </div>
+      )}
 
       {toast && (
         <div
@@ -1195,12 +1255,12 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                     </span>
                     <span className="rounded bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300 px-2 py-0.5 font-mono text-[10px] font-semibold">
                       {wf.trigger.type === "ntfy"
-                        ? `NTFY${
+                        ? `NTFY${wf.trigger.ntfy_topic ? ` (${wf.trigger.ntfy_topic})` : ""}${
                             wf.trigger.ntfy_state && wf.trigger.ntfy_state !== "any"
                               ? ` [${wf.trigger.ntfy_state.toUpperCase()}]`
                               : ""
                           }${wf.trigger.match_text ? ` : "${wf.trigger.match_text}"` : ""}${
-                            wf.trigger.match_tag ? ` #${wf.trigger.match_tag}` : ""
+                            wf.trigger.match_tag ? ` #${wf.trigger.match_tag.replace(/^#+/, "")}` : ""
                           }`
                         : wf.trigger.type === "alert"
                         ? `ALERTE (${wf.trigger.alert_source}/${wf.trigger.alert_severity})`
@@ -1236,6 +1296,18 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
 
                 {canOperate && (
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {wf.trigger.type === "ntfy" && (
+                      <button
+                        type="button"
+                        onClick={() => openSimForWorkflow(wf)}
+                        disabled={busyId === wf.id}
+                        title="Pré-remplir la simulation NTFY pour ce workflow"
+                        className="inline-flex items-center gap-1 rounded border border-violet-400 dark:border-violet-700 px-2.5 py-1.5 font-semibold text-violet-700 dark:text-violet-300 hover:bg-violet-600 hover:text-white disabled:opacity-40"
+                      >
+                        <Send className="h-3 w-3" />
+                        Tester notif
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleRun(wf)}

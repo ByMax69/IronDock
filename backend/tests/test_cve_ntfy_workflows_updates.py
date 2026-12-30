@@ -851,3 +851,88 @@ def test_ntfy_topic_samples_deduplication_rbac_and_secret_scrubbing(client: Test
     assert down_item["state"] == "down"
     assert up_item["state"] == "up"
     assert down_item["suggested_keyword"] == "[DOWN] Jellyfin"
+
+
+def test_workflow_ntfy_listener_auto_topic_matching_and_diagnostics(client: TestClient) -> None:
+    """Verify auto-subscription to workflow topics, emoji/FR/accent/tag/RFC2047 matching, and mismatch diagnostics."""
+    admin_h = _login_headers(client, "admin", "admin123!")
+    op_h = _login_headers(client, "operator", "operator123!")
+
+    # Enable incoming NTFY on 'global-ops' only
+    cfg = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topics": ["global-ops"],
+            "incoming_enabled": True,
+            "incoming_topics": ["global-ops"],
+        },
+        headers=admin_h,
+    )
+    assert cfg.status_code == 200
+    assert cfg.json()["listener_status"]["topics"] == ["global-ops"]
+
+    # Create a workflow targeting a distinct topic 'custom-kuma', with leading '#' in tag and unaccented keyword
+    wf_resp = client.post(
+        "/api/v1/workflows",
+        json={
+            "name": "Relance Plex panne",
+            "enabled": True,
+            "trigger": {
+                "type": "ntfy",
+                "ntfy_topic": "custom-kuma",
+                "ntfy_state": "down",
+                "match_text": "Sauvegarde echouee",
+                "match_tag": "#ops",
+            },
+            "steps": [{"action_type": "smart_refresh", "target": "", "params": {}}],
+        },
+        headers=op_h,
+    )
+    assert wf_resp.status_code == 200
+
+    # Listener MUST automatically include 'custom-kuma' alongside 'global-ops'
+    listing = client.get("/api/v1/workflows", headers=op_h).json()
+    assert "global-ops" in listing["ntfy_listener"]["topics"]
+    assert "custom-kuma" in listing["ntfy_listener"]["topics"]
+
+    # Mismatch (UP notification with emoji/title priority over body mentioning 'down') returns explicit diagnostic
+    up_res = client.post(
+        "/api/v1/workflows/ntfy-ingest",
+        json={
+            "topic": "custom-kuma",
+            "title": "✅ Sauvegarde échouée — résolue",
+            "message": "Le service était down pendant 2m mais est de retour",
+            "tags": ["ops"],
+        },
+        headers=op_h,
+    )
+    assert up_res.status_code == 200
+    assert up_res.json()["matched_workflows"] == 0
+    assert "Relance Plex panne" in up_res.json()["message"]
+    assert "attendu 'DOWN'" in up_res.json()["message"]
+
+    # Listener status exposes last_event_summary and last_match_result
+    listing_after_miss = client.get("/api/v1/workflows", headers=op_h).json()
+    assert listing_after_miss["ntfy_listener"]["last_event_summary"]
+    assert "custom-kuma" in listing_after_miss["ntfy_listener"]["last_event_summary"]
+    assert "Relance Plex panne" in listing_after_miss["ntfy_listener"]["last_match_result"]
+
+    # Matching notification with RFC 2047 UTF-8 title, 🔴 emoji (DOWN), accented text, and tag 'ops' (matching '#ops')
+    import base64
+
+    rfc_title = "=?UTF-8?B?" + base64.b64encode("🔴 Sauvegarde échouée".encode("utf-8")).decode("ascii") + "?="
+    hit_res = client.post(
+        "/api/v1/workflows/ntfy-ingest",
+        json={
+            "topic": "/custom-kuma/",
+            "title": rfc_title,
+            "message": "Le service est indisponible",
+            "tags": ["ops"],
+        },
+        headers=op_h,
+    )
+    assert hit_res.status_code == 200
+    assert hit_res.json()["matched_workflows"] == 1
+    assert hit_res.json()["runs"][0]["workflow_name"] == "Relance Plex panne"

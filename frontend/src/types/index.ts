@@ -697,6 +697,8 @@ export interface NtfyListenerStatus {
   topic: string;
   topics: string[];
   last_event_at?: string | null;
+  last_event_summary?: string | null;
+  last_match_result?: string | null;
   last_error?: string | null;
   events_received: number;
 }

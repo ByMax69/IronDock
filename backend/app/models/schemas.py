@@ -798,6 +798,8 @@ class NtfyListenerStatus(BaseModel):
     topic: str = ""
     topics: list[str] = Field(default_factory=list)
     last_event_at: str | None = None
+    last_event_summary: str | None = None
+    last_match_result: str | None = None
     last_error: str | None = None
     events_received: int = 0
 

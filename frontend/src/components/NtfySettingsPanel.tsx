@@ -763,6 +763,25 @@ export const NtfySettingsPanel: React.FC = () => {
             </div>
           )}
 
+          {(settings.listener_status.last_event_summary || settings.listener_status.last_match_result) && (
+            <div className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
+              {settings.listener_status.last_event_summary && (
+                <div>
+                  <span className="text-slate-400">Dernier événement NTFY : </span>
+                  <span className="font-mono text-slate-800 dark:text-slate-100">
+                    {settings.listener_status.last_event_summary}
+                  </span>
+                </div>
+              )}
+              {settings.listener_status.last_match_result && (
+                <div>
+                  <span className="text-slate-400">Diagnostic déclenchement : </span>
+                  <span>{settings.listener_status.last_match_result}</span>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
             <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />

@@ -84,6 +84,7 @@ def build_services(settings: Settings) -> ServiceContainer:
         ntfy_service=ntfy_service,
         workflow_service=workflow_service,
     )
+    workflow_service.set_on_workflow_executed(lambda: telemetry_hub.broadcast_now(force_inventory=True))
     return ServiceContainer(
         settings=settings,
         mock_state=mock_state,
