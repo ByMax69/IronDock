@@ -3,7 +3,7 @@
   "name": "Devil May Cry",
   "description": "Épées Rebellion & Yamato, braises cramoisies, éclairs/entailles bleu électrique animés et filigrane rang SSS.",
   "author": "IronDock",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "category": "Jeux Vidéo",
   "base_mode": "dark",
   "primary": "#dc2626",
@@ -19,7 +19,7 @@
   "effect": "dmc_embers",
   "sound_pack": "none",
   "emblem_preset": "dmc",
-  "emblem_asset": "",
+  "emblem_asset": "dmc-logo.webp",
   "background_asset": "",
   "watermark_asset": ""
 }

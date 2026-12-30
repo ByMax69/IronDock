@@ -646,3 +646,157 @@ def test_container_updates_endpoints_and_ui_module_toggles(client: TestClient) -
     assert ui_saved.status_code == 200
     assert ui_saved.json()["modules"]["workflows"] is False
     assert ui_saved.json()["modules"]["container_updates"] is False
+
+
+def test_workflow_edit_up_down_matching_and_retry_policy(client: TestClient) -> None:
+    """Verify workflow editing (PUT), UP/DOWN NTFY state filtering, and retry count/delay execution."""
+    from app.models.schemas import NtfyIncomingEvent
+    from app.services.workflow_service import detect_ntfy_notification_state
+
+    admin_h = _login_headers(client, "admin", "admin123!")
+    op_h = _login_headers(client, "operator", "operator123!")
+
+    # Unit checks for UP/DOWN classifier
+    assert detect_ntfy_notification_state(NtfyIncomingEvent(title="Alert", message="Nginx is DOWN", tags=["red_circle"])) == "down"
+    assert detect_ntfy_notification_state(NtfyIncomingEvent(title="Recovered", message="Nginx is back UP", tags=["green_circle"])) == "up"
+    assert detect_ntfy_notification_state(NtfyIncomingEvent(title="Info", message="Daily report", tags=[])) == "unknown"
+
+    # Enable incoming NTFY with secret
+    assert (
+        client.put(
+            "/api/v1/ntfy/settings",
+            json={
+                "enabled": True,
+                "server_url": "https://ntfy.sh",
+                "topics": ["out-alerts"],
+                "incoming_enabled": True,
+                "incoming_topics": ["uptime-kuma"],
+                "incoming_secret": "kuma-secret",
+            },
+            headers=admin_h,
+        ).status_code
+        == 200
+    )
+
+    # Create a DOWN-triggered workflow with retry
+    created = client.post(
+        "/api/v1/workflows",
+        json={
+            "name": "Auto-heal DOWN",
+            "description": "Avant edition",
+            "enabled": True,
+            "trigger": {
+                "type": "ntfy",
+                "ntfy_topic": "uptime-kuma",
+                "ntfy_state": "down",
+                "match_text": "redis",
+            },
+            "steps": [{"action_type": "smart_refresh", "target": "", "params": {}}],
+            "retry_count": 2,
+            "retry_delay_seconds": 0,
+        },
+        headers=op_h,
+    )
+    assert created.status_code == 200
+    wf_id = created.json()["id"]
+    assert created.json()["trigger"]["ntfy_state"] == "down"
+    assert created.json()["retry_count"] == 2
+
+    # UP notification must NOT trigger a DOWN workflow
+    client.cookies.clear()
+    up_res = client.post(
+        "/api/v1/workflows/ntfy-ingest",
+        json={"topic": "uptime-kuma", "title": "[UP] redis", "message": "redis is online", "tags": ["green_circle"]},
+        headers={"X-IronDock-Secret": "kuma-secret"},
+    )
+    assert up_res.status_code == 200
+    assert up_res.json()["matched_workflows"] == 0
+
+    # DOWN notification DOES trigger it
+    down_res = client.post(
+        "/api/v1/workflows/ntfy-ingest",
+        json={"topic": "uptime-kuma", "title": "[DOWN] redis", "message": "redis is offline", "tags": ["red_circle"]},
+        headers={"X-IronDock-Secret": "kuma-secret"},
+    )
+    assert down_res.status_code == 200
+    assert down_res.json()["matched_workflows"] == 1
+
+    # Edit existing workflow via PUT: switch to UP state + failing step to verify retries execute 3 attempts
+    edited = client.put(
+        f"/api/v1/workflows/{wf_id}",
+        json={
+            "name": "Auto-heal UP Edited",
+            "description": "Modifié avec retry",
+            "enabled": True,
+            "trigger": {
+                "type": "ntfy",
+                "ntfy_topic": "uptime-kuma",
+                "ntfy_state": "up",
+                "match_text": "redis",
+            },
+            "steps": [{"action_type": "container_action", "target": "nonexistent-container-xyz", "params": {"action": "restart"}}],
+            "retry_count": 2,
+            "retry_delay_seconds": 0,
+        },
+        headers=op_h,
+    )
+    assert edited.status_code == 200
+    assert edited.json()["name"] == "Auto-heal UP Edited"
+    assert edited.json()["trigger"]["ntfy_state"] == "up"
+    assert edited.json()["retry_count"] == 2
+
+    # Run edited workflow: fails and executes 1 initial + 2 retries = 3 attempts
+    run_res = client.post(f"/api/v1/workflows/{wf_id}/run", headers=op_h)
+    assert run_res.status_code == 200
+    assert run_res.json()["status"] == "error"
+    assert run_res.json()["attempts"] == 3
+
+
+def test_retention_in_days_and_dmc_custom_icon_asset(client: TestClient) -> None:
+    """Verify telemetry retention in days (up to 30d), 14d/30d graph windows, and DMC theme custom WebP icon."""
+    admin_h = _login_headers(client, "admin", "admin123!")
+
+    # Set retention to 14 days
+    upd = client.put(
+        "/api/v1/host/telemetry/settings",
+        json={
+            "retention_hours": 336,
+            "retention_days": 14,
+            "ram_only": False,
+            "flush_interval_minutes": 60,
+            "flush_on_shutdown": True,
+            "upnp_enabled": True,
+            "upnp_location_url": "",
+            "sfr_box_enabled": False,
+            "sfr_box_host": "192.168.1.1",
+            "sfr_box_username": "admin",
+        },
+        headers=admin_h,
+    )
+    assert upd.status_code == 200
+    assert upd.json()["retention_days"] == 14
+    assert upd.json()["retention_hours"] == 336
+
+    # Check 14d & 30d windows on both Resource and Network history endpoints
+    res_hist = client.get("/api/v1/host/resources/history?window=14d", headers=admin_h)
+    assert res_hist.status_code == 200
+    assert res_hist.json()["retention_days"] == 14
+
+    net_hist = client.get("/api/v1/host/network/history?window=30d&interface=all", headers=admin_h)
+    assert net_hist.status_code == 200
+    assert net_hist.json()["retention_days"] == 14
+
+    # Import DMC theme from local catalog and verify custom WebP icon asset is served cleanly
+    imp = client.post(
+        "/api/v1/ui/themes/import",
+        json={"store_theme_id": "dmc", "source": "local", "activate": True},
+        headers=admin_h,
+    )
+    assert imp.status_code == 200
+    dmc_def = next(t for t in imp.json()["custom_themes"] if t["id"] == "dmc")
+    assert dmc_def["emblem_asset"] == "dmc-logo.webp"
+
+    asset = client.get("/api/v1/ui/themes/dmc/assets/dmc-logo.webp", headers=admin_h)
+    assert asset.status_code == 200
+    assert asset.headers.get("content-type") == "image/webp"
+    assert asset.content[:4] == b"RIFF"

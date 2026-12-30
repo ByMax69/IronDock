@@ -202,7 +202,7 @@ export interface NetworkSnapshot {
   interfaces: NetworkInterfaceStats[];
 }
 
-export type NetworkWindow = "live" | "1h" | "6h" | "24h" | "48h" | "7d";
+export type NetworkWindow = "live" | "1h" | "6h" | "24h" | "48h" | "7d" | "14d" | "30d";
 
 export interface NetworkHistoryPoint {
   timestamp: string;
@@ -226,6 +226,7 @@ export interface NetworkHistoryResponse {
   interface: string;
   granularity_seconds: number;
   retention_hours?: number;
+  retention_days?: number;
   points: NetworkHistoryPoint[];
   summary: NetworkHistorySummary;
 }
@@ -252,12 +253,14 @@ export interface ResourceHistoryResponse {
   window: NetworkWindow;
   granularity_seconds: number;
   retention_hours: number;
+  retention_days?: number;
   points: ResourceHistoryPoint[];
   summary: ResourceHistorySummary;
 }
 
 export interface TelemetrySettings {
   retention_hours: number;
+  retention_days?: number;
   ram_only: boolean;
   flush_interval_minutes: number;
   flush_on_shutdown: boolean;
@@ -276,6 +279,7 @@ export interface TelemetrySettings {
 
 export interface TelemetrySettingsUpdate {
   retention_hours: number;
+  retention_days?: number;
   ram_only: boolean;
   flush_interval_minutes: number;
   flush_on_shutdown: boolean;
@@ -770,6 +774,7 @@ export interface NtfyTestResponse {
 
 // --- Workflows ---
 export type WorkflowTriggerType = "manual" | "ntfy" | "alert";
+export type NtfyNotificationState = "any" | "down" | "up";
 export type WorkflowActionType =
   | "container_action"
   | "vm_action"
@@ -782,6 +787,7 @@ export type WorkflowActionType =
 export interface WorkflowTrigger {
   type: WorkflowTriggerType;
   ntfy_topic: string;
+  ntfy_state: NtfyNotificationState;
   match_text: string;
   match_tag: string;
   alert_source: "any" | "smart" | "host" | "fstab" | "libvirt" | "docker";
@@ -801,6 +807,8 @@ export interface WorkflowDefinition {
   enabled: boolean;
   trigger: WorkflowTrigger;
   steps: WorkflowStep[];
+  retry_count: number;
+  retry_delay_seconds: number;
   created_at: string;
   last_run_at?: string | null;
   last_status: "never" | "success" | "error";
@@ -814,6 +822,8 @@ export interface WorkflowCreate {
   enabled: boolean;
   trigger: WorkflowTrigger;
   steps: WorkflowStep[];
+  retry_count: number;
+  retry_delay_seconds: number;
 }
 
 export interface WorkflowStepResult {
@@ -833,6 +843,7 @@ export interface WorkflowRunRecord {
   started_at: string;
   finished_at: string;
   status: "success" | "error";
+  attempts?: number;
   summary: string;
   step_results: WorkflowStepResult[];
 }

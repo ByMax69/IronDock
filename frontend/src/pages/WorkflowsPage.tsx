@@ -3,10 +3,13 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  Pencil,
   Play,
   Plus,
   Radio,
   RefreshCw,
+  RotateCcw,
+  Save,
   Send,
   Settings,
   Trash2,
@@ -17,6 +20,7 @@ import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { useRealtime } from "../context/RealtimeContext";
 import type {
+  NtfyNotificationState,
   WorkflowActionType,
   WorkflowDefinition,
   WorkflowListResponse,
@@ -63,16 +67,21 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
 
-  // Builder state
+  // Builder state (used for both Create and Edit)
   const [showBuilder, setShowBuilder] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [wfName, setWfName] = useState("");
   const [wfDesc, setWfDesc] = useState("");
+  const [wfEnabled, setWfEnabled] = useState(true);
   const [triggerType, setTriggerType] = useState<WorkflowTriggerType>("ntfy");
   const [ntfyTopic, setNtfyTopic] = useState("");
+  const [ntfyState, setNtfyState] = useState<NtfyNotificationState>("any");
   const [matchText, setMatchText] = useState("");
   const [matchTag, setMatchTag] = useState("");
   const [alertSource, setAlertSource] = useState<"any" | "smart" | "host" | "fstab" | "libvirt" | "docker">("any");
   const [alertSeverity, setAlertSeverity] = useState<"any" | "warning" | "critical">("critical");
+  const [retryCount, setRetryCount] = useState(0);
+  const [retryDelaySeconds, setRetryDelaySeconds] = useState(30);
   const [steps, setSteps] = useState<WorkflowStep[]>([defaultStep("container_action")]);
 
   // Simulate incoming NTFY alert state
@@ -98,35 +107,81 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
     load();
   }, [load]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const resetBuilder = () => {
+    setEditingId(null);
+    setWfName("");
+    setWfDesc("");
+    setWfEnabled(true);
+    setTriggerType("ntfy");
+    setNtfyTopic("");
+    setNtfyState("any");
+    setMatchText("");
+    setMatchTag("");
+    setAlertSource("any");
+    setAlertSeverity("critical");
+    setRetryCount(0);
+    setRetryDelaySeconds(30);
+    setSteps([defaultStep("container_action")]);
+  };
+
+  const openCreateBuilder = () => {
+    resetBuilder();
+    setShowBuilder(true);
+  };
+
+  const openEditBuilder = (wf: WorkflowDefinition) => {
+    setEditingId(wf.id);
+    setWfName(wf.name);
+    setWfDesc(wf.description || "");
+    setWfEnabled(wf.enabled);
+    setTriggerType(wf.trigger.type);
+    setNtfyTopic(wf.trigger.ntfy_topic || "");
+    setNtfyState(wf.trigger.ntfy_state || "any");
+    setMatchText(wf.trigger.match_text || "");
+    setMatchTag(wf.trigger.match_tag || "");
+    setAlertSource(wf.trigger.alert_source || "any");
+    setAlertSeverity(wf.trigger.alert_severity || "critical");
+    setRetryCount(wf.retry_count ?? 0);
+    setRetryDelaySeconds(wf.retry_delay_seconds ?? 30);
+    setSteps(wf.steps.map((s) => ({ action_type: s.action_type, target: s.target || "", params: { ...(s.params || {}) } })));
+    setShowBuilder(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleSaveWorkflow = async (e: React.FormEvent) => {
     e.preventDefault();
     setToast(null);
-    setBusyId("create");
+    setBusyId(editingId || "create");
+    const payload = {
+      name: wfName.trim(),
+      description: wfDesc.trim(),
+      enabled: wfEnabled,
+      trigger: {
+        type: triggerType,
+        ntfy_topic: ntfyTopic.trim(),
+        ntfy_state: ntfyState,
+        match_text: matchText.trim(),
+        match_tag: matchTag.trim(),
+        alert_source: alertSource,
+        alert_severity: alertSeverity,
+      },
+      steps,
+      retry_count: Math.max(0, Math.min(10, Number(retryCount) || 0)),
+      retry_delay_seconds: Math.max(0, Math.min(3600, Number(retryDelaySeconds) || 0)),
+    };
     try {
-      await api.createWorkflow({
-        name: wfName.trim(),
-        description: wfDesc.trim(),
-        enabled: true,
-        trigger: {
-          type: triggerType,
-          ntfy_topic: ntfyTopic.trim(),
-          match_text: matchText.trim(),
-          match_tag: matchTag.trim(),
-          alert_source: alertSource,
-          alert_severity: alertSeverity,
-        },
-        steps,
-      });
-      setToast({ type: "ok", msg: `Workflow « ${wfName.trim()} » créé.` });
-      setWfName("");
-      setWfDesc("");
-      setMatchText("");
-      setMatchTag("");
-      setSteps([defaultStep("container_action")]);
+      if (editingId) {
+        await api.replaceWorkflow(editingId, payload);
+        setToast({ type: "ok", msg: `Workflow « ${payload.name} » mis à jour.` });
+      } else {
+        await api.createWorkflow(payload);
+        setToast({ type: "ok", msg: `Workflow « ${payload.name} » créé.` });
+      }
+      resetBuilder();
       setShowBuilder(false);
       await load();
     } catch (err: any) {
-      setToast({ type: "err", msg: err?.message || "Impossible de créer le workflow." });
+      setToast({ type: "err", msg: err?.message || "Impossible d'enregistrer le workflow." });
     } finally {
       setBusyId(null);
     }
@@ -265,7 +320,7 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
               </button>
               <button
                 type="button"
-                onClick={() => setShowBuilder((v) => !v)}
+                onClick={() => (showBuilder && !editingId ? setShowBuilder(false) : openCreateBuilder())}
                 className="inline-flex items-center gap-1.5 rounded bg-pf-blue px-3 py-1.5 text-xs font-semibold text-white hover:bg-pf-blue-hover"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -404,15 +459,24 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
         </form>
       )}
 
-      {/* Visual Workflow Builder */}
+      {/* Visual Workflow Builder (Create & Edit) */}
       {showBuilder && canOperate && (
         <form
-          onSubmit={handleCreate}
+          onSubmit={handleSaveWorkflow}
           className="rounded border border-pf-blue/50 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-4 text-xs"
         >
           <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-2">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Créer un Workflow automatisé</h2>
-            <button type="button" onClick={() => setShowBuilder(false)} className="text-slate-400 hover:text-slate-200">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              {editingId ? "Modifier le Workflow" : "Créer un Workflow automatisé"}
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setShowBuilder(false);
+                resetBuilder();
+              }}
+              className="text-slate-400 hover:text-slate-200"
+            >
               ✕
             </button>
           </div>
@@ -465,6 +529,20 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                 <>
                   <div>
                     <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                      État notification (UP / DOWN)
+                    </label>
+                    <select
+                      value={ntfyState}
+                      onChange={(e) => setNtfyState(e.target.value as NtfyNotificationState)}
+                      className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    >
+                      <option value="any">Toute notification</option>
+                      <option value="down">Alerte DOWN uniquement</option>
+                      <option value="up">Retour UP uniquement</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
                       Mot-clé dans message/titre
                     </label>
                     <input
@@ -487,7 +565,7 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                       className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono"
                     />
                   </div>
-                  <div>
+                  <div className="md:col-span-2">
                     <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
                       Topic spécifique (optionnel)
                     </label>
@@ -537,11 +615,82 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
             </div>
           </div>
 
+          {/* Retry & Timing Policy */}
+          <div className="rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 space-y-2.5">
+            <div className="font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+              <RotateCcw className="h-3.5 w-3.5 text-pf-blue dark:text-pf-blue-light" />
+              2. Politique de répétition (Retry en cas d&apos;échec)
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                  Nombre de retry (0 = aucun, max 10)
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={retryCount}
+                    onChange={(e) => setRetryCount(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
+                    className="w-20 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1.5 font-mono"
+                  />
+                  {[0, 1, 2, 3, 5].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setRetryCount(n)}
+                      className={`rounded border px-2 py-1 font-mono text-[11px] ${
+                        retryCount === n
+                          ? "border-pf-blue bg-pf-blue text-white font-semibold"
+                          : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                      }`}
+                    >
+                      {n === 0 ? "Aucun" : `×${n}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                  Délai avant répétition (secondes)
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    max={3600}
+                    disabled={retryCount === 0}
+                    value={retryDelaySeconds}
+                    onChange={(e) => setRetryDelaySeconds(Math.max(0, Math.min(3600, Number(e.target.value) || 0)))}
+                    className="w-24 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1.5 font-mono disabled:opacity-50"
+                  />
+                  {[10, 30, 60, 300].map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      disabled={retryCount === 0}
+                      onClick={() => setRetryDelaySeconds(sec)}
+                      className={`rounded border px-2 py-1 font-mono text-[11px] disabled:opacity-40 ${
+                        retryDelaySeconds === sec && retryCount > 0
+                          ? "border-pf-blue bg-pf-blue text-white font-semibold"
+                          : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                      }`}
+                    >
+                      {sec >= 60 ? `${sec / 60}m` : `${sec}s`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Steps Section */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="font-semibold text-slate-800 dark:text-slate-100">
-                2. Étapes du traitement ({steps.length}/10)
+                3. Étapes du traitement ({steps.length}/10)
               </div>
               {steps.length < 10 && (
                 <button
@@ -743,18 +892,21 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowBuilder(false)}
+              onClick={() => {
+                setShowBuilder(false);
+                resetBuilder();
+              }}
               className="rounded border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-slate-600 dark:text-slate-300"
             >
               Annuler
             </button>
             <button
               type="submit"
-              disabled={busyId === "create"}
+              disabled={busyId === (editingId || "create")}
               className="inline-flex items-center gap-1.5 rounded bg-pf-blue px-4 py-1.5 font-semibold text-white hover:bg-pf-blue-hover disabled:opacity-50"
             >
-              <Plus className="h-3.5 w-3.5" />
-              Enregistrer le Workflow
+              {editingId ? <Save className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+              {editingId ? "Enregistrer les modifications" : "Enregistrer le Workflow"}
             </button>
           </div>
         </form>
@@ -792,13 +944,22 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                     </span>
                     <span className="rounded bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300 px-2 py-0.5 font-mono text-[10px] font-semibold">
                       {wf.trigger.type === "ntfy"
-                        ? `NTFY${wf.trigger.match_text ? ` : "${wf.trigger.match_text}"` : ""}${
+                        ? `NTFY${
+                            wf.trigger.ntfy_state && wf.trigger.ntfy_state !== "any"
+                              ? ` [${wf.trigger.ntfy_state.toUpperCase()}]`
+                              : ""
+                          }${wf.trigger.match_text ? ` : "${wf.trigger.match_text}"` : ""}${
                             wf.trigger.match_tag ? ` #${wf.trigger.match_tag}` : ""
                           }`
                         : wf.trigger.type === "alert"
                         ? `ALERTE (${wf.trigger.alert_source}/${wf.trigger.alert_severity})`
                         : "MANUEL"}
                     </span>
+                    {(wf.retry_count ?? 0) > 0 && (
+                      <span className="rounded bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 px-2 py-0.5 font-mono text-[10px] font-semibold">
+                        Retry ×{wf.retry_count} / {wf.retry_delay_seconds}s
+                      </span>
+                    )}
                   </div>
 
                   {wf.description && <p className="text-slate-500 dark:text-slate-400">{wf.description}</p>}
@@ -823,7 +984,7 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                 </div>
 
                 {canOperate && (
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => handleRun(wf)}
@@ -832,6 +993,16 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                     >
                       <Play className="h-3 w-3" />
                       Exécuter
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditBuilder(wf)}
+                      disabled={busyId === wf.id}
+                      title="Modifier ce workflow"
+                      className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-600 px-2.5 py-1.5 text-slate-700 dark:text-slate-200 hover:border-pf-blue hover:text-pf-blue dark:hover:text-pf-blue-light"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      Éditer
                     </button>
                     <button
                       type="button"
@@ -883,6 +1054,11 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                     <span className="rounded bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:text-slate-200">
                       {run.triggered_by}
                     </span>
+                    {(run.attempts ?? 1) > 1 && (
+                      <span className="rounded bg-sky-100 dark:bg-sky-950/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                        {run.attempts} tentatives
+                      </span>
+                    )}
                   </div>
                   <span className="font-mono text-[10px] text-slate-400">{formatDate(run.finished_at)}</span>
                 </div>

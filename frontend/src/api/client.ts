@@ -289,6 +289,11 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  replaceWorkflow: (id: string, payload: WorkflowCreate) =>
+    request<WorkflowDefinition>(`/api/v1/workflows/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   deleteWorkflow: (id: string) =>
     request<{ status: string; id: string }>(`/api/v1/workflows/${encodeURIComponent(id)}`, {
       method: "DELETE",

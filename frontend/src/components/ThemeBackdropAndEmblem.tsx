@@ -14,12 +14,13 @@ export const ThemeEmblem: React.FC<ThemeEmblemProps> = ({ theme, className = "h-
 
   const assetUrl = getThemeAssetUrl(theme.id, theme.emblem_asset);
   if (assetUrl) {
-    const isAvatar = theme.effect === "ff7_cloud" || theme.effect === "ff7_sephiroth";
     const ringClass =
       theme.effect === "ff7_cloud"
         ? "rounded-full object-cover ring-1 ring-emerald-400/80"
         : theme.effect === "ff7_sephiroth"
         ? "rounded-full object-cover ring-1 ring-orange-400/80"
+        : theme.effect === "dmc_embers" || theme.style_preset === "dmc"
+        ? "rounded-md object-cover ring-1 ring-red-500/70"
         : "object-contain";
     return (
       <img
@@ -83,6 +84,17 @@ export const ThemeEmblem: React.FC<ThemeEmblemProps> = ({ theme, className = "h-
   }
 
   if (preset === "dmc") {
+    const dmcFallbackUrl = getThemeAssetUrl("dmc", "dmc-logo.webp");
+    if (dmcFallbackUrl) {
+      return (
+        <img
+          src={dmcFallbackUrl}
+          alt="Logo Devil May Cry"
+          className={`${className} rounded-md object-cover ring-1 ring-red-500/70 select-none`}
+          draggable={false}
+        />
+      );
+    }
     return (
       <svg viewBox="0 0 64 64" className={className} fill="none" aria-label="Logo Devil May Cry">
         <path

@@ -244,7 +244,7 @@ class NetworkHistorySummary(BaseModel):
     total_tx_bytes: int = 0
 
 
-NetworkHistoryWindow = Literal["live", "1h", "6h", "24h", "48h", "7d"]
+NetworkHistoryWindow = Literal["live", "1h", "6h", "24h", "48h", "7d", "14d", "30d"]
 
 
 class NetworkHistoryResponse(BaseModel):
@@ -252,6 +252,7 @@ class NetworkHistoryResponse(BaseModel):
     interface: str
     granularity_seconds: int
     retention_hours: int = 24
+    retention_days: int = 1
     points: list[NetworkHistoryPoint] = Field(default_factory=list)
     summary: NetworkHistorySummary = Field(default_factory=NetworkHistorySummary)
 
@@ -278,12 +279,14 @@ class ResourceHistoryResponse(BaseModel):
     window: NetworkHistoryWindow
     granularity_seconds: int
     retention_hours: int = 24
+    retention_days: int = 1
     points: list[ResourceHistoryPoint] = Field(default_factory=list)
     summary: ResourceHistorySummary = Field(default_factory=ResourceHistorySummary)
 
 
 class TelemetrySettingsResponse(BaseModel):
     retention_hours: int = 24
+    retention_days: int = 1
     ram_only: bool = False
     flush_interval_minutes: int = 60
     flush_on_shutdown: bool = True
@@ -301,7 +304,8 @@ class TelemetrySettingsResponse(BaseModel):
 
 
 class TelemetrySettingsUpdate(BaseModel):
-    retention_hours: int = Field(default=24, ge=1, le=168)
+    retention_hours: int = Field(default=24, ge=1, le=720)
+    retention_days: int | None = Field(default=None, ge=1, le=30)
     ram_only: bool = False
     flush_interval_minutes: int = Field(default=60, ge=0, le=10080)
     flush_on_shutdown: bool = True
@@ -892,9 +896,13 @@ WorkflowActionType = Literal[
 ]
 
 
+NtfyNotificationState = Literal["any", "down", "up"]
+
+
 class WorkflowTrigger(BaseModel):
     type: WorkflowTriggerType = "manual"
     ntfy_topic: str = Field(default="", max_length=64)
+    ntfy_state: NtfyNotificationState = "any"
     match_text: str = Field(default="", max_length=128)
     match_tag: str = Field(default="", max_length=64)
     alert_source: Literal["any", "smart", "host", "fstab", "libvirt", "docker"] = "any"
@@ -914,6 +922,8 @@ class WorkflowDefinition(BaseModel):
     enabled: bool = True
     trigger: WorkflowTrigger = Field(default_factory=WorkflowTrigger)
     steps: list[WorkflowStep] = Field(min_length=1, max_length=10)
+    retry_count: int = Field(default=0, ge=0, le=10)
+    retry_delay_seconds: int = Field(default=30, ge=0, le=3600)
     created_at: str
     last_run_at: str | None = None
     last_status: Literal["never", "success", "error"] = "never"
@@ -927,6 +937,8 @@ class WorkflowCreate(BaseModel):
     enabled: bool = True
     trigger: WorkflowTrigger = Field(default_factory=WorkflowTrigger)
     steps: list[WorkflowStep] = Field(min_length=1, max_length=10)
+    retry_count: int = Field(default=0, ge=0, le=10)
+    retry_delay_seconds: int = Field(default=30, ge=0, le=3600)
 
 
 class WorkflowUpdate(BaseModel):
@@ -935,6 +947,8 @@ class WorkflowUpdate(BaseModel):
     enabled: bool | None = None
     trigger: WorkflowTrigger | None = None
     steps: list[WorkflowStep] | None = Field(default=None, min_length=1, max_length=10)
+    retry_count: int | None = Field(default=None, ge=0, le=10)
+    retry_delay_seconds: int | None = Field(default=None, ge=0, le=3600)
 
 
 class WorkflowStepResult(BaseModel):
@@ -954,6 +968,7 @@ class WorkflowRunRecord(BaseModel):
     started_at: str
     finished_at: str
     status: Literal["success", "error"]
+    attempts: int = 1
     summary: str
     step_results: list[WorkflowStepResult] = Field(default_factory=list)
 

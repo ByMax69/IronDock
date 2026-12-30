@@ -28,13 +28,13 @@ interface SettingsPageProps {
   initialSection?: SettingsSection;
 }
 
-const RETENTION_PRESETS = [
-  { hours: 6, label: "6h" },
-  { hours: 12, label: "12h" },
-  { hours: 24, label: "24h" },
-  { hours: 48, label: "48h" },
-  { hours: 72, label: "3j" },
-  { hours: 168, label: "7j" },
+const RETENTION_DAY_PRESETS = [
+  { days: 1, label: "1 jour" },
+  { days: 2, label: "2 jours" },
+  { days: 3, label: "3 jours" },
+  { days: 7, label: "7 jours" },
+  { days: 14, label: "14 jours" },
+  { days: 30, label: "30 jours" },
 ];
 
 const FLUSH_PRESETS = [
@@ -96,8 +96,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection = "ap
     setSavingTelemetry(true);
     setTelemetryToast(null);
     try {
+      const days = Math.max(1, Math.min(30, telemetry.retention_days ?? Math.round(telemetry.retention_hours / 24) ?? 1));
       const updated = await api.updateTelemetrySettings({
-        retention_hours: telemetry.retention_hours,
+        retention_hours: days * 24,
+        retention_days: days,
         ram_only: telemetry.ram_only,
         flush_interval_minutes: telemetry.ram_only ? 0 : Math.max(1, telemetry.flush_interval_minutes || 60),
         flush_on_shutdown: telemetry.flush_on_shutdown,
@@ -112,11 +114,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection = "ap
       setTelemetry(updated);
       setSfrPassword("");
       setClearSfrPassword(false);
+      const savedDays = updated.retention_days ?? Math.max(1, Math.round(updated.retention_hours / 24));
       setTelemetryToast({
         type: "ok",
         msg: updated.ram_only
-          ? `Enregistré : rétention ${updated.retention_hours}h en RAM uniquement (aucune écriture disque automatique).`
-          : `Enregistré : rétention ${updated.retention_hours}h, sauvegarde disque toutes les ${updated.flush_interval_minutes} min.`,
+          ? `Enregistré : rétention ${savedDays} jour(s) en RAM uniquement (aucune écriture disque automatique).`
+          : `Enregistré : rétention ${savedDays} jour(s), sauvegarde disque toutes les ${updated.flush_interval_minutes} min.`,
       });
     } catch (err: any) {
       setTelemetryToast({ type: "err", msg: err?.message || "Échec de l'enregistrement." });
@@ -384,41 +387,48 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection = "ap
                   </button>
                 </div>
 
-                {/* Retention Period */}
+                {/* Retention Period (in Days) */}
                 <div className="border-t border-slate-200 dark:border-slate-700 pt-3 space-y-2 text-xs">
                   <label className="block font-semibold text-slate-700 dark:text-slate-200">
-                    Période de rétention de l&apos;historique (1h à 168h / 7 jours)
+                    Durée de rétention de l&apos;historique des graphiques (1 à 30 jours)
                   </label>
                   <div className="flex flex-wrap items-center gap-2">
-                    {RETENTION_PRESETS.map((p) => (
-                      <button
-                        key={p.hours}
-                        type="button"
-                        onClick={() => setTelemetry({ ...telemetry, retention_hours: p.hours })}
-                        className={`rounded border px-2.5 py-1 font-semibold transition ${
-                          telemetry.retention_hours === p.hours
-                            ? "border-pf-blue bg-pf-blue text-white"
-                            : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
+                    {RETENTION_DAY_PRESETS.map((p) => {
+                      const currentDays = telemetry.retention_days ?? Math.max(1, Math.round(telemetry.retention_hours / 24));
+                      return (
+                        <button
+                          key={p.days}
+                          type="button"
+                          onClick={() =>
+                            setTelemetry({ ...telemetry, retention_days: p.days, retention_hours: p.days * 24 })
+                          }
+                          className={`rounded border px-2.5 py-1 font-semibold transition ${
+                            currentDays === p.days
+                              ? "border-pf-blue bg-pf-blue text-white"
+                              : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
                     <div className="flex items-center gap-1.5 ml-1">
                       <input
                         type="number"
                         min={1}
-                        max={168}
-                        value={telemetry.retention_hours}
-                        onChange={(e) =>
+                        max={30}
+                        value={telemetry.retention_days ?? Math.max(1, Math.round(telemetry.retention_hours / 24))}
+                        onChange={(e) => {
+                          const d = Math.max(1, Math.min(30, Number(e.target.value) || 1));
                           setTelemetry({
                             ...telemetry,
-                            retention_hours: Math.max(1, Math.min(168, Number(e.target.value) || 24)),
-                          })
-                        }
+                            retention_days: d,
+                            retention_hours: d * 24,
+                          });
+                        }}
                         className="w-20 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1 font-mono text-xs"
                       />
-                      <span className="text-slate-500">heures</span>
+                      <span className="text-slate-500">jours</span>
                     </div>
                   </div>
                 </div>

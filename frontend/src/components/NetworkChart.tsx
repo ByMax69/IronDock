@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Clock, GitCompare, Network, Router } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Clock, GitCompare, Network, Router } from "lucide-react";
 import { api } from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import type { NetworkHistoryResponse, NetworkSample, NetworkSnapshot, NetworkWindow } from "../types";
 import { formatBitrate, formatBytes, formatRateBytes } from "../utils/format";
 
@@ -17,9 +18,13 @@ const WINDOW_LABELS: { id: NetworkWindow; label: string }[] = [
   { id: "24h", label: "24h" },
   { id: "48h", label: "48h" },
   { id: "7d", label: "7j" },
+  { id: "14d", label: "14j" },
+  { id: "30d", label: "30j" },
 ];
 
 export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const [selectedIface, setSelectedIface] = useState<string>("all");
   const [compareMode, setCompareMode] = useState<boolean>(false);
   const [compareIface, setCompareIface] = useState<string>("containers");
@@ -28,6 +33,52 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
   const [historyData, setHistoryData] = useState<NetworkHistoryResponse | null>(null);
   const [compareHistoryData, setCompareHistoryData] = useState<NetworkHistoryResponse | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [retentionDays, setRetentionDays] = useState<number>(1);
+  const [savingRetention, setSavingRetention] = useState(false);
+  const [retentionSaved, setRetentionSaved] = useState(false);
+
+  useEffect(() => {
+    api
+      .getTelemetrySettings()
+      .then((res) => setRetentionDays(res.retention_days ?? Math.max(1, Math.round(res.retention_hours / 24))))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (historyData?.retention_days) {
+      setRetentionDays(historyData.retention_days);
+    } else if (historyData?.retention_hours) {
+      setRetentionDays(Math.max(1, Math.round(historyData.retention_hours / 24)));
+    }
+  }, [historyData?.retention_days, historyData?.retention_hours]);
+
+  const handleSaveRetentionDays = async () => {
+    if (!isAdmin) return;
+    const days = Math.max(1, Math.min(30, Math.round(retentionDays) || 1));
+    setSavingRetention(true);
+    try {
+      const cur = await api.getTelemetrySettings();
+      const updated = await api.updateTelemetrySettings({
+        retention_hours: days * 24,
+        retention_days: days,
+        ram_only: cur.ram_only,
+        flush_interval_minutes: cur.flush_interval_minutes,
+        flush_on_shutdown: cur.flush_on_shutdown,
+        upnp_enabled: cur.upnp_enabled,
+        upnp_location_url: cur.upnp_location_url,
+        sfr_box_enabled: cur.sfr_box_enabled,
+        sfr_box_host: cur.sfr_box_host,
+        sfr_box_username: cur.sfr_box_username,
+      });
+      setRetentionDays(updated.retention_days ?? days);
+      setRetentionSaved(true);
+      window.setTimeout(() => setRetentionSaved(false), 1800);
+    } catch {
+      // ignore
+    } finally {
+      setSavingRetention(false);
+    }
+  };
 
   const getInterfaceLabel = (name: string): string => {
     if (name === "all") {
@@ -243,7 +294,7 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
       if (windowRange === "live") {
         return d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       }
-      if (windowRange === "48h" || windowRange === "7d") {
+      if (windowRange === "48h" || windowRange === "7d" || windowRange === "14d" || windowRange === "30d") {
         return d.toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
       }
       return d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
@@ -308,11 +359,45 @@ export const NetworkChart: React.FC<NetworkChartProps> = ({ network }) => {
   return (
     <div className="rounded border border-pf-border dark:border-pf-border-dark bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 dark:border-slate-700 pb-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Network className="h-4 w-4 text-pf-blue dark:text-pf-blue-light" />
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
             Bande passante réseau {windowRange === "live" ? "(Temps réel)" : `(Historique ${windowRange})`}
           </h3>
+          {isAdmin ? (
+            <span className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+              <span>Rétention :</span>
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={retentionDays}
+                onChange={(e) => setRetentionDays(Math.max(1, Math.min(30, Number(e.target.value) || 1)))}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleSaveRetentionDays();
+                  }
+                }}
+                aria-label="Durée de rétention en jours"
+                className="w-12 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-800 dark:text-slate-100"
+              />
+              <span>j</span>
+              <button
+                type="button"
+                onClick={handleSaveRetentionDays}
+                disabled={savingRetention}
+                title="Appliquer la durée de rétention (en jours)"
+                className="inline-flex items-center rounded border border-pf-blue/60 bg-pf-blue/10 px-1.5 py-0.5 text-[10px] font-semibold text-pf-blue dark:text-sky-300 hover:bg-pf-blue hover:text-white disabled:opacity-40 transition"
+              >
+                {retentionSaved ? <Check className="h-3 w-3 text-emerald-400" /> : "OK"}
+              </button>
+            </span>
+          ) : (
+            <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+              Rétention : {retentionDays} j
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* Time Window Selector */}

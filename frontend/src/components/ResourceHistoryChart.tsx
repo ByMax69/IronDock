@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Activity, Clock, Cpu, MemoryStick } from "lucide-react";
+import { Activity, Check, Clock, Cpu, MemoryStick } from "lucide-react";
 import { api } from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import type { HostSummary, NetworkWindow, ResourceHistoryPoint, ResourceHistoryResponse } from "../types";
 import { formatBytes } from "../utils/format";
 
@@ -20,6 +21,8 @@ const WINDOW_LABELS: { id: NetworkWindow; label: string }[] = [
   { id: "24h", label: "24h" },
   { id: "48h", label: "48h" },
   { id: "7d", label: "7j" },
+  { id: "14d", label: "14j" },
+  { id: "30d", label: "30j" },
 ];
 
 function buildSmoothPath(coords: [number, number][]): string {
@@ -43,12 +46,55 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
   headerExtra,
   className = "",
 }) => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const [windowRange, setWindowRange] = useState<NetworkWindow>(defaultWindow);
   const [showCpu, setShowCpu] = useState(true);
   const [showRam, setShowRam] = useState(true);
   const [historyData, setHistoryData] = useState<ResourceHistoryResponse | null>(null);
   const [liveBuffer, setLiveBuffer] = useState<ResourceHistoryPoint[]>([]);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [retentionDaysInput, setRetentionDaysInput] = useState<number>(1);
+  const [savingRetention, setSavingRetention] = useState(false);
+  const [retentionSaved, setRetentionSaved] = useState(false);
+
+  useEffect(() => {
+    if (historyData) {
+      const days = historyData.retention_days ?? Math.max(1, Math.round((historyData.retention_hours || 24) / 24));
+      setRetentionDaysInput(days);
+    }
+  }, [historyData?.retention_hours, historyData?.retention_days]);
+
+  const handleSaveRetentionDays = async () => {
+    if (!isAdmin) return;
+    const days = Math.max(1, Math.min(30, Math.round(retentionDaysInput) || 1));
+    setSavingRetention(true);
+    try {
+      const cur = await api.getTelemetrySettings();
+      const updated = await api.updateTelemetrySettings({
+        retention_hours: days * 24,
+        retention_days: days,
+        ram_only: cur.ram_only,
+        flush_interval_minutes: cur.flush_interval_minutes,
+        flush_on_shutdown: cur.flush_on_shutdown,
+        upnp_enabled: cur.upnp_enabled,
+        upnp_location_url: cur.upnp_location_url,
+        sfr_box_enabled: cur.sfr_box_enabled,
+        sfr_box_host: cur.sfr_box_host,
+        sfr_box_username: cur.sfr_box_username,
+      });
+      setRetentionDaysInput(updated.retention_days ?? days);
+      setHistoryData((prev) =>
+        prev ? { ...prev, retention_hours: updated.retention_hours, retention_days: updated.retention_days ?? days } : prev
+      );
+      setRetentionSaved(true);
+      window.setTimeout(() => setRetentionSaved(false), 1800);
+    } catch {
+      // ignore
+    } finally {
+      setSavingRetention(false);
+    }
+  };
 
   // Append incoming live host telemetry points into local live buffer
   useEffect(() => {
@@ -182,7 +228,7 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
   const formatTs = (iso: string) => {
     try {
       const d = new Date(iso);
-      if (windowRange === "48h" || windowRange === "7d") {
+      if (windowRange === "48h" || windowRange === "7d" || windowRange === "14d" || windowRange === "30d") {
         return d.toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
       }
       return d.toLocaleTimeString("fr-FR", {
@@ -223,9 +269,43 @@ export const ResourceHistoryChart: React.FC<ResourceHistoryChartProps> = ({
           <Activity className="h-4 w-4 text-sky-400 shrink-0" />
           <div className="min-w-0">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">{title}</h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              Rétention RAM ({historyData?.retention_hours ?? 24}h) • Glissez le doigt sur le graphe
-            </p>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              {isAdmin ? (
+                <span className="inline-flex items-center gap-1">
+                  <span>Rétention :</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={retentionDaysInput}
+                    onChange={(e) => setRetentionDaysInput(Math.max(1, Math.min(30, Number(e.target.value) || 1)))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleSaveRetentionDays();
+                      }
+                    }}
+                    aria-label="Durée de rétention en jours"
+                    className="w-12 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-800 dark:text-slate-100"
+                  />
+                  <span>j</span>
+                  <button
+                    type="button"
+                    onClick={handleSaveRetentionDays}
+                    disabled={savingRetention}
+                    title="Appliquer la durée de rétention (en jours)"
+                    className="inline-flex items-center gap-0.5 rounded border border-pf-blue/60 bg-pf-blue/10 px-1.5 py-0.5 text-[10px] font-semibold text-pf-blue dark:text-sky-300 hover:bg-pf-blue hover:text-white disabled:opacity-40 transition"
+                  >
+                    {retentionSaved ? <Check className="h-3 w-3 text-emerald-400" /> : "OK"}
+                  </button>
+                </span>
+              ) : (
+                <span>
+                  Rétention : {historyData?.retention_days ?? Math.max(1, Math.round((historyData?.retention_hours ?? 24) / 24))} j
+                </span>
+              )}
+              <span className="hidden sm:inline">• Glissez le doigt sur le graphe</span>
+            </div>
           </div>
         </div>
 

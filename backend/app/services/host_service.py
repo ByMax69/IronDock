@@ -148,7 +148,7 @@ class HostMetricsService:
         }
 
         # Runtime configurable telemetry retention & disk flush policy
-        self.retention_hours: int = max(1, min(168, settings.network_retention_hours))
+        self.retention_hours: int = max(1, min(720, settings.network_retention_hours))
         self.flush_interval_minutes: int = max(0, min(10080, settings.metrics_flush_interval_minutes))
         self.ram_only: bool = self.flush_interval_minutes == 0
         self.flush_on_shutdown: bool = settings.metrics_flush_on_shutdown
@@ -194,7 +194,7 @@ class HostMetricsService:
             if not isinstance(raw, dict):
                 return
             if isinstance(raw.get("retention_hours"), int):
-                self.retention_hours = max(1, min(168, raw["retention_hours"]))
+                self.retention_hours = max(1, min(720, raw["retention_hours"]))
             if isinstance(raw.get("flush_interval_minutes"), int):
                 self.flush_interval_minutes = max(0, min(10080, raw["flush_interval_minutes"]))
             if isinstance(raw.get("ram_only"), bool):
@@ -267,6 +267,7 @@ class HostMetricsService:
         total_points = sum(len(dq) for dq in self._history_24h.values()) + len(self._resource_history_24h)
         return TelemetrySettingsResponse(
             retention_hours=self.retention_hours,
+            retention_days=max(1, round(self.retention_hours / 24)),
             ram_only=self.ram_only,
             flush_interval_minutes=self.flush_interval_minutes,
             flush_on_shutdown=self.flush_on_shutdown,
@@ -294,7 +295,8 @@ class HostMetricsService:
             clear_password=req.clear_sfr_box_password,
         )
 
-        self.retention_hours = max(1, min(168, req.retention_hours))
+        target_hours = req.retention_days * 24 if req.retention_days is not None else req.retention_hours
+        self.retention_hours = max(1, min(720, target_hours))
         if req.ram_only or req.flush_interval_minutes == 0:
             self.ram_only = True
             self.flush_interval_minutes = 0
@@ -548,12 +550,13 @@ class HostMetricsService:
                 window="live",
                 granularity_seconds=granularity,
                 retention_hours=self.retention_hours,
+                retention_days=max(1, round(self.retention_hours / 24)),
                 points=points,
                 summary=self._summarize_resource_points(points),
             )
 
-        minutes_map = {"1h": 60, "6h": 360, "24h": 1440, "48h": 2880, "7d": 10080}
-        downsample_map = {"1h": 1, "6h": 5, "24h": 10, "48h": 20, "7d": 60}
+        minutes_map = {"1h": 60, "6h": 360, "24h": 1440, "48h": 2880, "7d": 10080, "14d": 20160, "30d": 43200}
+        downsample_map = {"1h": 1, "6h": 5, "24h": 10, "48h": 20, "7d": 60, "14d": 120, "30d": 240}
         target_minutes = minutes_map[window]
         group_size = downsample_map[window]
 
@@ -586,6 +589,7 @@ class HostMetricsService:
             window=window,
             granularity_seconds=group_size * 60,
             retention_hours=self.retention_hours,
+            retention_days=max(1, round(self.retention_hours / 24)),
             points=points,
             summary=self._summarize_resource_points(sliced),
         )
@@ -636,14 +640,15 @@ class HostMetricsService:
                 interface=iface,
                 granularity_seconds=granularity,
                 retention_hours=self.retention_hours,
+                retention_days=max(1, round(self.retention_hours / 24)),
                 points=points,
                 summary=self._summarize_points(points, granularity),
             )
 
         # 1h (60 min -> 1 min), 6h (360 min -> 5 min), 24h (1440 min -> 10 min),
-        # 48h (2880 min -> 20 min), 7d (10080 min -> 60 min)
-        minutes_map = {"1h": 60, "6h": 360, "24h": 1440, "48h": 2880, "7d": 10080}
-        downsample_map = {"1h": 1, "6h": 5, "24h": 10, "48h": 20, "7d": 60}
+        # 48h (2880 min -> 20 min), 7d (10080 min -> 60 min), 14d (20160 -> 120m), 30d (43200 -> 240m)
+        minutes_map = {"1h": 60, "6h": 360, "24h": 1440, "48h": 2880, "7d": 10080, "14d": 20160, "30d": 43200}
+        downsample_map = {"1h": 1, "6h": 5, "24h": 10, "48h": 20, "7d": 60, "14d": 120, "30d": 240}
         target_minutes = minutes_map[window]
         group_size = downsample_map[window]
 
@@ -680,6 +685,7 @@ class HostMetricsService:
             interface=iface,
             granularity_seconds=granularity,
             retention_hours=self.retention_hours,
+            retention_days=max(1, round(self.retention_hours / 24)),
             points=points,
             summary=self._summarize_points(sliced, 60),
         )

@@ -46,6 +46,43 @@ SAFE_SNAP_PREFIX_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$")
 ALLOWED_CONTAINER_ACTIONS = {"start", "stop", "restart"}
 ALLOWED_VM_ACTIONS = {"start", "shutdown", "reboot"}
 
+_DOWN_TEXT_RE = re.compile(
+    r"(?:\bdown\b|\boffline\b|hors[\s-]ligne|\bcritical\b|\bcritique\b|\bfailed\b|\bunhealthy\b|\bunreachable\b|\bdead\b|\berror\b|\[down\])",
+    re.IGNORECASE,
+)
+_UP_TEXT_RE = re.compile(
+    r"(?:\bup\b|\bonline\b|en[\s-]ligne|\brecovered\b|\bresolved\b|\bhealthy\b|\brestored\b|r[eé]solu|r[eé]tabli|\[up\])",
+    re.IGNORECASE,
+)
+_DOWN_TAGS = {"red_circle", "rotating_light", "x", "skull", "fire", "warning", "down", "offline", "critical", "alert"}
+_UP_TAGS = {"green_circle", "white_check_mark", "heavy_check_mark", "up", "online", "recovered", "resolved", "ok", "healthy"}
+
+
+def detect_ntfy_notification_state(event: NtfyIncomingEvent) -> str:
+    """Classify an incoming NTFY notification as 'down', 'up', or 'unknown' (Uptime Kuma / Healthchecks / NTFY style)."""
+    tags_lower = {t.strip().lower() for t in event.tags if t.strip()}
+    text = f"{event.title} {event.message}"
+
+    tag_down = bool(tags_lower & _DOWN_TAGS)
+    tag_up = bool(tags_lower & _UP_TAGS)
+    if tag_up and not tag_down:
+        return "up"
+    if tag_down and not tag_up:
+        return "down"
+
+    text_down = bool(_DOWN_TEXT_RE.search(text))
+    text_up = bool(_UP_TEXT_RE.search(text))
+    if text_up and not text_down:
+        return "up"
+    if text_down and not text_up:
+        return "down"
+    if text_up and text_down:
+        # e.g. "Service recovered (was down)" -> prefer UP if explicit recovery word present
+        if re.search(r"(?:\brecovered\b|\bresolved\b|\brestored\b|r[eé]tabli|is\s+up|back\s+up)", text, re.IGNORECASE):
+            return "up"
+        return "down"
+    return "unknown"
+
 
 class WorkflowService:
     """Manages structured automation workflows, manual/alert/NTFY triggers, and NTFY stream listener."""
@@ -90,9 +127,12 @@ class WorkflowService:
             trigger={
                 "type": "ntfy",
                 "ntfy_topic": "",
+                "ntfy_state": "down",
                 "match_text": "restart-traefik",
                 "match_tag": "",
             },
+            retry_count=2,
+            retry_delay_seconds=15,
             steps=[
                 WorkflowStep(action_type="container_action", target="traefik-edge-proxy", params={"action": "restart"}),
                 WorkflowStep(
@@ -255,6 +295,8 @@ class WorkflowService:
             enabled=payload.enabled,
             trigger=payload.trigger,
             steps=payload.steps,
+            retry_count=payload.retry_count,
+            retry_delay_seconds=payload.retry_delay_seconds,
             created_at=datetime.now(timezone.utc).isoformat(),
         )
         self._workflows[wf.id] = wf
@@ -277,6 +319,10 @@ class WorkflowService:
             wf.description = payload.description.strip()
         if payload.enabled is not None:
             wf.enabled = payload.enabled
+        if payload.retry_count is not None:
+            wf.retry_count = payload.retry_count
+        if payload.retry_delay_seconds is not None:
+            wf.retry_delay_seconds = payload.retry_delay_seconds
         self._save()
         return wf
 
@@ -429,17 +475,42 @@ class WorkflowService:
             raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' introuvable.")
 
         started = datetime.now(timezone.utc).isoformat()
-        results: list[WorkflowStepResult] = []
-        async with self._lock:
-            for idx, step in enumerate(wf.steps):
-                res = await self._execute_step(idx, step, f"{triggered_by} {trigger_detail}".strip())
-                results.append(res)
+        max_attempts = 1 + max(0, int(wf.retry_count))
+        delay_sec = max(0, int(wf.retry_delay_seconds))
+        steps_snapshot = list(wf.steps)
 
+        results: list[WorkflowStepResult] = []
+        attempts = 0
+        for attempt_num in range(1, max_attempts + 1):
+            attempts = attempt_num
+            attempt_results: list[WorkflowStepResult] = []
+            for idx, step in enumerate(steps_snapshot):
+                res = await self._execute_step(
+                    idx,
+                    step,
+                    f"{triggered_by} {trigger_detail} (tentative {attempt_num}/{max_attempts})".strip(),
+                )
+                attempt_results.append(res)
+            results = attempt_results
+            if all(r.status == "success" for r in results):
+                break
+            if attempt_num < max_attempts and delay_sec > 0:
+                logger.info(
+                    "Workflow '%s' attempt %d/%d failed; retrying in %ds",
+                    wf.name,
+                    attempt_num,
+                    max_attempts,
+                    delay_sec,
+                )
+                await asyncio.sleep(delay_sec)
+
+        async with self._lock:
             finished = datetime.now(timezone.utc).isoformat()
             failed = [r for r in results if r.status == "error"]
             overall = "error" if failed else "success"
+            attempt_note = f" (tentative {attempts}/{max_attempts})" if max_attempts > 1 else ""
             summary = (
-                f"{len(results) - len(failed)}/{len(results)} étape(s) réussie(s)"
+                f"{len(results) - len(failed)}/{len(results)} étape(s) réussie(s){attempt_note}"
                 + (f" — échec : {failed[0].message}" if failed else " avec succès.")
             )
             record = WorkflowRunRecord(
@@ -451,6 +522,7 @@ class WorkflowService:
                 started_at=started,
                 finished_at=finished,
                 status=overall,
+                attempts=attempts,
                 summary=summary,
                 step_results=results,
             )
@@ -499,6 +571,11 @@ class WorkflowService:
         tag_filter = wf.trigger.match_tag.strip().lower()
         if tag_filter and tag_filter not in {t.strip().lower() for t in event.tags}:
             return False
+        req_state = wf.trigger.ntfy_state
+        if req_state in {"up", "down"}:
+            detected = detect_ntfy_notification_state(event)
+            if detected != req_state:
+                return False
         return True
 
     async def ingest_ntfy_event(

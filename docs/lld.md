@@ -173,10 +173,10 @@ Format : `application/json` (UTF-8)
 | `GET` | `/health` | Public | Santé du service, `version`, `build_id` (empreinte SPA pour la détection de mise à jour PWA) et état des connecteurs (`docker`, `libvirt`, `smart`, `mock_mode`). |
 | `GET` | `/host/summary` | `viewer+` | Snapshot complet hôte (CPU, RAM, disques, compteurs VMs/Docker). |
 | `GET` | `/host/network` | `viewer+` | Débits temps réel, trafic conteneurs `veth*`, box Internet UPnP (`upnp_box`), **SFR Box NB6VAC (`sfr_box`)** et historique live par interface. |
-| `GET` | `/host/network/history` | `viewer+` | Historique bande passante (`?window=live\|1h\|6h\|24h\|48h\|7d&interface=all\|sfr_box\|upnp_box\|<nic>`) + `retention_hours` + synthèse (moyenne, pic, volume transféré). |
-| `GET` | `/host/resources/history` | `viewer+` | Historique **CPU (%) & RAM (% + octets)** (`?window=live\|1h\|6h\|24h\|48h\|7d`), stocké en RAM et flushé sur disque (`/data/resources_history.json`) au même intervalle que la bande passante + synthèse (moyenne/pic CPU & RAM). |
-| `GET` | `/host/telemetry/settings` | `viewer+` | Lit la politique de rétention (`retention_hours`), le mode RAM / fréquence d'écriture disque, la config UPnP et la config **SFR Box NB6VAC** (`sfr_box_password_set` uniquement, jamais le secret). |
-| `PUT` | `/host/telemetry/settings` | `admin` | Met à jour la rétention (1–168h, redimensionne les buffers RAM à chaud), le mode RAM/flush différé, la config UPnP et **SFR Box NB6VAC** (validation anti-SSRF stricte sur IP/URL LAN, écriture `0600`). |
+| `GET` | `/host/network/history` | `viewer+` | Historique bande passante (`?window=live\|1h\|6h\|24h\|48h\|7d\|14d\|30d&interface=all\|sfr_box\|upnp_box\|<nic>`) + `retention_days` / `retention_hours` + synthèse (moyenne, pic, volume transféré). |
+| `GET` | `/host/resources/history` | `viewer+` | Historique **CPU (%) & RAM (% + octets)** (`?window=live\|1h\|6h\|24h\|48h\|7d\|14d\|30d`), stocké en RAM et flushé sur disque (`/data/resources_history.json`) au même intervalle que la bande passante + `retention_days` + synthèse (moyenne/pic CPU & RAM). |
+| `GET` | `/host/telemetry/settings` | `viewer+` | Lit la politique de rétention (`retention_days` 1–30 j / `retention_hours`), le mode RAM / fréquence d'écriture disque, la config UPnP et la config **SFR Box NB6VAC** (`sfr_box_password_set` uniquement, jamais le secret). |
+| `PUT` | `/host/telemetry/settings` | `admin` | Met à jour la rétention (1–30 jours / 1–720h, redimensionne les buffers RAM à chaud), le mode RAM/flush différé, la config UPnP et **SFR Box NB6VAC** (validation anti-SSRF stricte sur IP/URL LAN, écriture `0600`). |
 | `POST` | `/host/telemetry/flush` | `operator+` | Force l'écriture immédiate sur disque (`/data/bandwidth_24h.json`, écriture atomique `.tmp` → `os.replace`) des métriques en RAM. |
 | `POST` | `/host/upnp/discover` | `operator+` | Déclenche une découverte SSDP (`239.255.255.250:1900`) ou interroge l'URL XML manuelle pour détecter la box UPnP IGD. |
 | `POST` | `/host/sfr-box/test` | `operator+` | Teste la connexion à la **SFR Box NB6VAC** (`/api/1.0/` `system.getInfo`/`wan.getInfo`/`dsl.getInfo`/`ftth.getInfo` + sonde `miniupnpd`) et retourne le diagnostic complet. |
@@ -286,8 +286,8 @@ Format : `application/json` (UTF-8)
 | `PUT` | `/ntfy/settings` | `admin` | Valide (anti-SSRF, format topics et `topic_routes`), persiste (`/data/ntfy_settings.json` `0600`) et redémarre l'écouteur NTFY entrant multi-topics. |
 | `POST` | `/ntfy/test` | `admin` | Envoie une notification push NTFY de test sur tous les topics configurés ou sur un `topic` ciblé (en-tête `Title` encodé RFC 2047 UTF-8 Base64 si non-ASCII, corps UTF-8). |
 | `GET` | `/workflows` | `viewer+` | Liste les workflows configurés, les 40 dernières exécutions et le statut de l'écouteur NTFY. |
-| `POST` | `/workflows` | `operator+` | Crée un workflow (`manual` / `ntfy` / `alert` + 1 à 10 étapes structurées validées). |
-| `PUT` / `PATCH` | `/workflows/{id}` | `operator+` | Met à jour ou active/met en pause un workflow. |
+| `POST` | `/workflows` | `operator+` | Crée un workflow (`manual` / `ntfy` avec filtre `ntfy_state` `any\|down\|up` / `alert`, `retry_count` 0–10, `retry_delay_seconds` 0–3600 et 1 à 10 étapes structurées validées). |
+| `PUT` / `PATCH` | `/workflows/{id}` | `operator+` | Édite complètement un workflow existant (nom, déclencheur UP/DOWN, retries, délai, étapes) ou active/met en pause. |
 | `DELETE` | `/workflows/{id}` | `operator+` | Supprime un workflow. |
 | `POST` | `/workflows/{id}/run` | `operator+` | Exécute immédiatement un workflow et journalise les résultats étape par étape. |
 | `POST` | `/workflows/ntfy-ingest` | `operator+` ou `X-IronDock-Secret` | Reçoit une alerte NTFY (webhook signé ou test UI) et exécute tous les workflows `ntfy` correspondants. |
