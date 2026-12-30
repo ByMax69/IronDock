@@ -271,7 +271,7 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
-  testNtfyNotification: (payload?: { title?: string; message?: string; priority?: NtfyPriority }) =>
+  testNtfyNotification: (payload?: { title?: string; message?: string; priority?: NtfyPriority; topic?: string }) =>
     request<NtfyTestResponse>("/api/v1/ntfy/test", {
       method: "POST",
       body: JSON.stringify(payload || {}),

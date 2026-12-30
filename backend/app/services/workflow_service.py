@@ -481,11 +481,15 @@ class WorkflowService:
 
         return record
 
-    def _matches_ntfy_workflow(self, wf: WorkflowDefinition, event: NtfyIncomingEvent, global_topic: str) -> bool:
+    def _matches_ntfy_workflow(self, wf: WorkflowDefinition, event: NtfyIncomingEvent, global_topics: list[str]) -> bool:
         if not wf.enabled or wf.trigger.type != "ntfy":
             return False
-        expected_topic = wf.trigger.ntfy_topic.strip() or global_topic.strip()
-        if expected_topic and event.topic.strip() and event.topic.strip() != expected_topic:
+        wf_topic = wf.trigger.ntfy_topic.strip()
+        evt_topic = event.topic.strip()
+        if wf_topic:
+            if evt_topic and evt_topic != wf_topic:
+                return False
+        elif global_topics and evt_topic and evt_topic not in global_topics:
             return False
         haystack = f"{event.title} {event.message}".lower()
         needle = wf.trigger.match_text.strip().lower()
@@ -502,8 +506,8 @@ class WorkflowService:
         *,
         triggered_by: str,
     ) -> NtfyIngestResponse:
-        global_topic = self.ntfy_service.get_settings().incoming_topic
-        matched = [wf for wf in self._workflows.values() if self._matches_ntfy_workflow(wf, event, global_topic)]
+        global_topics = self.ntfy_service.get_settings().incoming_topics
+        matched = [wf for wf in self._workflows.values() if self._matches_ntfy_workflow(wf, event, global_topics)]
 
         # Update listener stats
         st = self.ntfy_service.get_listener_status()
@@ -519,7 +523,8 @@ class WorkflowService:
                 message="Aucun workflow NTFY actif ne correspond à cette alerte.",
             )
 
-        detail = f"Topic={event.topic or global_topic or 'direct'} | {event.title or event.message[:80]}"
+        fallback_topic = global_topics[0] if global_topics else "direct"
+        detail = f"Topic={event.topic or fallback_topic} | {event.title or event.message[:80]}"
         runs: list[WorkflowRunRecord] = []
         for wf in matched:
             run = await self.execute_workflow(
@@ -578,15 +583,17 @@ class WorkflowService:
 
     async def restart_listener(self) -> None:
         await self.stop()
-        enabled, server_url, topic, verify_ssl, auth_headers = self.ntfy_service.get_incoming_stream_config()
+        enabled, server_url, topics, verify_ssl, auth_headers = self.ntfy_service.get_incoming_stream_config()
+        joined_topics = ", ".join(topics)
         st = NtfyListenerStatus(
-            enabled=enabled and bool(topic),
+            enabled=enabled and bool(topics),
             connected=False,
-            topic=topic,
+            topic=joined_topics,
+            topics=topics,
             events_received=self.ntfy_service.get_listener_status().events_received,
             last_event_at=self.ntfy_service.get_listener_status().last_event_at,
         )
-        if not enabled or not topic:
+        if not enabled or not topics:
             self.ntfy_service.set_listener_status(st)
             return
 
@@ -597,19 +604,21 @@ class WorkflowService:
 
         self.ntfy_service.set_listener_status(st)
         self._listener_task = asyncio.create_task(
-            self._ntfy_listener_loop(server_url, topic, verify_ssl, auth_headers),
+            self._ntfy_listener_loop(server_url, topics, verify_ssl, auth_headers),
             name="irondock-ntfy-listener",
         )
 
     async def _ntfy_listener_loop(
         self,
         server_url: str,
-        topic: str,
+        topics: list[str],
         verify_ssl: bool,
         auth_headers: dict[str, str],
     ) -> None:
         backoff = 2.0
-        stream_url = f"{server_url}/{topic}/json"
+        topics_path = ",".join(topics)
+        stream_url = f"{server_url}/{topics_path}/json"
+        default_topic = topics[0] if topics else ""
         while True:
             try:
                 async with httpx.AsyncClient(
@@ -640,6 +649,7 @@ class WorkflowService:
                             raw_msg = str(frame.get("message") or "")
                             raw_title = str(frame.get("title") or "")
                             raw_tags = [str(t) for t in (frame.get("tags") or []) if isinstance(t, str)]
+                            evt_topic = str(frame.get("topic") or default_topic)
                             if self.ntfy_service.has_incoming_secret():
                                 # Accept secret via X-IronDock-Secret style line "secret:<val>" or tag "secret:<val>"
                                 provided = None
@@ -653,11 +663,11 @@ class WorkflowService:
                                             provided = msg_line.split(":", 1)[1].strip()
                                             break
                                 if not self.ntfy_service.verify_incoming_secret(provided):
-                                    logger.warning("Ignored NTFY incoming message on topic '%s' (invalid or missing secret)", topic)
+                                    logger.warning("Ignored NTFY incoming message on topic '%s' (invalid or missing secret)", evt_topic)
                                     continue
 
                             event = NtfyIncomingEvent(
-                                topic=str(frame.get("topic") or topic),
+                                topic=evt_topic,
                                 title=raw_title[:200],
                                 message=raw_msg[:2048],
                                 tags=raw_tags[:16],

@@ -35,7 +35,7 @@ async def update_ntfy_settings(
         actor=user.username,
         role=user.role,
         action="ntfy.settings.update",
-        target=f"server={updated.server_url} topic={updated.topic or '-'} incoming={updated.incoming_topic or '-'}",
+        target=f"server={updated.server_url} topics={','.join(updated.topics) or '-'} incoming={','.join(updated.incoming_topics) or '-'}",
         outcome="success",
         client_ip=extract_client_ip(request),
     )
@@ -53,6 +53,7 @@ async def test_ntfy_notification(
         title=body.title,
         message=body.message,
         priority=body.priority,
+        topic=body.topic,
     )
     record_audit_event(
         actor=user.username,

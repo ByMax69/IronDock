@@ -3,16 +3,35 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  Plus,
   Radio,
   Save,
   Send,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
 import { api } from "../api/client";
 import type { NtfyAuthMode, NtfyPriority, NtfySettings } from "../types";
 
+const TOPIC_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+
+function mergeTopicList(existing: string[], pendingInput: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...existing, ...pendingInput.split(",")]) {
+    const clean = raw.trim().replace(/^\/+|\/+$/g, "");
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
 export const NtfySettingsPanel: React.FC = () => {
   const [settings, setSettings] = useState<NtfySettings | null>(null);
+  const [newOutTopic, setNewOutTopic] = useState("");
+  const [newInTopic, setNewInTopic] = useState("");
   const [token, setToken] = useState("");
   const [clearToken, setClearToken] = useState(false);
   const [password, setPassword] = useState("");
@@ -32,39 +51,115 @@ export const NtfySettingsPanel: React.FC = () => {
       );
   }, []);
 
+  const addOutTopic = () => {
+    if (!settings) return;
+    const candidates = newOutTopic
+      .split(",")
+      .map((t) => t.trim().replace(/^\/+|\/+$/g, ""))
+      .filter(Boolean);
+    if (candidates.length === 0) return;
+    for (const c of candidates) {
+      if (!TOPIC_RE.test(c)) {
+        setToast({
+          type: "err",
+          msg: `Topic sortant invalide : « ${c} » (lettres, chiffres, '.', '_', '-', 1 à 64 car.).`,
+        });
+        return;
+      }
+    }
+    const merged = mergeTopicList(settings.topics, newOutTopic);
+    if (merged.length > 20) {
+      setToast({ type: "err", msg: "Maximum 20 topics NTFY sortants autorisés." });
+      return;
+    }
+    setSettings({ ...settings, topics: merged, topic: merged[0] || "" });
+    setNewOutTopic("");
+    setToast(null);
+  };
+
+  const removeOutTopic = (topicToRemove: string) => {
+    if (!settings) return;
+    const next = settings.topics.filter((t) => t !== topicToRemove);
+    setSettings({ ...settings, topics: next, topic: next[0] || "" });
+  };
+
+  const addInTopic = () => {
+    if (!settings) return;
+    const candidates = newInTopic
+      .split(",")
+      .map((t) => t.trim().replace(/^\/+|\/+$/g, ""))
+      .filter(Boolean);
+    if (candidates.length === 0) return;
+    for (const c of candidates) {
+      if (!TOPIC_RE.test(c)) {
+        setToast({
+          type: "err",
+          msg: `Topic entrant invalide : « ${c} » (lettres, chiffres, '.', '_', '-', 1 à 64 car.).`,
+        });
+        return;
+      }
+    }
+    const merged = mergeTopicList(settings.incoming_topics, newInTopic);
+    if (merged.length > 20) {
+      setToast({ type: "err", msg: "Maximum 20 topics NTFY entrants autorisés." });
+      return;
+    }
+    setSettings({ ...settings, incoming_topics: merged, incoming_topic: merged[0] || "" });
+    setNewInTopic("");
+    setToast(null);
+  };
+
+  const removeInTopic = (topicToRemove: string) => {
+    if (!settings) return;
+    const next = settings.incoming_topics.filter((t) => t !== topicToRemove);
+    setSettings({ ...settings, incoming_topics: next, incoming_topic: next[0] || "" });
+  };
+
+  const persistCurrentSettings = async (): Promise<NtfySettings> => {
+    if (!settings) throw new Error("Paramètres non chargés.");
+    const nextOutTopics = mergeTopicList(settings.topics, newOutTopic);
+    const nextInTopics = mergeTopicList(settings.incoming_topics, newInTopic);
+    const updated = await api.updateNtfySettings({
+      enabled: settings.enabled,
+      server_url: settings.server_url.trim() || "https://ntfy.sh",
+      topic: nextOutTopics[0] || "",
+      topics: nextOutTopics,
+      auth_mode: settings.auth_mode,
+      username: settings.username.trim(),
+      token: token.trim() ? token.trim() : undefined,
+      clear_token: clearToken,
+      password: password.trim() ? password.trim() : undefined,
+      clear_password: clearPassword,
+      priority: settings.priority,
+      verify_ssl: settings.verify_ssl,
+      notify_on_alerts: settings.notify_on_alerts,
+      notify_on_container_updates: settings.notify_on_container_updates,
+      notify_on_workflow_runs: settings.notify_on_workflow_runs,
+      incoming_enabled: settings.incoming_enabled,
+      incoming_topic: nextInTopics[0] || "",
+      incoming_topics: nextInTopics,
+      incoming_secret: incomingSecret.trim() ? incomingSecret.trim() : undefined,
+      clear_incoming_secret: clearIncomingSecret,
+    });
+    setSettings(updated);
+    setNewOutTopic("");
+    setNewInTopic("");
+    setToken("");
+    setClearToken(false);
+    setPassword("");
+    setClearPassword(false);
+    setIncomingSecret("");
+    setClearIncomingSecret(false);
+    return updated;
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settings) return;
     setSaving(true);
     setToast(null);
     try {
-      const updated = await api.updateNtfySettings({
-        enabled: settings.enabled,
-        server_url: settings.server_url.trim() || "https://ntfy.sh",
-        topic: settings.topic.trim(),
-        auth_mode: settings.auth_mode,
-        username: settings.username.trim(),
-        token: token.trim() ? token.trim() : undefined,
-        clear_token: clearToken,
-        password: password.trim() ? password.trim() : undefined,
-        clear_password: clearPassword,
-        priority: settings.priority,
-        verify_ssl: settings.verify_ssl,
-        notify_on_alerts: settings.notify_on_alerts,
-        notify_on_container_updates: settings.notify_on_container_updates,
-        notify_on_workflow_runs: settings.notify_on_workflow_runs,
-        incoming_enabled: settings.incoming_enabled,
-        incoming_topic: settings.incoming_topic.trim(),
-        incoming_secret: incomingSecret.trim() ? incomingSecret.trim() : undefined,
-        clear_incoming_secret: clearIncomingSecret,
-      });
-      setSettings(updated);
-      setToken("");
-      setClearToken(false);
-      setPassword("");
-      setClearPassword(false);
-      setIncomingSecret("");
-      setClearIncomingSecret(false);
+      await persistCurrentSettings();
       setToast({
         type: "ok",
         msg: "Configuration NTFY enregistrée et écouteur entrant mis à jour.",
@@ -76,41 +171,17 @@ export const NtfySettingsPanel: React.FC = () => {
     }
   };
 
-  const handleSendTest = async () => {
+  const handleSendTest = async (singleTopic?: string) => {
     if (!settings) return;
     setTesting(true);
     setToast(null);
     try {
-      // Save unsaved changes first so test uses current form values
-      const saved = await api.updateNtfySettings({
-        enabled: settings.enabled,
-        server_url: settings.server_url.trim() || "https://ntfy.sh",
-        topic: settings.topic.trim(),
-        auth_mode: settings.auth_mode,
-        username: settings.username.trim(),
-        token: token.trim() ? token.trim() : undefined,
-        clear_token: clearToken,
-        password: password.trim() ? password.trim() : undefined,
-        clear_password: clearPassword,
-        priority: settings.priority,
-        verify_ssl: settings.verify_ssl,
-        notify_on_alerts: settings.notify_on_alerts,
-        notify_on_container_updates: settings.notify_on_container_updates,
-        notify_on_workflow_runs: settings.notify_on_workflow_runs,
-        incoming_enabled: settings.incoming_enabled,
-        incoming_topic: settings.incoming_topic.trim(),
-        incoming_secret: incomingSecret.trim() ? incomingSecret.trim() : undefined,
-        clear_incoming_secret: clearIncomingSecret,
-      });
-      setSettings(saved);
-      setToken("");
-      setPassword("");
-      setIncomingSecret("");
-
+      const saved = await persistCurrentSettings();
       const res = await api.testNtfyNotification({
         title: "IronDock — Test NTFY",
         message: "Notification push de test envoyée depuis les paramètres IronDock.",
         priority: saved.priority,
+        topic: singleTopic,
       });
       setToast({ type: res.status === "ok" ? "ok" : "err", msg: res.message });
     } catch (err: any) {
@@ -129,6 +200,11 @@ export const NtfySettingsPanel: React.FC = () => {
   }
 
   const webhookUrl = `${window.location.origin}/api/v1/workflows/ntfy-ingest`;
+  const hasAnyOutTopic = settings.topics.length > 0 || newOutTopic.trim().length > 0;
+  const activeListenerTopics =
+    settings.listener_status.topics?.length > 0
+      ? settings.listener_status.topics.join(", ")
+      : settings.listener_status.topic;
 
   return (
     <form onSubmit={handleSave} className="space-y-5">
@@ -161,7 +237,7 @@ export const NtfySettingsPanel: React.FC = () => {
                 Notifications Push NTFY (Sortantes)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Envoyez automatiquement les alertes critiques, les mises à jour Docker détectées et les résultats de workflows vers{" "}
+                Envoyez automatiquement les alertes critiques, les mises à jour Docker détectées et les résultats de workflows vers un ou plusieurs topics sur{" "}
                 <span className="font-mono">ntfy.sh</span> ou votre serveur NTFY auto-hébergé.
               </p>
             </div>
@@ -170,8 +246,8 @@ export const NtfySettingsPanel: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleSendTest}
-              disabled={testing || !settings.topic.trim()}
+              onClick={() => handleSendTest()}
+              disabled={testing || !hasAnyOutTopic}
               className="inline-flex items-center gap-1.5 rounded border border-emerald-400 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
@@ -199,7 +275,7 @@ export const NtfySettingsPanel: React.FC = () => {
             <span>Activer l&apos;envoi de notifications push NTFY</span>
           </label>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
                 URL du serveur NTFY
@@ -210,20 +286,6 @@ export const NtfySettingsPanel: React.FC = () => {
                 placeholder="https://ntfy.sh"
                 value={settings.server_url}
                 onChange={(e) => setSettings({ ...settings, server_url: e.target.value })}
-                className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
-                Topic de publication (sortant)
-              </label>
-              <input
-                type="text"
-                required={settings.enabled}
-                placeholder="irondock-alerts-prod"
-                value={settings.topic}
-                onChange={(e) => setSettings({ ...settings, topic: e.target.value })}
                 className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
               />
             </div>
@@ -244,6 +306,71 @@ export const NtfySettingsPanel: React.FC = () => {
                 <option value="urgent">Urgente (5)</option>
               </select>
             </div>
+          </div>
+
+          {/* Multi-Topic Outgoing Manager */}
+          <div className="space-y-2 rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3">
+            <label className="block font-semibold text-slate-700 dark:text-slate-200">
+              Topics de publication sortants ({settings.topics.length}/20)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="ex: irondock-alerts-prod (ou plusieurs séparés par des virgules)"
+                value={newOutTopic}
+                onChange={(e) => setNewOutTopic(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addOutTopic();
+                  }
+                }}
+                className="flex-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
+              />
+              <button
+                type="button"
+                onClick={addOutTopic}
+                disabled={!newOutTopic.trim()}
+                className="inline-flex items-center gap-1 rounded border border-pf-blue bg-pf-blue/10 px-3 py-1.5 font-semibold text-pf-blue dark:text-pf-blue-light hover:bg-pf-blue hover:text-white disabled:opacity-40 transition"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Ajouter
+              </button>
+            </div>
+
+            {settings.topics.length > 0 ? (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {settings.topics.map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/80 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/50 pl-2.5 pr-1.5 py-1 font-mono text-[11px] font-semibold text-emerald-800 dark:text-emerald-200"
+                  >
+                    <span>{t}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleSendTest(t)}
+                      disabled={testing}
+                      title={`Envoyer un test sur ${t}`}
+                      className="rounded-full p-0.5 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-200/70 dark:hover:bg-emerald-900"
+                    >
+                      <Send className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeOutTopic(t)}
+                      title={`Supprimer le topic ${t}`}
+                      className="rounded-full p-0.5 text-red-500 hover:bg-red-100 dark:hover:bg-red-950/70"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-400">
+                Aucun topic sortant configuré. Ajoutez au moins un topic pour recevoir les notifications push.
+              </p>
+            )}
           </div>
 
           {/* Auth mode */}
@@ -388,35 +515,46 @@ export const NtfySettingsPanel: React.FC = () => {
                 Réception d&apos;alertes NTFY entrantes (Déclencheur de Workflows)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Écoute un flux NTFY (<span className="font-mono">/&lt;topic&gt;/json</span>) ou accepte un webhook signé pour lancer automatiquement vos traitements du module <strong>Workflows</strong>.
+                Écoute un ou plusieurs topics NTFY (<span className="font-mono">/topic1,topic2/json</span>) ou accepte un webhook signé pour lancer automatiquement vos traitements du module <strong>Workflows</strong>.
               </p>
             </div>
           </div>
 
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-              settings.listener_status.connected
-                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                : settings.incoming_enabled
-                ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-                : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
-            }`}
-          >
+          <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`h-2 w-2 rounded-full ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                 settings.listener_status.connected
-                  ? "bg-emerald-500"
+                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
                   : settings.incoming_enabled
-                  ? "bg-amber-500"
-                  : "bg-slate-400"
+                  ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                  : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
               }`}
-            />
-            {settings.listener_status.connected
-              ? `Écoute active (${settings.listener_status.topic})`
-              : settings.incoming_enabled
-              ? "En attente de connexion"
-              : "Écouteur inactif"}
-          </span>
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  settings.listener_status.connected
+                    ? "bg-emerald-500"
+                    : settings.incoming_enabled
+                    ? "bg-amber-500"
+                    : "bg-slate-400"
+                }`}
+              />
+              {settings.listener_status.connected
+                ? `Écoute active (${activeListenerTopics})`
+                : settings.incoming_enabled
+                ? "En attente de connexion"
+                : "Écouteur inactif"}
+            </span>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded bg-pf-blue px-4 py-1.5 text-xs font-semibold text-white hover:bg-pf-blue-hover disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? "Enregistrement..." : "Enregistrer"}
+            </button>
+          </div>
         </div>
 
         <div className="border-t border-slate-200 dark:border-slate-700 pt-3 space-y-3 text-xs">
@@ -430,50 +568,90 @@ export const NtfySettingsPanel: React.FC = () => {
             <span>Activer la réception d&apos;alertes NTFY pour déclencher les Workflows</span>
           </label>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
-                Topic NTFY écouté (entrant)
-              </label>
+          {/* Multi-Topic Incoming Manager */}
+          <div className="space-y-2 rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3">
+            <label className="block font-semibold text-slate-700 dark:text-slate-200">
+              Topics NTFY écoutés (entrants — {settings.incoming_topics.length}/20)
+            </label>
+            <div className="flex gap-2">
               <input
                 type="text"
-                required={settings.incoming_enabled}
-                placeholder="irondock-commands-secret"
-                value={settings.incoming_topic}
-                onChange={(e) => setSettings({ ...settings, incoming_topic: e.target.value })}
-                className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
+                placeholder="ex: irondock-cmd-ops, irondock-alerts-in"
+                value={newInTopic}
+                onChange={(e) => setNewInTopic(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addInTopic();
+                  }
+                }}
+                className="flex-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
               />
+              <button
+                type="button"
+                onClick={addInTopic}
+                disabled={!newInTopic.trim()}
+                className="inline-flex items-center gap-1 rounded border border-violet-500 bg-violet-500/10 px-3 py-1.5 font-semibold text-violet-700 dark:text-violet-300 hover:bg-violet-600 hover:text-white disabled:opacity-40 transition"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Ajouter
+              </button>
             </div>
 
-            <div className="space-y-1">
-              <label className="block font-medium text-slate-600 dark:text-slate-300">
-                Secret partagé de sécurité {settings.incoming_secret_set ? "(défini)" : "(fortement recommandé)"}
+            {settings.incoming_topics.length > 0 ? (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {settings.incoming_topics.map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-violet-300/80 dark:border-violet-800 bg-violet-50/80 dark:bg-violet-950/50 pl-2.5 pr-1.5 py-1 font-mono text-[11px] font-semibold text-violet-800 dark:text-violet-200"
+                  >
+                    <span>{t}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeInTopic(t)}
+                      title={`Supprimer le topic écouté ${t}`}
+                      className="rounded-full p-0.5 text-red-500 hover:bg-red-100 dark:hover:bg-red-950/70"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-400">
+                Aucun topic entrant configuré. Ajoutez un ou plusieurs topics à écouter puis cliquez sur « Enregistrer ».
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <label className="block font-medium text-slate-600 dark:text-slate-300">
+              Secret partagé de sécurité {settings.incoming_secret_set ? "(défini)" : "(fortement recommandé)"}
+            </label>
+            <input
+              type="password"
+              placeholder={
+                settings.incoming_secret_set
+                  ? "•••••••• (laisser vide pour conserver)"
+                  : "Mot de passe partagé anti-déclenchement non autorisé"
+              }
+              value={incomingSecret}
+              onChange={(e) => {
+                setIncomingSecret(e.target.value);
+                setClearIncomingSecret(false);
+              }}
+              className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
+            />
+            {settings.incoming_secret_set && (
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={clearIncomingSecret}
+                  onChange={(e) => setClearIncomingSecret(e.target.checked)}
+                />
+                <span>Supprimer le secret partagé</span>
               </label>
-              <input
-                type="password"
-                placeholder={
-                  settings.incoming_secret_set
-                    ? "•••••••• (laisser vide pour conserver)"
-                    : "Mot de passe partagé anti-déclenchement non autorisé"
-                }
-                value={incomingSecret}
-                onChange={(e) => {
-                  setIncomingSecret(e.target.value);
-                  setClearIncomingSecret(false);
-                }}
-                className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
-              />
-              {settings.incoming_secret_set && (
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={clearIncomingSecret}
-                    onChange={(e) => setClearIncomingSecret(e.target.checked)}
-                  />
-                  <span>Supprimer le secret partagé</span>
-                </label>
-              )}
-            </div>
+            )}
           </div>
 
           {settings.listener_status.last_error && (

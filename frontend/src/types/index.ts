@@ -691,6 +691,7 @@ export interface NtfyListenerStatus {
   enabled: boolean;
   connected: boolean;
   topic: string;
+  topics: string[];
   last_event_at?: string | null;
   last_error?: string | null;
   events_received: number;
@@ -700,6 +701,7 @@ export interface NtfySettings {
   enabled: boolean;
   server_url: string;
   topic: string;
+  topics: string[];
   auth_mode: NtfyAuthMode;
   username: string;
   token_set: boolean;
@@ -711,6 +713,7 @@ export interface NtfySettings {
   notify_on_workflow_runs: boolean;
   incoming_enabled: boolean;
   incoming_topic: string;
+  incoming_topics: string[];
   incoming_secret_set: boolean;
   listener_status: NtfyListenerStatus;
 }
@@ -719,6 +722,7 @@ export interface NtfySettingsUpdate {
   enabled: boolean;
   server_url: string;
   topic: string;
+  topics: string[];
   auth_mode: NtfyAuthMode;
   username: string;
   token?: string | null;
@@ -732,6 +736,7 @@ export interface NtfySettingsUpdate {
   notify_on_workflow_runs: boolean;
   incoming_enabled: boolean;
   incoming_topic: string;
+  incoming_topics: string[];
   incoming_secret?: string | null;
   clear_incoming_secret?: boolean;
 }
@@ -740,6 +745,7 @@ export interface NtfyTestResponse {
   status: "ok" | "error";
   message: string;
   topic: string;
+  topics: string[];
   server_url: string;
 }
 

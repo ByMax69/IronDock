@@ -80,6 +80,23 @@ def validate_ntfy_topic(raw_topic: str, *, allow_empty: bool = True) -> str:
     return clean
 
 
+def validate_ntfy_topics(raw_topics: list[str], *, allow_empty: bool = True) -> list[str]:
+    """Validate and deduplicate a list of up to 20 NTFY topic names."""
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_topics:
+        clean = validate_ntfy_topic(raw, allow_empty=True)
+        if not clean or clean in seen:
+            continue
+        seen.add(clean)
+        result.append(clean)
+        if len(result) > 20:
+            raise ValueError("Maximum 20 topics NTFY autorisés.")
+    if not result and not allow_empty:
+        raise ValueError("Au moins un topic NTFY est requis.")
+    return result
+
+
 def _sanitize_header_value(val: str, max_len: int = 200) -> str:
     return SAFE_HEADER_RE.sub(" ", val or "").strip()[:max_len]
 
@@ -107,6 +124,7 @@ class NtfyService:
             "enabled": False,
             "server_url": "https://ntfy.sh",
             "topic": "",
+            "topics": [],
             "auth_mode": "none",
             "username": "",
             "token": "",
@@ -118,6 +136,7 @@ class NtfyService:
             "notify_on_workflow_runs": False,
             "incoming_enabled": False,
             "incoming_topic": "",
+            "incoming_topics": [],
             "incoming_secret": "",
         }
         self._listener_status = NtfyListenerStatus()
@@ -131,6 +150,11 @@ class NtfyService:
             raw = json.loads(self._file.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 self._state.update(raw)
+                # Backward compatibility migration from single topic -> list of topics
+                if not self._state.get("topics") and self._state.get("topic"):
+                    self._state["topics"] = [str(self._state["topic"])]
+                if not self._state.get("incoming_topics") and self._state.get("incoming_topic"):
+                    self._state["incoming_topics"] = [str(self._state["incoming_topic"])]
         except Exception as exc:
             logger.warning("Could not load NTFY settings (%s): %s", self._file, exc)
 
@@ -156,10 +180,18 @@ class NtfyService:
         return self._listener_status.model_copy(deep=True)
 
     def get_settings(self) -> NtfySettings:
+        topics = [str(t) for t in (self._state.get("topics") or []) if str(t).strip()]
+        if not topics and self._state.get("topic"):
+            topics = [str(self._state["topic"])]
+        incoming_topics = [str(t) for t in (self._state.get("incoming_topics") or []) if str(t).strip()]
+        if not incoming_topics and self._state.get("incoming_topic"):
+            incoming_topics = [str(self._state["incoming_topic"])]
+
         return NtfySettings(
             enabled=bool(self._state["enabled"]),
             server_url=str(self._state["server_url"]),
-            topic=str(self._state["topic"]),
+            topic=topics[0] if topics else "",
+            topics=topics,
             auth_mode=self._state["auth_mode"],
             username=str(self._state["username"]),
             token_set=bool(self._state["token"]),
@@ -170,7 +202,8 @@ class NtfyService:
             notify_on_container_updates=bool(self._state["notify_on_container_updates"]),
             notify_on_workflow_runs=bool(self._state["notify_on_workflow_runs"]),
             incoming_enabled=bool(self._state["incoming_enabled"]),
-            incoming_topic=str(self._state["incoming_topic"]),
+            incoming_topic=incoming_topics[0] if incoming_topics else "",
+            incoming_topics=incoming_topics,
             incoming_secret_set=bool(self._state["incoming_secret"]),
             listener_status=self.get_listener_status(),
         )
@@ -178,14 +211,21 @@ class NtfyService:
     def update_settings(self, payload: NtfySettingsUpdate) -> NtfySettings:
         try:
             server_url = validate_ntfy_server_url(payload.server_url)
-            topic = validate_ntfy_topic(payload.topic, allow_empty=not payload.enabled)
-            incoming_topic = validate_ntfy_topic(payload.incoming_topic, allow_empty=not payload.incoming_enabled)
+            raw_out = payload.topics if payload.topics is not None else ([payload.topic] if payload.topic else [])
+            topics = validate_ntfy_topics(raw_out, allow_empty=not payload.enabled)
+            raw_in = (
+                payload.incoming_topics
+                if payload.incoming_topics is not None
+                else ([payload.incoming_topic] if payload.incoming_topic else [])
+            )
+            incoming_topics = validate_ntfy_topics(raw_in, allow_empty=not payload.incoming_enabled)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
         self._state["enabled"] = bool(payload.enabled)
         self._state["server_url"] = server_url
-        self._state["topic"] = topic
+        self._state["topics"] = topics
+        self._state["topic"] = topics[0] if topics else ""
         self._state["auth_mode"] = payload.auth_mode
         self._state["username"] = (payload.username or "").strip()[:128]
         self._state["priority"] = payload.priority
@@ -194,7 +234,8 @@ class NtfyService:
         self._state["notify_on_container_updates"] = bool(payload.notify_on_container_updates)
         self._state["notify_on_workflow_runs"] = bool(payload.notify_on_workflow_runs)
         self._state["incoming_enabled"] = bool(payload.incoming_enabled)
-        self._state["incoming_topic"] = incoming_topic
+        self._state["incoming_topics"] = incoming_topics
+        self._state["incoming_topic"] = incoming_topics[0] if incoming_topics else ""
 
         if payload.clear_token:
             self._state["token"] = ""
@@ -234,11 +275,14 @@ class NtfyService:
     def has_incoming_secret(self) -> bool:
         return bool(self._state.get("incoming_secret"))
 
-    def get_incoming_stream_config(self) -> tuple[bool, str, str, bool, dict[str, str]]:
+    def get_incoming_stream_config(self) -> tuple[bool, str, list[str], bool, dict[str, str]]:
+        incoming_topics = [str(t) for t in (self._state.get("incoming_topics") or []) if str(t).strip()]
+        if not incoming_topics and self._state.get("incoming_topic"):
+            incoming_topics = [str(self._state["incoming_topic"])]
         return (
             bool(self._state.get("incoming_enabled")),
             str(self._state.get("server_url") or "https://ntfy.sh"),
-            str(self._state.get("incoming_topic") or ""),
+            incoming_topics,
             bool(self._state.get("verify_ssl", True)),
             self.build_auth_headers(),
         )
@@ -270,7 +314,13 @@ class NtfyService:
 
         try:
             server_url = validate_ntfy_server_url(str(self._state.get("server_url") or ""))
-            topic = validate_ntfy_topic(topic_override or str(self._state.get("topic") or ""), allow_empty=False)
+            if topic_override:
+                target_topics = [validate_ntfy_topic(topic_override, allow_empty=False)]
+            else:
+                configured = [str(t) for t in (self._state.get("topics") or []) if str(t).strip()]
+                if not configured and self._state.get("topic"):
+                    configured = [str(self._state["topic"])]
+                target_topics = validate_ntfy_topics(configured, allow_empty=False)
         except ValueError as exc:
             return False, str(exc)
 
@@ -281,8 +331,9 @@ class NtfyService:
         )
 
         if self.settings.mock_mode or self.settings.irondock_env == "test":
-            logger.info("NTFY simulated push [%s/%s] (%s): %s", server_url, topic, clean_priority, clean_title)
-            return True, f"Notification NTFY envoyée (mode démo/test) vers {server_url}/{topic}."
+            joined = ", ".join(target_topics)
+            logger.info("NTFY simulated push [%s/%s] (%s): %s", server_url, joined, clean_priority, clean_title)
+            return True, f"Notification NTFY envoyée (mode démo/test) vers {server_url} ({joined})."
 
         headers = self.build_auth_headers()
         headers["Content-Type"] = "text/plain; charset=utf-8"
@@ -291,40 +342,64 @@ class NtfyService:
         if clean_tags:
             headers["Tags"] = clean_tags
 
-        url = f"{server_url}/{topic}"
+        delivered: list[str] = []
+        errors: list[str] = []
         try:
             async with httpx.AsyncClient(
                 timeout=10.0,
                 verify=bool(self._state.get("verify_ssl", True)),
                 follow_redirects=False,
             ) as client:
-                resp = await client.post(url, content=(message or "").encode("utf-8"), headers=headers)
-            if 200 <= resp.status_code < 300:
-                return True, f"Notification NTFY délivrée sur {server_url}/{topic} (HTTP {resp.status_code})."
-            return False, f"Erreur NTFY HTTP {resp.status_code} sur {server_url}/{topic}."
+                for topic in target_topics:
+                    url = f"{server_url}/{topic}"
+                    try:
+                        resp = await client.post(url, content=(message or "").encode("utf-8"), headers=headers)
+                        if 200 <= resp.status_code < 300:
+                            delivered.append(topic)
+                        else:
+                            errors.append(f"{topic}: HTTP {resp.status_code}")
+                    except Exception as exc:
+                        errors.append(f"{topic}: {exc}")
         except Exception as exc:
-            logger.warning("Failed to push NTFY notification to %s: %s", url, exc)
+            logger.warning("Failed to push NTFY notification to %s: %s", server_url, exc)
             return False, f"Impossible de joindre le serveur NTFY : {exc}"
 
-    async def send_test(self, title: str, message: str, priority: NtfyPriority | None = None) -> NtfyTestResponse:
+        if delivered and not errors:
+            return True, f"Notification NTFY délivrée sur {', '.join(delivered)} ({server_url})."
+        if delivered and errors:
+            return True, f"Délivrée sur {', '.join(delivered)} ; erreurs sur {', '.join(errors)}."
+        return False, f"Échec de l'envoi NTFY ({'; '.join(errors)})."
+
+    async def send_test(
+        self,
+        title: str,
+        message: str,
+        priority: NtfyPriority | None = None,
+        topic: str | None = None,
+    ) -> NtfyTestResponse:
         server_url = str(self._state.get("server_url") or "")
-        topic = str(self._state.get("topic") or "")
-        if not topic:
+        configured = [str(t) for t in (self._state.get("topics") or []) if str(t).strip()]
+        if not configured and self._state.get("topic"):
+            configured = [str(self._state["topic"])]
+        target_topics = [topic.strip()] if (topic and topic.strip()) else configured
+        if not target_topics:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Configurez d'abord un topic NTFY avant d'envoyer une notification de test.",
+                detail="Configurez d'abord au moins un topic NTFY avant d'envoyer une notification de test.",
             )
         ok, detail = await self.send_notification(
             title=title,
             message=message,
             priority=priority,
             tags=["white_check_mark", "irondock"],
+            topic_override=topic.strip() if (topic and topic.strip()) else None,
             force=True,
         )
         return NtfyTestResponse(
             status="ok" if ok else "error",
             message=detail,
-            topic=topic,
+            topic=target_topics[0],
+            topics=target_topics,
             server_url=server_url,
         )
 

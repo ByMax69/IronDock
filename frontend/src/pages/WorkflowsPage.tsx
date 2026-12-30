@@ -227,6 +227,11 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
 
   return (
     <div className="space-y-5">
+      <datalist id="wf-ntfy-topics">
+        {(listener?.topics || []).map((t) => (
+          <option key={t} value={t} />
+        ))}
+      </datalist>
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -284,11 +289,16 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
           </span>
           {listener?.connected ? (
             <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-              Connecté au topic <span className="font-mono">{listener.topic}</span> ({listener.events_received} événement(s))
+              Connecté aux topics{" "}
+              <span className="font-mono">
+                {listener.topics?.length ? listener.topics.join(", ") : listener.topic}
+              </span>{" "}
+              ({listener.events_received} événement(s))
             </span>
           ) : listener?.enabled ? (
             <span className="text-amber-600 dark:text-amber-400">
-              En reconnexion ({listener.topic}) {listener.last_error ? `— ${listener.last_error}` : ""}
+              En reconnexion ({listener.topics?.length ? listener.topics.join(", ") : listener.topic}){" "}
+              {listener.last_error ? `— ${listener.last_error}` : ""}
             </span>
           ) : (
             <span className="text-slate-500 dark:text-slate-400">
@@ -343,6 +353,7 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
               <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">Topic (optionnel)</label>
               <input
                 type="text"
+                list="wf-ntfy-topics"
                 value={simTopic}
                 onChange={(e) => setSimTopic(e.target.value)}
                 placeholder="Topic global par défaut"
@@ -482,9 +493,10 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                     </label>
                     <input
                       type="text"
+                      list="wf-ntfy-topics"
                       value={ntfyTopic}
                       onChange={(e) => setNtfyTopic(e.target.value)}
-                      placeholder="Sinon topic entrant global"
+                      placeholder="Sinon topics entrants globaux"
                       className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono"
                     />
                   </div>

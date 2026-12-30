@@ -256,6 +256,104 @@ def test_ntfy_settings_rbac_secret_protection_and_test_push(client: TestClient) 
     assert test_res.json()["status"] == "ok"
 
 
+def test_ntfy_multi_topics_add_remove_and_workflow_dispatch(client: TestClient) -> None:
+    """Verify multiple outgoing and incoming NTFY topics can be added, tested, removed, and matched by workflows."""
+    admin_h = _login_headers(client, "admin", "admin123!")
+    op_h = _login_headers(client, "operator", "operator123!")
+
+    # Configure multiple outgoing and incoming topics (including duplicates that must deduplicate)
+    saved = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topics": ["irondock-prod", "irondock-ops", "irondock-prod"],
+            "incoming_enabled": True,
+            "incoming_topics": ["cmd-docker", "cmd-vms"],
+            "incoming_secret": "multi-topic-secret",
+        },
+        headers=admin_h,
+    )
+    assert saved.status_code == 200
+    body = saved.json()
+    assert body["topics"] == ["irondock-prod", "irondock-ops"]
+    assert body["topic"] == "irondock-prod"
+    assert body["incoming_topics"] == ["cmd-docker", "cmd-vms"]
+    assert body["incoming_topic"] == "cmd-docker"
+    assert body["listener_status"]["topics"] == ["cmd-docker", "cmd-vms"]
+
+    # Reject invalid topic name inside multi-topic list
+    bad = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topics": ["valid-topic", "../evil"],
+            "incoming_enabled": False,
+            "incoming_topics": [],
+        },
+        headers=admin_h,
+    )
+    assert bad.status_code == 400
+
+    # Test single-topic test push and multi-topic test push
+    test_one = client.post("/api/v1/ntfy/test", json={"topic": "irondock-ops"}, headers=admin_h)
+    assert test_one.status_code == 200
+    assert test_one.json()["topics"] == ["irondock-ops"]
+
+    test_all = client.post("/api/v1/ntfy/test", json={}, headers=admin_h)
+    assert test_all.status_code == 200
+    assert test_all.json()["topics"] == ["irondock-prod", "irondock-ops"]
+
+    # Create workflow listening on any configured global incoming topic
+    wf = client.post(
+        "/api/v1/workflows",
+        json={
+            "name": "Multi-topic SMART refresh",
+            "trigger": {"type": "ntfy", "ntfy_topic": "", "match_text": "scan-smart"},
+            "steps": [{"action_type": "smart_refresh", "target": "", "params": {}}],
+        },
+        headers=op_h,
+    )
+    assert wf.status_code == 200
+
+    # Event on second configured incoming topic ("cmd-vms") matches!
+    client.cookies.clear()
+    hit = client.post(
+        "/api/v1/workflows/ntfy-ingest",
+        json={"topic": "cmd-vms", "title": "Ops", "message": "scan-smart", "tags": []},
+        headers={"X-IronDock-Secret": "multi-topic-secret"},
+    )
+    assert hit.status_code == 200
+    assert hit.json()["matched_workflows"] >= 1
+
+    # Remove one outgoing topic and one incoming topic
+    reduced = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topics": ["irondock-ops"],
+            "incoming_enabled": True,
+            "incoming_topics": ["cmd-docker"],
+        },
+        headers=admin_h,
+    )
+    assert reduced.status_code == 200
+    assert reduced.json()["topics"] == ["irondock-ops"]
+    assert reduced.json()["incoming_topics"] == ["cmd-docker"]
+    assert reduced.json()["listener_status"]["topics"] == ["cmd-docker"]
+
+    # Event on removed topic ("cmd-vms") is now ignored
+    miss = client.post(
+        "/api/v1/workflows/ntfy-ingest",
+        json={"topic": "cmd-vms", "title": "Ops", "message": "scan-smart", "tags": []},
+        headers={"X-IronDock-Secret": "multi-topic-secret"},
+    )
+    assert miss.status_code == 200
+    assert miss.json()["matched_workflows"] == 0
+
+
 def test_ntfy_utf8_title_header_encoded_as_ascii_rfc2047() -> None:
     """Verify non-ASCII NTFY titles (e.g. em-dash '—', French accents) encode to RFC 2047 ASCII for httpx."""
     from email.header import decode_header

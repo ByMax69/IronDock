@@ -792,6 +792,7 @@ class NtfyListenerStatus(BaseModel):
     enabled: bool = False
     connected: bool = False
     topic: str = ""
+    topics: list[str] = Field(default_factory=list)
     last_event_at: str | None = None
     last_error: str | None = None
     events_received: int = 0
@@ -801,6 +802,7 @@ class NtfySettings(BaseModel):
     enabled: bool = False
     server_url: str = Field(default="https://ntfy.sh", max_length=256)
     topic: str = Field(default="", max_length=64)
+    topics: list[str] = Field(default_factory=list, max_length=20)
     auth_mode: NtfyAuthMode = "none"
     username: str = Field(default="", max_length=128)
     token_set: bool = False
@@ -812,6 +814,7 @@ class NtfySettings(BaseModel):
     notify_on_workflow_runs: bool = False
     incoming_enabled: bool = False
     incoming_topic: str = Field(default="", max_length=64)
+    incoming_topics: list[str] = Field(default_factory=list, max_length=20)
     incoming_secret_set: bool = False
     listener_status: NtfyListenerStatus = Field(default_factory=NtfyListenerStatus)
 
@@ -820,6 +823,7 @@ class NtfySettingsUpdate(BaseModel):
     enabled: bool = False
     server_url: str = Field(default="https://ntfy.sh", max_length=256)
     topic: str = Field(default="", max_length=64)
+    topics: list[str] | None = Field(default=None, max_length=20)
     auth_mode: NtfyAuthMode = "none"
     username: str = Field(default="", max_length=128)
     token: str | None = Field(default=None, max_length=512)
@@ -833,6 +837,7 @@ class NtfySettingsUpdate(BaseModel):
     notify_on_workflow_runs: bool = False
     incoming_enabled: bool = False
     incoming_topic: str = Field(default="", max_length=64)
+    incoming_topics: list[str] | None = Field(default=None, max_length=20)
     incoming_secret: str | None = Field(default=None, max_length=256)
     clear_incoming_secret: bool = False
 
@@ -844,12 +849,14 @@ class NtfyTestRequest(BaseModel):
         max_length=512,
     )
     priority: NtfyPriority | None = None
+    topic: str | None = Field(default=None, max_length=64)
 
 
 class NtfyTestResponse(BaseModel):
     status: Literal["ok", "error"]
     message: str
     topic: str = ""
+    topics: list[str] = Field(default_factory=list)
     server_url: str = ""
 
 
