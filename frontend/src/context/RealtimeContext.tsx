@@ -95,10 +95,10 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             if (data.type === "telemetry") {
               setHost(data.host);
               setNetwork(data.network);
-              if (data.smart) setSmart(data.smart);
-              if (data.mounts) setMounts(data.mounts);
-              if (data.vms) setVms(data.vms);
-              if (data.containers) setContainers(data.containers);
+              setSmart(data.smart ?? null);
+              setMounts(data.mounts ?? null);
+              setVms(data.vms ?? null);
+              setContainers(data.containers ?? null);
               setAlerts(data.alerts || []);
               setLastUpdated(new Date().toISOString());
             }

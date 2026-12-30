@@ -129,6 +129,8 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
   const { canOperate } = useAuth();
   const { effectiveConfig } = useUiConfig();
   const mods = effectiveConfig.modules;
+  const storageModuleEnabled = mods.smart || mods.storage_mounts || mods.tmpfs;
+  const hasInstancesModule = mods.docker || mods.vms;
 
   const [perfTab, setPerfTab] = useState<"resources" | "network">("resources");
   const [instanceFilter, setInstanceFilter] = useState<InstanceFilter>("ALL");
@@ -157,6 +159,23 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
     if (!host) return;
     setCpuSpark((prev) => [...prev.slice(-15), host.cpu_percent]);
   }, [host?.collected_at]);
+
+  useEffect(() => {
+    if (!mods.network && perfTab === "network") {
+      setPerfTab("resources");
+    }
+  }, [mods.network, perfTab]);
+
+  useEffect(() => {
+    if ((instanceFilter === "DOCKER" && !mods.docker) || (instanceFilter === "VM" && !mods.vms)) {
+      setInstanceFilter("ALL");
+    }
+  }, [mods.docker, mods.vms, instanceFilter]);
+
+  const effectiveInstanceFilter: InstanceFilter =
+    (instanceFilter === "DOCKER" && !mods.docker) || (instanceFilter === "VM" && !mods.vms)
+      ? "ALL"
+      : instanceFilter;
 
   const unifiedInstances = useMemo(() => {
     type Row =
@@ -229,10 +248,10 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
     const q = instanceQuery.trim().toLowerCase();
     return rows
       .filter((r) => {
-        if (instanceFilter === "DOCKER" && r.kind !== "DOCKER") return false;
-        if (instanceFilter === "VM" && r.kind !== "VM") return false;
-        if (instanceFilter === "UP" && r.status !== "UP") return false;
-        if (instanceFilter === "DOWN" && r.status === "UP") return false;
+        if (effectiveInstanceFilter === "DOCKER" && r.kind !== "DOCKER") return false;
+        if (effectiveInstanceFilter === "VM" && r.kind !== "VM") return false;
+        if (effectiveInstanceFilter === "UP" && r.status !== "UP") return false;
+        if (effectiveInstanceFilter === "DOWN" && r.status === "UP") return false;
         if (q && !`${r.name} ${r.shortId} ${r.endpoint} ${r.kind} ${r.status}`.toLowerCase().includes(q)) {
           return false;
         }
@@ -242,7 +261,7 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
         if (a.status !== b.status) return a.status === "UP" ? -1 : 1;
         return a.name.localeCompare(b.name);
       });
-  }, [mods.docker, mods.vms, containers, vms, instanceFilter, instanceQuery]);
+  }, [mods.docker, mods.vms, containers, vms, effectiveInstanceFilter, instanceQuery]);
 
   // Safe loading state AFTER all hooks!
   if (!host) {
@@ -309,7 +328,7 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
     }
   };
 
-  const activeMounts = mounts ? mounts.items.filter((m) => !m.ignored) : [];
+  const activeMounts = mods.storage_mounts && mounts ? mounts.items.filter((m) => !m.ignored) : [];
   const rootFs = activeMounts.find((m) => m.mountpoint === "/") || host.filesystems[0];
   const rootStoragePct =
     rootFs && "percent" in rootFs && rootFs.percent !== null && rootFs.percent !== undefined ? rootFs.percent : 0;
@@ -321,6 +340,46 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
       : 100;
   const vmsRunningRatio = host.counters.vms_total > 0 ? host.counters.vms_up / host.counters.vms_total : 0;
   const totalNetBps = (network?.total_rx_bytes_per_sec ?? 0) + (network?.total_tx_bytes_per_sec ?? 0);
+
+  const kpiCardCount = 2 + (mods.docker ? 1 : 0) + (mods.vms ? 1 : 0) + (mods.network ? 1 : 0);
+  const kpiGridCols =
+    kpiCardCount === 5
+      ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-5"
+      : kpiCardCount === 4
+      ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
+      : kpiCardCount === 3
+      ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
+      : "grid-cols-1 sm:grid-cols-2";
+
+  const availableInstanceFilters: InstanceFilter[] =
+    mods.docker && mods.vms ? ["ALL", "DOCKER", "VM", "UP", "DOWN"] : ["ALL", "UP", "DOWN"];
+
+  const instancesTitle =
+    mods.docker && mods.vms
+      ? "Live Instances (Containers & VMs)"
+      : mods.docker
+      ? "Live Instances (Containers)"
+      : "Live Instances (VMs)";
+
+  const storageLinkLabel =
+    mods.smart && (mods.storage_mounts || mods.tmpfs)
+      ? "Disques & SMART →"
+      : mods.smart
+      ? "SMART →"
+      : mods.storage_mounts
+      ? "Stockage →"
+      : "Disques RAM →";
+
+  const storageButtonLabel = (() => {
+    const parts: string[] = [];
+    if (mods.storage_mounts) parts.push("Volumes");
+    if (mods.smart) parts.push("SMART");
+    if (mods.tmpfs) parts.push("tmpfs");
+    if (parts.length === 3) return "Stockage, Volumes & tmpfs";
+    return `Stockage (${parts.join(" & ")})`;
+  })();
+
+  const hasQuickActions = canOperate || storageModuleEnabled;
 
   // Build mockup-style multi-row Resource Distribution entries (Host + top mounted volumes / SMART disks)
   const secondaryMountRows = activeMounts
@@ -396,95 +455,99 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
       )}
 
       {/* ====================================================================
-          ROW 1 : 5-KPI HIGH-DENSITY STRIP (Faithful to mockup)
+          ROW 1 : MODULAR HIGH-DENSITY KPI STRIP
          ==================================================================== */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+      <div className={`grid ${kpiGridCols} gap-3.5`}>
         {/* 1. Active Containers */}
-        <button
-          type="button"
-          onClick={() => mods.docker && onNavigate("containers")}
-          className="text-left rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm hover:border-emerald-500/60 transition flex flex-col justify-between gap-3"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-300">Active Containers</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/25 text-emerald-400">
-              <Box className="h-4 w-4" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-2xl font-bold text-slate-900 dark:text-white">
-              {host.counters.containers_up}
-            </span>
-            <span className="text-xs text-slate-400">/ {host.counters.containers_total} Running</span>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-emerald-500 dark:text-emerald-400">
-              ● {containersHealthyPct}% healthy
-            </span>
-            <KpiSparkline
-              gradId="kpiContainersGrad"
-              values={[
-                Math.max(15, containersHealthyPct - 14),
-                Math.max(18, containersHealthyPct - 8),
-                Math.max(20, containersHealthyPct - 11),
-                Math.max(25, containersHealthyPct - 4),
-                containersHealthyPct,
-              ]}
-              color="#10b981"
-            />
-          </div>
-        </button>
+        {mods.docker && (
+          <button
+            type="button"
+            onClick={() => onNavigate("containers")}
+            className="text-left rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm hover:border-emerald-500/60 transition flex flex-col justify-between gap-3"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-300">Active Containers</span>
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/25 text-emerald-400">
+                <Box className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-2xl font-bold text-slate-900 dark:text-white">
+                {host.counters.containers_up}
+              </span>
+              <span className="text-xs text-slate-400">/ {host.counters.containers_total} Running</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-emerald-500 dark:text-emerald-400">
+                ● {containersHealthyPct}% healthy
+              </span>
+              <KpiSparkline
+                gradId="kpiContainersGrad"
+                values={[
+                  Math.max(15, containersHealthyPct - 14),
+                  Math.max(18, containersHealthyPct - 8),
+                  Math.max(20, containersHealthyPct - 11),
+                  Math.max(25, containersHealthyPct - 4),
+                  containersHealthyPct,
+                ]}
+                color="#10b981"
+              />
+            </div>
+          </button>
+        )}
 
         {/* 2. Virtual Machines */}
-        <button
-          type="button"
-          onClick={() => mods.vms && onNavigate("vms")}
-          className="text-left rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm hover:border-violet-500/60 transition flex flex-col justify-between gap-3"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-300">Virtual Machines</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-500/15 border border-violet-500/25 text-violet-400">
-              <Monitor className="h-4 w-4" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-2xl font-bold text-slate-900 dark:text-white">{host.counters.vms_up}</span>
-            <span className="text-xs text-slate-400">Running</span>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-rose-500 dark:text-rose-400">
-              ● {host.counters.vms_down} Stopped
-            </span>
-            <svg viewBox="0 0 48 26" className="h-6 w-12 shrink-0">
-              <path
-                d="M 5 23 A 19 19 0 0 1 43 23"
-                fill="none"
-                stroke="currentColor"
-                className="text-slate-200 dark:text-slate-800"
-                strokeWidth="4.5"
-                strokeLinecap="round"
-              />
-              <path
-                d="M 5 23 A 19 19 0 0 1 43 23"
-                fill="none"
-                stroke="#a855f7"
-                strokeWidth="4.5"
-                strokeLinecap="round"
-                strokeDasharray="60"
-                strokeDashoffset={60 * (1 - vmsRunningRatio)}
-              />
-              <line
-                x1="24"
-                y1="23"
-                x2={24 + 13 * Math.cos(Math.PI * (1 - vmsRunningRatio))}
-                y2={23 - 13 * Math.sin(Math.PI * (1 - vmsRunningRatio))}
-                stroke="#e2e8f0"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </button>
+        {mods.vms && (
+          <button
+            type="button"
+            onClick={() => onNavigate("vms")}
+            className="text-left rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm hover:border-violet-500/60 transition flex flex-col justify-between gap-3"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-300">Virtual Machines</span>
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-500/15 border border-violet-500/25 text-violet-400">
+                <Monitor className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-2xl font-bold text-slate-900 dark:text-white">{host.counters.vms_up}</span>
+              <span className="text-xs text-slate-400">Running</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-rose-500 dark:text-rose-400">
+                ● {host.counters.vms_down} Stopped
+              </span>
+              <svg viewBox="0 0 48 26" className="h-6 w-12 shrink-0">
+                <path
+                  d="M 5 23 A 19 19 0 0 1 43 23"
+                  fill="none"
+                  stroke="currentColor"
+                  className="text-slate-200 dark:text-slate-800"
+                  strokeWidth="4.5"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M 5 23 A 19 19 0 0 1 43 23"
+                  fill="none"
+                  stroke="#a855f7"
+                  strokeWidth="4.5"
+                  strokeLinecap="round"
+                  strokeDasharray="60"
+                  strokeDashoffset={60 * (1 - vmsRunningRatio)}
+                />
+                <line
+                  x1="24"
+                  y1="23"
+                  x2={24 + 13 * Math.cos(Math.PI * (1 - vmsRunningRatio))}
+                  y2={23 - 13 * Math.sin(Math.PI * (1 - vmsRunningRatio))}
+                  stroke="#e2e8f0"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </div>
+          </button>
+        )}
 
         {/* 3. CPU Utilization */}
         <div className="rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-3">
@@ -537,33 +600,35 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
         </div>
 
         {/* 5. Network Traffic */}
-        <div className="rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-300">Network Traffic</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-teal-500/15 border border-teal-500/25 text-teal-400">
-              <Network className="h-4 w-4" />
-            </span>
-          </div>
-          <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white truncate">
-            {formatBitrate(totalNetBps)}
-          </div>
-          <div className="grid grid-cols-2 gap-1 text-[10px]">
-            <div>
-              <div className="text-slate-400">Ingress</div>
-              <div className="inline-flex items-center gap-0.5 font-mono font-semibold text-emerald-500 dark:text-emerald-400">
-                <ArrowUpRight className="h-3 w-3 shrink-0" />
-                {formatBitrate(network?.total_rx_bytes_per_sec ?? 0)}
+        {mods.network && (
+          <div className="rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-300">Network Traffic</span>
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-teal-500/15 border border-teal-500/25 text-teal-400">
+                <Network className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white truncate">
+              {formatBitrate(totalNetBps)}
+            </div>
+            <div className="grid grid-cols-2 gap-1 text-[10px]">
+              <div>
+                <div className="text-slate-400">Ingress</div>
+                <div className="inline-flex items-center gap-0.5 font-mono font-semibold text-emerald-500 dark:text-emerald-400">
+                  <ArrowUpRight className="h-3 w-3 shrink-0" />
+                  {formatBitrate(network?.total_rx_bytes_per_sec ?? 0)}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-400">Egress</div>
+                <div className="inline-flex items-center gap-0.5 font-mono font-semibold text-rose-500 dark:text-rose-400">
+                  <ArrowDownRight className="h-3 w-3 shrink-0" />
+                  {formatBitrate(network?.total_tx_bytes_per_sec ?? 0)}
+                </div>
               </div>
             </div>
-            <div>
-              <div className="text-slate-400">Egress</div>
-              <div className="inline-flex items-center gap-0.5 font-mono font-semibold text-rose-500 dark:text-rose-400">
-                <ArrowDownRight className="h-3 w-3 shrink-0" />
-                {formatBitrate(network?.total_tx_bytes_per_sec ?? 0)}
-              </div>
-            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* ====================================================================
@@ -614,24 +679,28 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               Node Status &amp; Resource Distribution
             </h3>
-            <button
-              type="button"
-              onClick={() => onNavigate("storage")}
-              className="text-[11px] font-medium text-pf-blue dark:text-sky-400 hover:underline"
-            >
-              Disques &amp; SMART →
-            </button>
+            {storageModuleEnabled && (
+              <button
+                type="button"
+                onClick={() => onNavigate("storage")}
+                className="text-[11px] font-medium text-pf-blue dark:text-sky-400 hover:underline"
+              >
+                {storageLinkLabel}
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto flex-1">
             <table className="w-full text-xs">
               <thead className="text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-200/70 dark:border-slate-800">
                 <tr>
-                  <th className="py-2 text-left font-semibold">Host / Storage</th>
+                  <th className="py-2 text-left font-semibold">
+                    {mods.storage_mounts || mods.smart ? "Host / Storage" : "Host"}
+                  </th>
                   <th className="py-2 text-center font-semibold">CPU</th>
                   <th className="py-2 text-center font-semibold">RAM</th>
                   <th className="py-2 text-center font-semibold">Storage</th>
-                  <th className="py-2 text-center font-semibold">Swap / Temp</th>
+                  <th className="py-2 text-center font-semibold">{mods.smart ? "Swap / Temp" : "Swap"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -760,11 +829,12 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
           ROW 3 : LIVE INSTANCES TABLE (DOCKER & VMS) + RECENT ACTIVITY & ALERTS
          ==================================================================== */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        {/* Left 9 cols: Unified Live Instances (Containers & VMs) */}
+        {/* Left 9 cols: Unified Live Instances (hidden when both Docker & VMs are disabled) */}
+        {hasInstancesModule && (
         <div className="xl:col-span-9 rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Live Instances (Containers &amp; VMs)
+              {instancesTitle}
               <span className="ml-2 font-mono text-xs font-normal text-slate-400">
                 ({unifiedInstances.length})
               </span>
@@ -772,13 +842,13 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <div className="inline-flex rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-100/70 dark:bg-slate-900/70 p-0.5 text-[11px]">
-                {(["ALL", "DOCKER", "VM", "UP", "DOWN"] as InstanceFilter[]).map((f) => (
+                {availableInstanceFilters.map((f) => (
                   <button
                     key={f}
                     type="button"
                     onClick={() => setInstanceFilter(f)}
                     className={`rounded-md px-2 py-0.5 font-semibold transition ${
-                      instanceFilter === f
+                      effectiveInstanceFilter === f
                         ? "bg-pf-blue text-white"
                         : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                     }`}
@@ -971,10 +1041,15 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
             </table>
           </div>
         </div>
+        )}
 
-        {/* Right 3 cols: Recent Activity & Alerts + Quick Stacked Action Buttons */}
-        <div className="xl:col-span-3 rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm flex flex-col justify-between gap-4">
-          <div className="space-y-3">
+        {/* Right 3 cols (or full 12 cols when Live Instances is hidden): Recent Activity & Alerts */}
+        <div
+          className={`${
+            hasInstancesModule ? "xl:col-span-3 flex flex-col justify-between gap-4" : "xl:col-span-12 flex flex-col md:flex-row md:items-start md:justify-between gap-4"
+          } rounded-xl border border-pf-border dark:border-slate-700/70 bg-pf-card dark:bg-pf-card-dark p-4 shadow-sm`}
+        >
+          <div className={`space-y-3 ${hasInstancesModule ? "" : "flex-1"}`}>
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Recent Activity &amp; Alerts
@@ -996,39 +1071,49 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
             </div>
           </div>
 
-          {/* Bottom stacked sleek action buttons (matching mockup) */}
-          <div className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-3 text-xs">
-            {mods.smart && canOperate && (
-              <button
-                type="button"
-                disabled={refreshingSmart}
-                onClick={handleRefreshSmart}
-                className="w-full flex items-center gap-2.5 rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition disabled:opacity-50"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 text-sky-400 ${refreshingSmart ? "animate-spin" : ""}`} />
-                Rafraîchir disques SMART
-              </button>
-            )}
-            {canOperate && (
-              <button
-                type="button"
-                disabled={flushingRam}
-                onClick={handleFlushRamToDisk}
-                className="w-full flex items-center gap-2.5 rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition disabled:opacity-50"
-              >
-                <Save className="h-3.5 w-3.5 text-emerald-400" />
-                {flushingRam ? "Sauvegarde..." : "Flusher RAM → Disque"}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onNavigate("storage")}
-              className="w-full flex items-center gap-2.5 rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition"
+          {/* Bottom stacked sleek action buttons */}
+          {hasQuickActions && (
+            <div
+              className={`space-y-2 text-xs ${
+                hasInstancesModule
+                  ? "border-t border-slate-200 dark:border-slate-800 pt-3"
+                  : "border-t md:border-t-0 md:border-l border-slate-200 dark:border-slate-800 pt-3 md:pt-0 md:pl-4 md:w-64 shrink-0"
+              }`}
             >
-              <HardDrive className="h-3.5 w-3.5 text-violet-400" />
-              Stockage, Volumes &amp; tmpfs
-            </button>
-          </div>
+              {mods.smart && canOperate && (
+                <button
+                  type="button"
+                  disabled={refreshingSmart}
+                  onClick={handleRefreshSmart}
+                  className="w-full flex items-center gap-2.5 rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 text-sky-400 ${refreshingSmart ? "animate-spin" : ""}`} />
+                  Rafraîchir disques SMART
+                </button>
+              )}
+              {canOperate && (
+                <button
+                  type="button"
+                  disabled={flushingRam}
+                  onClick={handleFlushRamToDisk}
+                  className="w-full flex items-center gap-2.5 rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5 text-emerald-400" />
+                  {flushingRam ? "Sauvegarde..." : "Flusher RAM → Disque"}
+                </button>
+              )}
+              {storageModuleEnabled && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate("storage")}
+                  className="w-full flex items-center gap-2.5 rounded-lg border border-pf-border dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:border-pf-blue transition"
+                >
+                  <HardDrive className="h-3.5 w-3.5 text-violet-400" />
+                  {storageButtonLabel}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>
