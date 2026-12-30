@@ -11,6 +11,7 @@ import {
   MemoryStick,
   Monitor,
   Network,
+  PackageCheck,
   Palette,
   Plus,
   RefreshCw,
@@ -23,6 +24,7 @@ import {
   Upload,
   Volume2,
   VolumeX,
+  Workflow,
 } from "lucide-react";
 import { api } from "../api/client";
 import { ThemeEmblem } from "./ThemeBackdropAndEmblem";
@@ -92,6 +94,18 @@ const MODULE_META: {
     label: "Disques RAM (tmpfs)",
     description: "Création et démontage encadrés de volumes tmpfs en mémoire vive.",
     icon: <MemoryStick className="h-4 w-4 text-fuchsia-600 dark:text-fuchsia-400" />,
+  },
+  {
+    key: "container_updates",
+    label: "Mises à jour d'images Docker",
+    description: "Compare les digests locaux aux registres OCI/Docker pour détecter les images plus récentes.",
+    icon: <PackageCheck className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />,
+  },
+  {
+    key: "workflows",
+    label: "Workflows & Déclencheurs NTFY",
+    description: "Traitements automatisés (Docker, VMs, SMART, mises à jour) déclenchés par alertes NTFY ou manuellement.",
+    icon: <Workflow className="h-4 w-4 text-violet-600 dark:text-violet-400" />,
   },
 ];
 
@@ -748,6 +762,8 @@ export const AppearanceSettingsPanel: React.FC = () => {
               const isOff =
                 (navId === "vms" && !draft.modules.vms) ||
                 (navId === "containers" && !draft.modules.docker) ||
+                (navId === "updates" && !draft.modules.container_updates) ||
+                (navId === "workflows" && !draft.modules.workflows) ||
                 (navId === "storage" && !draft.modules.smart && !draft.modules.storage_mounts && !draft.modules.tmpfs);
               return (
                 <div

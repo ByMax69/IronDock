@@ -272,10 +272,25 @@ Format : `application/json` (UTF-8)
 | Méthode | Endpoint | Rôle | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/containers` | `viewer+` | Liste des conteneurs avec `traefik_urls` extraits et validés depuis les labels Traefik (filtres `?q=&status=UP\|DOWN`). |
+| `GET` | `/containers/updates` | `viewer+` | Retourne le dernier état mis en cache des mises à jour d'images Docker (`up_to_date`, `update_available`, `local_only`, `error`, digests local/distant). |
+| `POST` | `/containers/updates/check` | `operator+` | Interroge les registres OCI/Docker v2 (global ou `?container_id`) pour détecter des images plus récentes et notifie optionnellement via NTFY. |
 | `GET` | `/containers/{container_id}` | `viewer+` | Détail d'un conteneur. |
 | `POST` | `/containers/{container_id}/action` | `operator+` | Corps `{"action": "start" \| "stop" \| "restart"}`. |
 | `GET` | `/containers/{container_id}/logs` | `viewer+` | Logs récents (`?tail=200`). |
 | `GET` | `/containers/{container_id}/logs/stream` | `viewer+` | Flux SSE (`text/event-stream`) des logs en direct. |
+
+### 3.4b. Notifications NTFY & Module Workflows
+| Méthode | Endpoint | Rôle | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/ntfy/settings` | `admin` | Lit la configuration NTFY sortante/entrante (secrets write-only via `*_set`, statut live de l'écouteur). |
+| `PUT` | `/ntfy/settings` | `admin` | Valide (anti-SSRF), persiste (`/data/ntfy_settings.json` `0600`) et redémarre l'écouteur NTFY entrant. |
+| `POST` | `/ntfy/test` | `admin` | Envoie une notification push NTFY de test sur le topic configuré. |
+| `GET` | `/workflows` | `viewer+` | Liste les workflows configurés, les 40 dernières exécutions et le statut de l'écouteur NTFY. |
+| `POST` | `/workflows` | `operator+` | Crée un workflow (`manual` / `ntfy` / `alert` + 1 à 10 étapes structurées validées). |
+| `PUT` / `PATCH` | `/workflows/{id}` | `operator+` | Met à jour ou active/met en pause un workflow. |
+| `DELETE` | `/workflows/{id}` | `operator+` | Supprime un workflow. |
+| `POST` | `/workflows/{id}/run` | `operator+` | Exécute immédiatement un workflow et journalise les résultats étape par étape. |
+| `POST` | `/workflows/ntfy-ingest` | `operator+` ou `X-IronDock-Secret` | Reçoit une alerte NTFY (webhook signé ou test UI) et exécute tous les workflows `ntfy` correspondants. |
 
 ### 3.5. Recherche Unifiée
 | Méthode | Endpoint | Rôle | Description |

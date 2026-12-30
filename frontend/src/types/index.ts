@@ -553,7 +553,7 @@ export interface TelemetryPayload {
 export type LayoutPreset = "classic" | "control_plane";
 export type ShapeStyle = "rectangle" | "rounded" | "pill" | "sharp" | "glass";
 export type DashboardSectionId = "resources" | "network" | "mounts" | "smart";
-export type NavSectionId = "dashboard" | "vms" | "containers" | "storage";
+export type NavSectionId = "dashboard" | "vms" | "containers" | "updates" | "workflows" | "storage";
 
 export interface ModulesConfig {
   vms: boolean;
@@ -562,6 +562,8 @@ export interface ModulesConfig {
   storage_mounts: boolean;
   smart: boolean;
   tmpfs: boolean;
+  workflows: boolean;
+  container_updates: boolean;
 }
 
 export type ThemeStylePreset =
@@ -679,4 +681,184 @@ export interface ThemeImportRequest {
   source?: "auto" | "git" | "local";
   activate?: boolean;
   theme_definition?: CustomThemeDefinition;
+}
+
+// --- NTFY Notifications ---
+export type NtfyPriority = "min" | "low" | "default" | "high" | "urgent";
+export type NtfyAuthMode = "none" | "token" | "basic";
+
+export interface NtfyListenerStatus {
+  enabled: boolean;
+  connected: boolean;
+  topic: string;
+  last_event_at?: string | null;
+  last_error?: string | null;
+  events_received: number;
+}
+
+export interface NtfySettings {
+  enabled: boolean;
+  server_url: string;
+  topic: string;
+  auth_mode: NtfyAuthMode;
+  username: string;
+  token_set: boolean;
+  password_set: boolean;
+  priority: NtfyPriority;
+  verify_ssl: boolean;
+  notify_on_alerts: boolean;
+  notify_on_container_updates: boolean;
+  notify_on_workflow_runs: boolean;
+  incoming_enabled: boolean;
+  incoming_topic: string;
+  incoming_secret_set: boolean;
+  listener_status: NtfyListenerStatus;
+}
+
+export interface NtfySettingsUpdate {
+  enabled: boolean;
+  server_url: string;
+  topic: string;
+  auth_mode: NtfyAuthMode;
+  username: string;
+  token?: string | null;
+  clear_token?: boolean;
+  password?: string | null;
+  clear_password?: boolean;
+  priority: NtfyPriority;
+  verify_ssl: boolean;
+  notify_on_alerts: boolean;
+  notify_on_container_updates: boolean;
+  notify_on_workflow_runs: boolean;
+  incoming_enabled: boolean;
+  incoming_topic: string;
+  incoming_secret?: string | null;
+  clear_incoming_secret?: boolean;
+}
+
+export interface NtfyTestResponse {
+  status: "ok" | "error";
+  message: string;
+  topic: string;
+  server_url: string;
+}
+
+// --- Workflows ---
+export type WorkflowTriggerType = "manual" | "ntfy" | "alert";
+export type WorkflowActionType =
+  | "container_action"
+  | "vm_action"
+  | "vm_snapshot"
+  | "smart_refresh"
+  | "telemetry_flush"
+  | "check_container_updates"
+  | "ntfy_notify";
+
+export interface WorkflowTrigger {
+  type: WorkflowTriggerType;
+  ntfy_topic: string;
+  match_text: string;
+  match_tag: string;
+  alert_source: "any" | "smart" | "host" | "libvirt" | "docker";
+  alert_severity: "any" | "warning" | "critical";
+}
+
+export interface WorkflowStep {
+  action_type: WorkflowActionType;
+  target: string;
+  params: Record<string, string | number | boolean>;
+}
+
+export interface WorkflowDefinition {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  trigger: WorkflowTrigger;
+  steps: WorkflowStep[];
+  created_at: string;
+  last_run_at?: string | null;
+  last_status: "never" | "success" | "error";
+  last_summary?: string | null;
+  run_count: number;
+}
+
+export interface WorkflowCreate {
+  name: string;
+  description: string;
+  enabled: boolean;
+  trigger: WorkflowTrigger;
+  steps: WorkflowStep[];
+}
+
+export interface WorkflowStepResult {
+  step_index: number;
+  action_type: WorkflowActionType;
+  target: string;
+  status: "success" | "error";
+  message: string;
+}
+
+export interface WorkflowRunRecord {
+  id: string;
+  workflow_id: string;
+  workflow_name: string;
+  triggered_by: string;
+  trigger_detail: string;
+  started_at: string;
+  finished_at: string;
+  status: "success" | "error";
+  summary: string;
+  step_results: WorkflowStepResult[];
+}
+
+export interface WorkflowListResponse {
+  workflows: WorkflowDefinition[];
+  recent_runs: WorkflowRunRecord[];
+  ntfy_listener: NtfyListenerStatus;
+}
+
+export interface NtfyIncomingEvent {
+  topic: string;
+  title: string;
+  message: string;
+  tags: string[];
+  priority?: number | string | null;
+}
+
+export interface NtfyIngestResponse {
+  status: "ok" | "ignored";
+  matched_workflows: number;
+  runs: WorkflowRunRecord[];
+  message: string;
+}
+
+// --- Container Image Updates ---
+export type ContainerUpdateStatus = "up_to_date" | "update_available" | "local_only" | "error";
+
+export interface ContainerUpdateItem {
+  container_id: string;
+  short_id: string;
+  container_name: string;
+  container_status: UnifiedStatus;
+  image: string;
+  registry: string;
+  repository: string;
+  tag: string;
+  local_digest?: string | null;
+  remote_digest?: string | null;
+  status: ContainerUpdateStatus;
+  message: string;
+  checked_at: string;
+}
+
+export interface ContainerUpdatesResponse {
+  checked_at?: string | null;
+  checking: boolean;
+  total: number;
+  updates_available: number;
+  up_to_date: number;
+  local_only: number;
+  errors: number;
+  items: ContainerUpdateItem[];
 }

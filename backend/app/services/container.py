@@ -8,11 +8,13 @@ from fastapi import Request
 
 from app.core.config import Settings
 from app.services.console_proxy import ConsoleProxyService
+from app.services.container_updates_service import ContainerUpdatesService
 from app.services.docker_service import DockerService
 from app.services.fstab_service import FstabMountService
 from app.services.host_service import HostMetricsService
 from app.services.libvirt_service import LibvirtService
 from app.services.mock_provider import MockInfrastructureState
+from app.services.ntfy_service import NtfyService
 from app.services.sfr_box_service import SfrBoxService
 from app.services.smart_scheduler import SmartSchedulerService
 from app.services.smart_service import SmartService
@@ -21,6 +23,7 @@ from app.services.theme_store_service import ThemeStoreService
 from app.services.tmpfs_service import TmpfsService
 from app.services.ui_settings_service import UiSettingsService
 from app.services.upnp_service import UpnpBoxService
+from app.services.workflow_service import WorkflowService
 
 
 @dataclass
@@ -38,6 +41,9 @@ class ServiceContainer:
     tmpfs_service: TmpfsService
     libvirt_service: LibvirtService
     docker_service: DockerService
+    ntfy_service: NtfyService
+    container_updates_service: ContainerUpdatesService
+    workflow_service: WorkflowService
     console_proxy: ConsoleProxyService
     telemetry_hub: TelemetryHub
 
@@ -55,6 +61,17 @@ def build_services(settings: Settings) -> ServiceContainer:
     tmpfs_service = TmpfsService(settings)
     libvirt_service = LibvirtService(settings, mock_state)
     docker_service = DockerService(settings, mock_state)
+    ntfy_service = NtfyService(settings)
+    container_updates_service = ContainerUpdatesService(settings, docker_service, ntfy_service)
+    workflow_service = WorkflowService(
+        settings=settings,
+        ntfy_service=ntfy_service,
+        docker_service=docker_service,
+        libvirt_service=libvirt_service,
+        smart_service=smart_service,
+        host_service=host_service,
+        container_updates_service=container_updates_service,
+    )
     console_proxy = ConsoleProxyService(settings, libvirt_service)
     telemetry_hub = TelemetryHub(
         settings=settings,
@@ -64,6 +81,8 @@ def build_services(settings: Settings) -> ServiceContainer:
         libvirt_service=libvirt_service,
         docker_service=docker_service,
         ui_settings_service=ui_settings_service,
+        ntfy_service=ntfy_service,
+        workflow_service=workflow_service,
     )
     return ServiceContainer(
         settings=settings,
@@ -79,6 +98,9 @@ def build_services(settings: Settings) -> ServiceContainer:
         tmpfs_service=tmpfs_service,
         libvirt_service=libvirt_service,
         docker_service=docker_service,
+        ntfy_service=ntfy_service,
+        container_updates_service=container_updates_service,
+        workflow_service=workflow_service,
         console_proxy=console_proxy,
         telemetry_hub=telemetry_hub,
     )

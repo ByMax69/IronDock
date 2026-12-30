@@ -1,0 +1,676 @@
+"""Workflow automation engine with NTFY incoming alert listener and whitelisted structured actions."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+from fastapi import HTTPException, status
+
+from app.core.audit import record_audit_event
+from app.core.config import Settings
+from app.models.schemas import (
+    HostAlert,
+    NtfyIncomingEvent,
+    NtfyIngestResponse,
+    NtfyListenerStatus,
+    WorkflowCreate,
+    WorkflowDefinition,
+    WorkflowListResponse,
+    WorkflowRunRecord,
+    WorkflowStep,
+    WorkflowStepResult,
+    WorkflowUpdate,
+)
+from app.services.container_updates_service import ContainerUpdatesService
+from app.services.docker_service import DockerService
+from app.services.host_service import HostMetricsService
+from app.services.libvirt_service import LibvirtService
+from app.services.ntfy_service import NtfyService, validate_ntfy_topic
+from app.services.smart_service import SmartService
+
+logger = logging.getLogger("irondock.workflows")
+
+MAX_WORKFLOWS = 50
+MAX_RUN_HISTORY = 100
+ALERT_TRIGGER_COOLDOWN_SECONDS = 900.0
+SAFE_SNAP_PREFIX_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$")
+ALLOWED_CONTAINER_ACTIONS = {"start", "stop", "restart"}
+ALLOWED_VM_ACTIONS = {"start", "shutdown", "reboot"}
+
+
+class WorkflowService:
+    """Manages structured automation workflows, manual/alert/NTFY triggers, and NTFY stream listener."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        ntfy_service: NtfyService,
+        docker_service: DockerService,
+        libvirt_service: LibvirtService,
+        smart_service: SmartService,
+        host_service: HostMetricsService,
+        container_updates_service: ContainerUpdatesService,
+    ) -> None:
+        self.settings = settings
+        self.ntfy_service = ntfy_service
+        self.docker_service = docker_service
+        self.libvirt_service = libvirt_service
+        self.smart_service = smart_service
+        self.host_service = host_service
+        self.container_updates_service = container_updates_service
+
+        self._file = Path(settings.data_dir) / "workflows.json"
+        self._workflows: dict[str, WorkflowDefinition] = {}
+        self._runs: list[WorkflowRunRecord] = []
+        self._lock = asyncio.Lock()
+        self._listener_task: asyncio.Task[None] | None = None
+        self._alert_cooldowns: dict[str, float] = {}
+
+        self._load()
+        if not self._workflows and settings.mock_mode:
+            self._seed_demo_workflows()
+
+    def _seed_demo_workflows(self) -> None:
+        now = datetime.now(timezone.utc)
+        wf1 = WorkflowDefinition(
+            id="wf-ntfy-restart-traefik",
+            name="Redémarrage Traefik sur alerte NTFY",
+            description="Redémarre le conteneur traefik-edge-proxy dès qu'une alerte NTFY contient 'restart-traefik' et confirme par notification.",
+            enabled=True,
+            trigger={
+                "type": "ntfy",
+                "ntfy_topic": "",
+                "match_text": "restart-traefik",
+                "match_tag": "",
+            },
+            steps=[
+                WorkflowStep(action_type="container_action", target="traefik-edge-proxy", params={"action": "restart"}),
+                WorkflowStep(
+                    action_type="ntfy_notify",
+                    target="",
+                    params={
+                        "title": "IronDock — Traefik redémarré",
+                        "message": "Le workflow automatique a redémarré traefik-edge-proxy avec succès.",
+                        "priority": "default",
+                    },
+                ),
+            ],
+            created_at=(now - timedelta(days=5)).isoformat(),
+            last_run_at=(now - timedelta(hours=8)).isoformat(),
+            last_status="success",
+            last_summary="2/2 étape(s) exécutée(s) avec succès.",
+            run_count=3,
+        )
+        wf2 = WorkflowDefinition(
+            id="wf-check-docker-updates",
+            name="Audit mises à jour Docker + Notification",
+            description="Vérifie les registres OCI/Docker pour détecter de nouvelles images et envoie un rapport NTFY.",
+            enabled=True,
+            trigger={
+                "type": "ntfy",
+                "ntfy_topic": "",
+                "match_text": "check-updates",
+                "match_tag": "ops",
+            },
+            steps=[
+                WorkflowStep(action_type="check_container_updates", target="", params={"notify_ntfy": True}),
+            ],
+            created_at=(now - timedelta(days=4)).isoformat(),
+            last_run_at=(now - timedelta(hours=3)).isoformat(),
+            last_status="success",
+            last_summary="5 conteneurs vérifiés : 2 mise(s) à jour disponible(s).",
+            run_count=6,
+        )
+        wf3 = WorkflowDefinition(
+            id="wf-critical-alert-flush",
+            name="Sauvegarde RAM & Relecture SMART sur alerte critique",
+            description="Flushe immédiatement l'historique RAM sur disque et rafraîchit SMART en cas d'alerte critique hôte/SMART.",
+            enabled=True,
+            trigger={
+                "type": "alert",
+                "alert_source": "any",
+                "alert_severity": "critical",
+            },
+            steps=[
+                WorkflowStep(action_type="telemetry_flush", target="", params={}),
+                WorkflowStep(action_type="smart_refresh", target="", params={}),
+            ],
+            created_at=(now - timedelta(days=2)).isoformat(),
+            last_status="never",
+            run_count=0,
+        )
+        self._workflows = {wf1.id: wf1, wf2.id: wf2, wf3.id: wf3}
+        self._runs = [
+            WorkflowRunRecord(
+                id="wfrun-demo-1",
+                workflow_id=wf2.id,
+                workflow_name=wf2.name,
+                triggered_by="ntfy:irondock-ops",
+                trigger_detail="Message reçu : 'check-updates'",
+                started_at=(now - timedelta(hours=3, seconds=4)).isoformat(),
+                finished_at=(now - timedelta(hours=3)).isoformat(),
+                status="success",
+                summary="1/1 étape réussie — 2 mise(s) à jour Docker détectée(s).",
+                step_results=[
+                    WorkflowStepResult(
+                        step_index=0,
+                        action_type="check_container_updates",
+                        status="success",
+                        message="5 conteneurs vérifiés : 2 mise(s) à jour disponible(s).",
+                    )
+                ],
+            )
+        ]
+
+    def _load(self) -> None:
+        if self.settings.irondock_env == "test" or not self._file.exists():
+            return
+        try:
+            raw = json.loads(self._file.read_text(encoding="utf-8"))
+            for item in raw.get("workflows", []):
+                wf = WorkflowDefinition.model_validate(item)
+                self._workflows[wf.id] = wf
+            for run in raw.get("runs", []):
+                self._runs.append(WorkflowRunRecord.model_validate(run))
+        except Exception as exc:
+            logger.warning("Could not load workflows from %s: %s", self._file, exc)
+
+    def _save(self) -> None:
+        if self.settings.irondock_env == "test":
+            return
+        try:
+            self._file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._file.with_suffix(".tmp")
+            payload = {
+                "workflows": [w.model_dump() for w in self._workflows.values()],
+                "runs": [r.model_dump() for r in self._runs[:MAX_RUN_HISTORY]],
+            }
+            tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+            try:
+                tmp.chmod(0o600)
+            except OSError:
+                pass
+            os.replace(tmp, self._file)
+        except OSError as exc:
+            logger.debug("Skipping workflows persistence: %s", exc)
+
+    def _validate_steps(self, steps: list[WorkflowStep]) -> None:
+        if not steps or len(steps) > 10:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Un workflow doit contenir entre 1 et 10 étapes.")
+        for idx, step in enumerate(steps):
+            if step.action_type == "container_action":
+                if not step.target.strip():
+                    raise HTTPException(status_code=400, detail=f"Étape {idx + 1} : cible conteneur requise.")
+                act = str(step.params.get("action", "restart")).lower()
+                if act not in ALLOWED_CONTAINER_ACTIONS:
+                    raise HTTPException(status_code=400, detail=f"Étape {idx + 1} : action conteneur invalide ({act}).")
+            elif step.action_type == "vm_action":
+                if not step.target.strip():
+                    raise HTTPException(status_code=400, detail=f"Étape {idx + 1} : cible VM requise.")
+                act = str(step.params.get("action", "reboot")).lower()
+                if act not in ALLOWED_VM_ACTIONS:
+                    raise HTTPException(status_code=400, detail=f"Étape {idx + 1} : action VM invalide ({act}).")
+            elif step.action_type == "vm_snapshot":
+                if not step.target.strip():
+                    raise HTTPException(status_code=400, detail=f"Étape {idx + 1} : cible VM requise pour snapshot.")
+                prefix = str(step.params.get("name_prefix", "wf-snap")).strip()
+                if not SAFE_SNAP_PREFIX_RE.match(prefix):
+                    raise HTTPException(status_code=400, detail=f"Étape {idx + 1} : préfixe de snapshot invalide.")
+            elif step.action_type == "ntfy_notify":
+                if not str(step.params.get("message", "")).strip():
+                    raise HTTPException(status_code=400, detail=f"Étape {idx + 1} : message NTFY requis.")
+
+    def _validate_trigger_topic(self, topic: str) -> str:
+        try:
+            return validate_ntfy_topic(topic, allow_empty=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    def list_all(self) -> WorkflowListResponse:
+        return WorkflowListResponse(
+            workflows=sorted(self._workflows.values(), key=lambda w: w.created_at, reverse=True),
+            recent_runs=self._runs[:40],
+            ntfy_listener=self.ntfy_service.get_listener_status(),
+        )
+
+    def create_workflow(self, payload: WorkflowCreate) -> WorkflowDefinition:
+        if len(self._workflows) >= MAX_WORKFLOWS:
+            raise HTTPException(status_code=400, detail=f"Limite de {MAX_WORKFLOWS} workflows atteinte.")
+        self._validate_steps(payload.steps)
+        payload.trigger.ntfy_topic = self._validate_trigger_topic(payload.trigger.ntfy_topic)
+        wf = WorkflowDefinition(
+            id=f"wf-{uuid.uuid4().hex[:10]}",
+            name=payload.name.strip(),
+            description=payload.description.strip(),
+            enabled=payload.enabled,
+            trigger=payload.trigger,
+            steps=payload.steps,
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        self._workflows[wf.id] = wf
+        self._save()
+        return wf
+
+    def update_workflow(self, workflow_id: str, payload: WorkflowUpdate) -> WorkflowDefinition:
+        wf = self._workflows.get(workflow_id)
+        if not wf:
+            raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' introuvable.")
+        if payload.steps is not None:
+            self._validate_steps(payload.steps)
+            wf.steps = payload.steps
+        if payload.trigger is not None:
+            payload.trigger.ntfy_topic = self._validate_trigger_topic(payload.trigger.ntfy_topic)
+            wf.trigger = payload.trigger
+        if payload.name is not None:
+            wf.name = payload.name.strip()
+        if payload.description is not None:
+            wf.description = payload.description.strip()
+        if payload.enabled is not None:
+            wf.enabled = payload.enabled
+        self._save()
+        return wf
+
+    def delete_workflow(self, workflow_id: str) -> None:
+        if workflow_id not in self._workflows:
+            raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' introuvable.")
+        del self._workflows[workflow_id]
+        self._save()
+
+    async def _resolve_container_id(self, target: str) -> str:
+        listing = await self.docker_service.list_containers(include_stats=False)
+        for c in listing.items:
+            if c.id == target or c.short_id == target or c.name == target:
+                return c.id
+        return target
+
+    async def _resolve_vm_id(self, target: str) -> str:
+        listing = await self.libvirt_service.list_vms()
+        for vm in listing.items:
+            if vm.id == target or vm.name == target:
+                return vm.id
+        return target
+
+    async def _execute_step(self, idx: int, step: WorkflowStep, trigger_context: str) -> WorkflowStepResult:
+        try:
+            if step.action_type == "container_action":
+                act = str(step.params.get("action", "restart")).lower()
+                if act not in ALLOWED_CONTAINER_ACTIONS:
+                    raise ValueError(f"Action conteneur non autorisée : {act}")
+                cid = await self._resolve_container_id(step.target.strip())
+                c = await self.docker_service.perform_action(cid, act)  # type: ignore[arg-type]
+                return WorkflowStepResult(
+                    step_index=idx,
+                    action_type=step.action_type,
+                    target=c.name,
+                    status="success",
+                    message=f"Action '{act}' exécutée sur le conteneur {c.name} (état : {c.status}).",
+                )
+
+            if step.action_type == "vm_action":
+                act = str(step.params.get("action", "reboot")).lower()
+                if act not in ALLOWED_VM_ACTIONS:
+                    raise ValueError(f"Action VM non autorisée : {act}")
+                vid = await self._resolve_vm_id(step.target.strip())
+                vm = await self.libvirt_service.perform_action(vid, act)  # type: ignore[arg-type]
+                return WorkflowStepResult(
+                    step_index=idx,
+                    action_type=step.action_type,
+                    target=vm.name,
+                    status="success",
+                    message=f"Action '{act}' exécutée sur la VM {vm.name} (état : {vm.status}).",
+                )
+
+            if step.action_type == "vm_snapshot":
+                prefix = str(step.params.get("name_prefix", "wf-snap")).strip()
+                if not SAFE_SNAP_PREFIX_RE.match(prefix):
+                    raise ValueError("Préfixe snapshot invalide.")
+                disk_only = bool(step.params.get("disk_only", False))
+                vid = await self._resolve_vm_id(step.target.strip())
+                snap_name = f"{prefix}-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
+                snap = await self.libvirt_service.create_snapshot(
+                    vid,
+                    name=snap_name,
+                    description=f"Créé par workflow IronDock ({trigger_context})"[:240],
+                    disk_only=disk_only,
+                )
+                return WorkflowStepResult(
+                    step_index=idx,
+                    action_type=step.action_type,
+                    target=step.target,
+                    status="success",
+                    message=f"Snapshot '{snap.name}' créé sur la VM {step.target}.",
+                )
+
+            if step.action_type == "smart_refresh":
+                res = await self.smart_service.get_smart_data(force_refresh=True)
+                return WorkflowStepResult(
+                    step_index=idx,
+                    action_type=step.action_type,
+                    status="success",
+                    message=f"Sondes SMART rafraîchies ({len(res.disks)} disques analysés).",
+                )
+
+            if step.action_type == "telemetry_flush":
+                await asyncio.to_thread(self.host_service._persist_24h_history, True)
+                return WorkflowStepResult(
+                    step_index=idx,
+                    action_type=step.action_type,
+                    status="success",
+                    message="Historique télémétrie RAM sauvegardé sur disque.",
+                )
+
+            if step.action_type == "check_container_updates":
+                notify = bool(step.params.get("notify_ntfy", True))
+                res = await self.container_updates_service.check_updates(notify_ntfy=notify)
+                return WorkflowStepResult(
+                    step_index=idx,
+                    action_type=step.action_type,
+                    status="success",
+                    message=f"{res.total} conteneurs vérifiés : {res.updates_available} mise(s) à jour disponible(s).",
+                )
+
+            if step.action_type == "ntfy_notify":
+                title = str(step.params.get("title") or "IronDock Workflow")
+                msg = str(step.params.get("message") or "")
+                prio = str(step.params.get("priority") or "default")
+                if prio not in {"min", "low", "default", "high", "urgent"}:
+                    prio = "default"
+                ok, detail = await self.ntfy_service.send_notification(
+                    title=title,
+                    message=msg,
+                    priority=prio,  # type: ignore[arg-type]
+                    tags=["robot", "irondock"],
+                    topic_override=step.target.strip() or None,
+                    force=bool(step.target.strip()),
+                )
+                return WorkflowStepResult(
+                    step_index=idx,
+                    action_type=step.action_type,
+                    target=step.target.strip(),
+                    status="success" if ok else "error",
+                    message=detail,
+                )
+
+            return WorkflowStepResult(
+                step_index=idx,
+                action_type=step.action_type,
+                status="error",
+                message=f"Type d'action non supporté : {step.action_type}",
+            )
+        except Exception as exc:
+            detail = getattr(exc, "detail", str(exc))
+            return WorkflowStepResult(
+                step_index=idx,
+                action_type=step.action_type,
+                target=step.target,
+                status="error",
+                message=str(detail),
+            )
+
+    async def execute_workflow(
+        self,
+        workflow_id: str,
+        *,
+        triggered_by: str,
+        trigger_detail: str = "",
+    ) -> WorkflowRunRecord:
+        wf = self._workflows.get(workflow_id)
+        if not wf:
+            raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' introuvable.")
+
+        started = datetime.now(timezone.utc).isoformat()
+        results: list[WorkflowStepResult] = []
+        async with self._lock:
+            for idx, step in enumerate(wf.steps):
+                res = await self._execute_step(idx, step, f"{triggered_by} {trigger_detail}".strip())
+                results.append(res)
+
+            finished = datetime.now(timezone.utc).isoformat()
+            failed = [r for r in results if r.status == "error"]
+            overall = "error" if failed else "success"
+            summary = (
+                f"{len(results) - len(failed)}/{len(results)} étape(s) réussie(s)"
+                + (f" — échec : {failed[0].message}" if failed else " avec succès.")
+            )
+            record = WorkflowRunRecord(
+                id=f"wfrun-{uuid.uuid4().hex[:10]}",
+                workflow_id=wf.id,
+                workflow_name=wf.name,
+                triggered_by=triggered_by,
+                trigger_detail=trigger_detail[:240],
+                started_at=started,
+                finished_at=finished,
+                status=overall,
+                summary=summary,
+                step_results=results,
+            )
+            wf.last_run_at = finished
+            wf.last_status = overall
+            wf.last_summary = summary
+            wf.run_count += 1
+            self._runs.insert(0, record)
+            self._runs = self._runs[:MAX_RUN_HISTORY]
+            self._save()
+
+        record_audit_event(
+            actor=triggered_by,
+            role="workflow",
+            action="workflow.execute",
+            target=f"{wf.name} ({wf.id})",
+            outcome=overall,
+            details=summary[:200],
+        )
+
+        if self.ntfy_service.notify_on_workflow_runs and not any(s.action_type == "ntfy_notify" for s in wf.steps):
+            await self.ntfy_service.send_notification(
+                title=f"[Workflow] {wf.name} — {'OK' if overall == 'success' else 'ERREUR'}",
+                message=f"Déclencheur : {triggered_by}\n{summary}",
+                priority="high" if overall == "error" else "default",
+                tags=["white_check_mark" if overall == "success" else "x", "irondock"],
+            )
+
+        return record
+
+    def _matches_ntfy_workflow(self, wf: WorkflowDefinition, event: NtfyIncomingEvent, global_topic: str) -> bool:
+        if not wf.enabled or wf.trigger.type != "ntfy":
+            return False
+        expected_topic = wf.trigger.ntfy_topic.strip() or global_topic.strip()
+        if expected_topic and event.topic.strip() and event.topic.strip() != expected_topic:
+            return False
+        haystack = f"{event.title} {event.message}".lower()
+        needle = wf.trigger.match_text.strip().lower()
+        if needle and needle not in haystack:
+            return False
+        tag_filter = wf.trigger.match_tag.strip().lower()
+        if tag_filter and tag_filter not in {t.strip().lower() for t in event.tags}:
+            return False
+        return True
+
+    async def ingest_ntfy_event(
+        self,
+        event: NtfyIncomingEvent,
+        *,
+        triggered_by: str,
+    ) -> NtfyIngestResponse:
+        global_topic = self.ntfy_service.get_settings().incoming_topic
+        matched = [wf for wf in self._workflows.values() if self._matches_ntfy_workflow(wf, event, global_topic)]
+
+        # Update listener stats
+        st = self.ntfy_service.get_listener_status()
+        st.last_event_at = datetime.now(timezone.utc).isoformat()
+        st.events_received += 1
+        self.ntfy_service.set_listener_status(st)
+
+        if not matched:
+            return NtfyIngestResponse(
+                status="ignored",
+                matched_workflows=0,
+                runs=[],
+                message="Aucun workflow NTFY actif ne correspond à cette alerte.",
+            )
+
+        detail = f"Topic={event.topic or global_topic or 'direct'} | {event.title or event.message[:80]}"
+        runs: list[WorkflowRunRecord] = []
+        for wf in matched:
+            run = await self.execute_workflow(
+                wf.id,
+                triggered_by=triggered_by,
+                trigger_detail=detail,
+            )
+            runs.append(run)
+
+        return NtfyIngestResponse(
+            status="ok",
+            matched_workflows=len(matched),
+            runs=runs,
+            message=f"{len(matched)} workflow(s) déclenché(s) suite à l'alerte NTFY.",
+        )
+
+    async def handle_alerts(self, alerts: list[HostAlert]) -> None:
+        if not alerts:
+            return
+        now = time.monotonic()
+        self._alert_cooldowns = {
+            k: ts for k, ts in self._alert_cooldowns.items() if (now - ts) < ALERT_TRIGGER_COOLDOWN_SECONDS
+        }
+        for wf in list(self._workflows.values()):
+            if not wf.enabled or wf.trigger.type != "alert":
+                continue
+            for alert in alerts:
+                if wf.trigger.alert_source != "any" and alert.source != wf.trigger.alert_source:
+                    continue
+                if wf.trigger.alert_severity != "any" and alert.severity != wf.trigger.alert_severity:
+                    continue
+                key = f"{wf.id}:{alert.id}:{alert.severity}"
+                if key in self._alert_cooldowns:
+                    continue
+                self._alert_cooldowns[key] = now
+                await self.execute_workflow(
+                    wf.id,
+                    triggered_by=f"alert:{alert.source}",
+                    trigger_detail=f"{alert.title} ({alert.severity})",
+                )
+
+    async def start(self) -> None:
+        await self.restart_listener()
+
+    async def stop(self) -> None:
+        if self._listener_task and not self._listener_task.done():
+            self._listener_task.cancel()
+            try:
+                await self._listener_task
+            except asyncio.CancelledError:
+                pass
+        self._listener_task = None
+        st = self.ntfy_service.get_listener_status()
+        st.connected = False
+        self.ntfy_service.set_listener_status(st)
+
+    async def restart_listener(self) -> None:
+        await self.stop()
+        enabled, server_url, topic, verify_ssl, auth_headers = self.ntfy_service.get_incoming_stream_config()
+        st = NtfyListenerStatus(
+            enabled=enabled and bool(topic),
+            connected=False,
+            topic=topic,
+            events_received=self.ntfy_service.get_listener_status().events_received,
+            last_event_at=self.ntfy_service.get_listener_status().last_event_at,
+        )
+        if not enabled or not topic:
+            self.ntfy_service.set_listener_status(st)
+            return
+
+        if self.settings.mock_mode or self.settings.irondock_env == "test":
+            st.connected = True
+            self.ntfy_service.set_listener_status(st)
+            return
+
+        self.ntfy_service.set_listener_status(st)
+        self._listener_task = asyncio.create_task(
+            self._ntfy_listener_loop(server_url, topic, verify_ssl, auth_headers),
+            name="irondock-ntfy-listener",
+        )
+
+    async def _ntfy_listener_loop(
+        self,
+        server_url: str,
+        topic: str,
+        verify_ssl: bool,
+        auth_headers: dict[str, str],
+    ) -> None:
+        backoff = 2.0
+        stream_url = f"{server_url}/{topic}/json"
+        while True:
+            try:
+                async with httpx.AsyncClient(
+                    timeout=httpx.Timeout(connect=10.0, read=None, write=10.0, pool=10.0),
+                    verify=verify_ssl,
+                    follow_redirects=False,
+                ) as client:
+                    async with client.stream("GET", stream_url, headers=auth_headers) as resp:
+                        if resp.status_code != 200:
+                            raise RuntimeError(f"HTTP {resp.status_code} sur {stream_url}")
+                        backoff = 2.0
+                        st = self.ntfy_service.get_listener_status()
+                        st.connected = True
+                        st.last_error = None
+                        self.ntfy_service.set_listener_status(st)
+                        logger.info("Connected to NTFY incoming stream: %s", stream_url)
+
+                        async for line in resp.aiter_lines():
+                            if not line.strip():
+                                continue
+                            try:
+                                frame = json.loads(line)
+                            except json.JSONDecodeError:
+                                continue
+                            if frame.get("event") != "message":
+                                continue
+                            # Optional shared-secret validation inside incoming NTFY messages
+                            raw_msg = str(frame.get("message") or "")
+                            raw_title = str(frame.get("title") or "")
+                            raw_tags = [str(t) for t in (frame.get("tags") or []) if isinstance(t, str)]
+                            if self.ntfy_service.has_incoming_secret():
+                                # Accept secret via X-IronDock-Secret style line "secret:<val>" or tag "secret:<val>"
+                                provided = None
+                                for t in raw_tags:
+                                    if t.startswith("secret:"):
+                                        provided = t[len("secret:") :]
+                                        break
+                                if not provided:
+                                    for msg_line in raw_msg.splitlines():
+                                        if msg_line.lower().startswith("secret:"):
+                                            provided = msg_line.split(":", 1)[1].strip()
+                                            break
+                                if not self.ntfy_service.verify_incoming_secret(provided):
+                                    logger.warning("Ignored NTFY incoming message on topic '%s' (invalid or missing secret)", topic)
+                                    continue
+
+                            event = NtfyIncomingEvent(
+                                topic=str(frame.get("topic") or topic),
+                                title=raw_title[:200],
+                                message=raw_msg[:2048],
+                                tags=raw_tags[:16],
+                                priority=frame.get("priority"),
+                            )
+                            await self.ingest_ntfy_event(event, triggered_by=f"ntfy:{event.topic}")
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                st = self.ntfy_service.get_listener_status()
+                st.connected = False
+                st.last_error = str(exc)[:200]
+                self.ntfy_service.set_listener_status(st)
+                logger.warning("NTFY incoming stream disconnected (%s); retrying in %.0fs", exc, backoff)
+                await asyncio.sleep(backoff)
+                backoff = min(60.0, backoff * 2)

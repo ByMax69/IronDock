@@ -43,6 +43,8 @@ class TelemetryHub:
         libvirt_service: LibvirtService,
         docker_service: DockerService,
         ui_settings_service: UiSettingsService | None = None,
+        ntfy_service: Any = None,
+        workflow_service: Any = None,
     ) -> None:
         self.settings = settings
         self.host_service = host_service
@@ -51,6 +53,8 @@ class TelemetryHub:
         self.libvirt_service = libvirt_service
         self.docker_service = docker_service
         self.ui_settings_service = ui_settings_service
+        self.ntfy_service = ntfy_service
+        self.workflow_service = workflow_service
 
         self._clients: set[WebSocket] = set()
         self._task: asyncio.Task[None] | None = None
@@ -206,6 +210,20 @@ class TelemetryHub:
         )
         self._latest_network = await asyncio.to_thread(self.host_service.collect_network)
         self._latest_host = await asyncio.to_thread(self.host_service.collect_host_summary, counters)
+
+        if self.settings.irondock_env != "test":
+            alerts = self._compute_alerts()
+            if alerts:
+                if self.ntfy_service is not None:
+                    try:
+                        await self.ntfy_service.notify_alerts(alerts)
+                    except Exception as exc:
+                        logger.debug("NTFY alert dispatch skipped: %s", exc)
+                if self.workflow_service is not None and mods.workflows:
+                    try:
+                        await self.workflow_service.handle_alerts(alerts)
+                    except Exception as exc:
+                        logger.debug("Workflow alert dispatch skipped: %s", exc)
 
     def build_snapshot_payload(self) -> dict[str, Any] | None:
         if not self._latest_host or not self._latest_network:

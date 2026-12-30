@@ -34,7 +34,7 @@ import { NetworkChart } from "./NetworkChart";
 import { ResourceHistoryChart } from "./ResourceHistoryChart";
 
 interface ControlPlaneDashboardProps {
-  onNavigate: (tab: "dashboard" | "vms" | "containers" | "storage" | "settings") => void;
+  onNavigate: (tab: "dashboard" | "vms" | "containers" | "updates" | "workflows" | "storage" | "settings") => void;
   onOpenVmConsole: (vm: VmInfo) => void;
   onOpenVmSnapshots: (vm: VmInfo) => void;
   onOpenContainerLogs: (container: ContainerInfo) => void;

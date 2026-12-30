@@ -16,7 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.audit import configure_logging
 from app.core.config import Settings, get_settings
 from app.core.security import AuthStore
-from app.routers import auth, containers, host, search, vms, ws
+from app.routers import auth, containers, host, ntfy, search, vms, workflows, ws
 from app.services.container import build_services
 
 
@@ -30,9 +30,11 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         await app.state.services.telemetry_hub.start()
         await app.state.services.smart_scheduler.start()
+        await app.state.services.workflow_service.start()
         try:
             yield
         finally:
+            await app.state.services.workflow_service.stop()
             await app.state.services.smart_scheduler.stop()
             await app.state.services.telemetry_hub.stop()
             if (
@@ -56,12 +58,13 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-IronDock-Secret"],
     )
 
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next):
+        response: Response | None = None
         # CSRF Origin/Referer check for cookie-authenticated mutating requests
         if (
             request.method in {"POST", "PUT", "PATCH", "DELETE"}
@@ -78,17 +81,18 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
                 allowed_origins.add(f"http://{host_header}")
                 allowed_origins.add(f"https://{host_header}")
             if origin and origin not in allowed_origins:
-                return JSONResponse(
+                response = JSONResponse(
                     status_code=403,
                     content={"error": {"code": "CSRF_ORIGIN_MISMATCH", "message": "Origine CSRF non autorisée."}},
                 )
-            if not origin and referer and not any(referer.startswith(o + "/") or referer == o for o in allowed_origins):
-                return JSONResponse(
+            elif not origin and referer and not any(referer.startswith(o + "/") or referer == o for o in allowed_origins):
+                response = JSONResponse(
                     status_code=403,
                     content={"error": {"code": "CSRF_REFERER_MISMATCH", "message": "Referer CSRF non autorisé."}},
                 )
 
-        response: Response = await call_next(request)
+        if response is None:
+            response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -128,6 +132,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(host.router)
+    app.include_router(ntfy.router)
+    app.include_router(workflows.router)
     app.include_router(vms.router)
     app.include_router(containers.router)
     app.include_router(search.router)

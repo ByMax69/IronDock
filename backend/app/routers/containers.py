@@ -15,6 +15,8 @@ from app.models.schemas import (
     ContainerInfo,
     ContainerListResponse,
     ContainerLogsResponse,
+    ContainerUpdateCheckRequest,
+    ContainerUpdatesResponse,
 )
 from app.services.container import ServiceContainer, get_services
 
@@ -52,6 +54,38 @@ async def list_containers(
         message=res.message,
         items=items,
     )
+
+
+@router.get("/updates", response_model=ContainerUpdatesResponse)
+async def get_container_updates(
+    _user: AuthenticatedUser = Depends(require_role("viewer")),
+    services: ServiceContainer = Depends(get_services),
+) -> ContainerUpdatesResponse:
+    return services.container_updates_service.get_cached()
+
+
+@router.post("/updates/check", response_model=ContainerUpdatesResponse)
+async def check_container_updates(
+    request: Request,
+    body: ContainerUpdateCheckRequest | None = None,
+    user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> ContainerUpdatesResponse:
+    req = body or ContainerUpdateCheckRequest()
+    res = await services.container_updates_service.check_updates(
+        container_id=req.container_id,
+        notify_ntfy=req.notify_ntfy,
+    )
+    record_audit_event(
+        actor=user.username,
+        role=user.role,
+        action="containers.updates.check",
+        target=req.container_id or "all",
+        outcome="success",
+        client_ip=extract_client_ip(request),
+        details=f"total={res.total} updates={res.updates_available}",
+    )
+    return res
 
 
 @router.get("/{container_id}", response_model=ContainerInfo)

@@ -1,8 +1,8 @@
 # Rapport d'Audit de Sécurité — IronDock
 
-**Version :** 1.2.0  
-**Date :** 2026-12-25  
-**Périmètre :** Backend FastAPI, authentification multi-fournisseurs (Local / Linux OS / Keycloak OIDC), proxies WebSocket VNC/SPICE/Série, `smartctl`, `tmpfs`, snapshots VM, box réseau UPnP IGD & **SFR Box NB6VAC**, Frontend React + PWA Service Worker, Dockerfile & Docker Compose.
+**Version :** 1.3.0  
+**Date :** 2026-12-30  
+**Périmètre :** Backend FastAPI, dépendances Python/npm (audit CVE `pip-audit` & `npm audit`), authentification multi-fournisseurs (Local / Linux OS / Keycloak OIDC), proxies WebSocket VNC/SPICE/Série, `smartctl`, `tmpfs`, snapshots VM, box réseau UPnP IGD & **SFR Box NB6VAC**, notifications **NTFY**, moteur **Workflows**, vérification **Mises à jour Docker (OCI)**, Frontend React + PWA Service Worker, Dockerfile & Docker Compose.
 
 ---
 
@@ -16,6 +16,7 @@
 | **SEC-04** | Moyenne | En-tête `Content-Security-Policy` et `Cache-Control: no-store` absents sur les réponses `/api/*`. | Ajout d'une CSP stricte (`default-src 'self'`, `script-src 'self'`, `frame-ancestors 'self'`, `form-action 'self'`) et `Cache-Control: no-store` sur toutes les routes `/api/*`. |
 | **SEC-05** | Moyenne | Risque de mise en cache de données sensibles ou de sessions par le Service Worker PWA. | Le Service Worker (`sw.js`) ignore explicitement toute URL `/api/*` et `/ws/*` ainsi que toute méthode non-`GET`, et ne met en cache que les actifs statiques publics de l'App Shell. |
 | **SEC-06** | Élevée | Risque SSRF / XXE / fuite de secret sur les sondes réseau Box UPnP IGD & **SFR Box NB6VAC**. | Validation LAN stricte (`is_safe_lan_url` & `normalize_and_validate_sfr_host` bloquant IP publiques, `169.254.0.0/16` metadata cloud, `0.0.0.0`, multicast, userinfo, chemins) ; `follow_redirects=False` sur tous les appels `httpx` ; validation anti-SSRF de `controlURL` issu du XML ; rejet `<!DOCTYPE`/`<!ENTITY` et plafond `256 KiB` sur le parsing XML ; mot de passe SFR en écriture seule (`0600` sur `telemetry_settings.json`, jamais renvoyé ni loggué). |
+| **SEC-07** | Critique / Élevée | Audit CVE dépendances : `starlette 0.41.3` (via `fastapi 0.115.6` — CVE-2026-48710 *BadHost*, CVE-2025-54121, CVE-2026-54282), `PyJWT 2.10.1` (CVE-2025-45768, CVE-2026-102271, CVE-2026-101918), `pytest 8.3.4` (PYSEC-2026-1845) et plancher `vite ^6.0.3` (CVE-2025-30208/31125, CVE-2026-140097) ; réponses `403` CSRF sans en-têtes de sécurité complets. | Mise à niveau complète des dépendances (`fastapi 0.170.4`, `starlette 1.11.2`, `PyJWT 2.15.1`, `cryptography 51.0.1`, `urllib3 >= 2.6.3`, `h11 0.16.0`, `pytest 9.2.0`, `vite ^6.4.6`) validée à **0 CVE** par `pip-audit` et `npm audit` ; application systématique de CSP/`Cache-Control: no-store` même sur les rejets `403` CSRF ; tests automatisés anti-régression CVE et scan AST anti-`shell=True`/`eval`/`exec` dans `test_cve_ntfy_workflows_updates.py`. |
 
 ---
 
@@ -44,6 +45,8 @@
 - **Inhibition de File Systems (`fstab`)** : validation stricte du chemin (`/` absolu, sans caractères de contrôle, ≤ 256 car.), réservé aux rôles `operator+`, journalisé dans l'audit JSON.
 - **Mise à jour WebApp (PWA)** : Service Worker enregistré avec `updateViaCache: "none"`, ne mettant jamais en cache `/api/*`, `/ws/*` ni `/sw.js`, et purge complète des caches statiques lors de l'application d'une mise à jour.
 - **Modularité & Thèmes personnalisés (`/api/v1/ui/settings`)** : aucune feuille CSS arbitraire ni HTML n'est acceptée ; les thèmes personnalisés sont restreints à des couleurs hexadécimales strictes (`^#[0-9a-fA-F]{6}$`, converties en triplets RGB numériques via `parseInt`), des slugs alphanumériques (`^[a-z0-9][a-z0-9_-]{1,31}$`) ne pouvant pas écraser les thèmes natifs, max 10 thèmes, persistance `chmod 0600` et écriture serveur réservée au rôle `admin` (avec audit JSON).
+- **Notifications NTFY & Workflows automatisés** : validation anti-SSRF des serveurs NTFY (`http`/`https` uniquement, blocage metadata `169.254.0.0/16`, `0.0.0.0`, userinfo et `follow_redirects=False`), secrets write-only (`0600`), authentification du webhook entrant par `X-IronDock-Secret` en temps constant (`hmac.compare_digest`), et moteur de workflows restreint à 7 actions structurées en liste blanche (zéro commande shell arbitraire).
+- **Vérification des mises à jour d'images Docker (OCI Registry v2)** : validation stricte des noms de registres, dépôts, tags et `realm` OAuth2 HTTPS uniquement (protection anti-SSRF contre `169.254.0.0/16` / `0.0.0.0`, `follow_redirects=False` sur l'obtention des jetons Bearer).
 - **Audit log** : chaque connexion (locale, Linux, Keycloak), échec, action VM/Docker, planification SMART, création/démontage `tmpfs` et ouverture de console émet un événement JSON horodaté incluant acteur, rôle et IP.
 
 ---
@@ -55,4 +58,4 @@
    - Si vous n'utilisez pas la création de `tmpfs`, retirez `SYS_ADMIN` du `docker-compose.yml` (ou utilisez `deploy/docker-compose.hardened.yml`).
    - Si vous activez l'authentification Linux OS, montez `/etc/passwd`, `/etc/group` et `/etc/shadow` strictement en `:ro`.
    - Définissez `IRONDOCK_ADMIN_PASSWORD_HASH` (PBKDF2) ou désactivez l'auth locale (`AUTH_LOCAL_ENABLED=false`) lorsque Keycloak ou Linux OS est configuré.
-3. **Suite de tests sécurité** : exécutable en continu via `pytest -v backend/tests/test_security_and_auth.py`.
+3. **Suite de tests sécurité & CVE** : exécutable en continu via `pytest -v backend/tests/test_security_and_auth.py backend/tests/test_cve_ntfy_workflows_updates.py`.

@@ -111,9 +111,11 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
     storage_mounts: true,
     smart: true,
     tmpfs: true,
+    workflows: true,
+    container_updates: true,
   },
   dashboard_order: ["resources", "network", "mounts", "smart"],
-  nav_order: ["dashboard", "vms", "containers", "storage"],
+  nav_order: ["dashboard", "vms", "containers", "updates", "workflows", "storage"],
   theme_id: "default",
   layout_preset: "classic",
   shape_style: "rectangle",
@@ -134,6 +136,8 @@ export const NAV_SECTION_LABELS: Record<NavSectionId, string> = {
   dashboard: "Vue d'ensemble",
   vms: "Machines Virtuelles",
   containers: "Conteneurs Docker",
+  updates: "Mises à jour Docker",
+  workflows: "Workflows & NTFY",
   storage: "Stockage & SMART",
 };
 

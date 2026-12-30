@@ -24,7 +24,7 @@ DEFAULT_THEME_STORE_REPO_URL = "https://github.com/ByMax69/IronDock"
 DEFAULT_THEME_STORE_BRANCH = "main"
 
 DEFAULT_DASHBOARD_ORDER: list[DashboardSectionId] = ["resources", "network", "mounts", "smart"]
-DEFAULT_NAV_ORDER: list[NavSectionId] = ["dashboard", "vms", "containers", "storage"]
+DEFAULT_NAV_ORDER: list[NavSectionId] = ["dashboard", "vms", "containers", "updates", "workflows", "storage"]
 
 
 def _normalize_order(order: list, canonical: list) -> list:

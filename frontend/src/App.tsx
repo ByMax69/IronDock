@@ -8,6 +8,7 @@ import {
   Menu,
   Monitor,
   Moon,
+  PackageCheck,
   Palette,
   RefreshCw,
   Search,
@@ -15,6 +16,7 @@ import {
   Sun,
   Wifi,
   WifiOff,
+  Workflow,
   X,
 } from "lucide-react";
 import { api } from "./api/client";
@@ -28,14 +30,16 @@ import { RealtimeProvider, useRealtime } from "./context/RealtimeContext";
 import { UiConfigProvider, useUiConfig } from "./context/UiConfigContext";
 import { useAppUpdate } from "./hooks/useAppUpdate";
 import { ContainersPage } from "./pages/ContainersPage";
+import { ContainerUpdatesPage } from "./pages/ContainerUpdatesPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StoragePage } from "./pages/StoragePage";
 import { VmsPage } from "./pages/VmsPage";
+import { WorkflowsPage } from "./pages/WorkflowsPage";
 import type { ContainerInfo, NavSectionId, VmInfo } from "./types";
 
-type NavTab = "dashboard" | "vms" | "containers" | "storage" | "settings";
+type NavTab = "dashboard" | "vms" | "containers" | "updates" | "workflows" | "storage" | "settings";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -108,6 +112,7 @@ const Shell: React.FC = () => {
   } = useAppUpdate();
 
   const [tab, setTab] = useState<NavTab>("dashboard");
+  const [settingsSection, setSettingsSection] = useState<"appearance" | "ntfy" | "telemetry" | "auth">("appearance");
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -200,8 +205,10 @@ const Shell: React.FC = () => {
   useEffect(() => {
     if (tab === "vms" && !mods.vms) setTab("dashboard");
     else if (tab === "containers" && !mods.docker) setTab("dashboard");
+    else if (tab === "updates" && !mods.container_updates) setTab("dashboard");
+    else if (tab === "workflows" && !mods.workflows) setTab("dashboard");
     else if (tab === "storage" && !storageModuleEnabled) setTab("dashboard");
-  }, [tab, mods.vms, mods.docker, storageModuleEnabled]);
+  }, [tab, mods.vms, mods.docker, mods.container_updates, mods.workflows, storageModuleEnabled]);
 
   // Capture PWA install prompt (Android Chrome / Desktop Chrome / Edge)
   useEffect(() => {
@@ -314,6 +321,20 @@ const Shell: React.FC = () => {
       badge: host ? `${host.counters.containers_up}/${host.counters.containers_total}` : undefined,
       enabled: mods.docker,
     },
+    updates: {
+      id: "updates",
+      label: "Mises à jour Docker",
+      shortLabel: "MàJ",
+      icon: <PackageCheck className="h-4 w-4" />,
+      enabled: mods.container_updates,
+    },
+    workflows: {
+      id: "workflows",
+      label: "Workflows & NTFY",
+      shortLabel: "Flows",
+      icon: <Workflow className="h-4 w-4" />,
+      enabled: mods.workflows,
+    },
     storage: {
       id: "storage",
       label: "Stockage & SMART",
@@ -335,7 +356,10 @@ const Shell: React.FC = () => {
     },
   ];
 
-  const selectTab = (next: NavTab) => {
+  const selectTab = (next: NavTab, targetSettingsSection: "appearance" | "ntfy" | "telemetry" | "auth" = "appearance") => {
+    if (next === "settings") {
+      setSettingsSection(targetSettingsSection);
+    }
     setTab(next);
     setMobileMenuOpen(false);
   };
@@ -663,8 +687,10 @@ const Shell: React.FC = () => {
             />
           )}
           {tab === "containers" && mods.docker && <ContainersPage onOpenLogs={(c) => setActiveLogsContainer(c)} />}
+          {tab === "updates" && mods.container_updates && <ContainerUpdatesPage />}
+          {tab === "workflows" && mods.workflows && <WorkflowsPage onOpenSettings={() => selectTab("settings", "ntfy")} />}
           {tab === "storage" && storageModuleEnabled && <StoragePage />}
-          {tab === "settings" && <SettingsPage />}
+          {tab === "settings" && <SettingsPage initialSection={settingsSection} />}
         </main>
       </div>
 

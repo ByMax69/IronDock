@@ -646,7 +646,7 @@ class HealthResponse(BaseModel):
 LayoutPreset = Literal["classic", "control_plane"]
 ShapeStyle = Literal["rectangle", "rounded", "pill", "sharp", "glass"]
 DashboardSectionId = Literal["resources", "network", "mounts", "smart"]
-NavSectionId = Literal["dashboard", "vms", "containers", "storage"]
+NavSectionId = Literal["dashboard", "vms", "containers", "updates", "workflows", "storage"]
 
 ThemeStylePreset = Literal[
     "none",
@@ -686,6 +686,8 @@ class ModulesConfig(BaseModel):
     storage_mounts: bool = True
     smart: bool = True
     tmpfs: bool = True
+    workflows: bool = True
+    container_updates: bool = True
 
 
 class CustomThemeDefinition(BaseModel):
@@ -721,7 +723,7 @@ class UiSettings(BaseModel):
         default_factory=lambda: ["resources", "network", "mounts", "smart"]
     )
     nav_order: list[NavSectionId] = Field(
-        default_factory=lambda: ["dashboard", "vms", "containers", "storage"]
+        default_factory=lambda: ["dashboard", "vms", "containers", "updates", "workflows", "storage"]
     )
     theme_id: str = Field(default="default", min_length=2, max_length=32, pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
     layout_preset: LayoutPreset = "classic"
@@ -779,3 +781,209 @@ class ThemeImportRequest(BaseModel):
     source: Literal["auto", "git", "local"] = "auto"
     activate: bool = True
     theme_definition: CustomThemeDefinition | None = None
+
+
+# --- NTFY Push Notifications & Incoming Alert Listener ---
+NtfyPriority = Literal["min", "low", "default", "high", "urgent"]
+NtfyAuthMode = Literal["none", "token", "basic"]
+
+
+class NtfyListenerStatus(BaseModel):
+    enabled: bool = False
+    connected: bool = False
+    topic: str = ""
+    last_event_at: str | None = None
+    last_error: str | None = None
+    events_received: int = 0
+
+
+class NtfySettings(BaseModel):
+    enabled: bool = False
+    server_url: str = Field(default="https://ntfy.sh", max_length=256)
+    topic: str = Field(default="", max_length=64)
+    auth_mode: NtfyAuthMode = "none"
+    username: str = Field(default="", max_length=128)
+    token_set: bool = False
+    password_set: bool = False
+    priority: NtfyPriority = "default"
+    verify_ssl: bool = True
+    notify_on_alerts: bool = True
+    notify_on_container_updates: bool = True
+    notify_on_workflow_runs: bool = False
+    incoming_enabled: bool = False
+    incoming_topic: str = Field(default="", max_length=64)
+    incoming_secret_set: bool = False
+    listener_status: NtfyListenerStatus = Field(default_factory=NtfyListenerStatus)
+
+
+class NtfySettingsUpdate(BaseModel):
+    enabled: bool = False
+    server_url: str = Field(default="https://ntfy.sh", max_length=256)
+    topic: str = Field(default="", max_length=64)
+    auth_mode: NtfyAuthMode = "none"
+    username: str = Field(default="", max_length=128)
+    token: str | None = Field(default=None, max_length=512)
+    clear_token: bool = False
+    password: str | None = Field(default=None, max_length=256)
+    clear_password: bool = False
+    priority: NtfyPriority = "default"
+    verify_ssl: bool = True
+    notify_on_alerts: bool = True
+    notify_on_container_updates: bool = True
+    notify_on_workflow_runs: bool = False
+    incoming_enabled: bool = False
+    incoming_topic: str = Field(default="", max_length=64)
+    incoming_secret: str | None = Field(default=None, max_length=256)
+    clear_incoming_secret: bool = False
+
+
+class NtfyTestRequest(BaseModel):
+    title: str = Field(default="IronDock — Test NTFY", max_length=120)
+    message: str = Field(
+        default="Notification de test envoyée avec succès depuis IronDock.",
+        max_length=512,
+    )
+    priority: NtfyPriority | None = None
+
+
+class NtfyTestResponse(BaseModel):
+    status: Literal["ok", "error"]
+    message: str
+    topic: str = ""
+    server_url: str = ""
+
+
+# --- Workflows Automation Module ---
+WorkflowTriggerType = Literal["manual", "ntfy", "alert"]
+WorkflowActionType = Literal[
+    "container_action",
+    "vm_action",
+    "vm_snapshot",
+    "smart_refresh",
+    "telemetry_flush",
+    "check_container_updates",
+    "ntfy_notify",
+]
+
+
+class WorkflowTrigger(BaseModel):
+    type: WorkflowTriggerType = "manual"
+    ntfy_topic: str = Field(default="", max_length=64)
+    match_text: str = Field(default="", max_length=128)
+    match_tag: str = Field(default="", max_length=64)
+    alert_source: Literal["any", "smart", "host", "libvirt", "docker"] = "any"
+    alert_severity: Literal["any", "warning", "critical"] = "critical"
+
+
+class WorkflowStep(BaseModel):
+    action_type: WorkflowActionType
+    target: str = Field(default="", max_length=128)
+    params: dict[str, str | int | float | bool] = Field(default_factory=dict)
+
+
+class WorkflowDefinition(BaseModel):
+    id: str
+    name: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=240)
+    enabled: bool = True
+    trigger: WorkflowTrigger = Field(default_factory=WorkflowTrigger)
+    steps: list[WorkflowStep] = Field(min_length=1, max_length=10)
+    created_at: str
+    last_run_at: str | None = None
+    last_status: Literal["never", "success", "error"] = "never"
+    last_summary: str | None = None
+    run_count: int = 0
+
+
+class WorkflowCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=240)
+    enabled: bool = True
+    trigger: WorkflowTrigger = Field(default_factory=WorkflowTrigger)
+    steps: list[WorkflowStep] = Field(min_length=1, max_length=10)
+
+
+class WorkflowUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=80)
+    description: str | None = Field(default=None, max_length=240)
+    enabled: bool | None = None
+    trigger: WorkflowTrigger | None = None
+    steps: list[WorkflowStep] | None = Field(default=None, min_length=1, max_length=10)
+
+
+class WorkflowStepResult(BaseModel):
+    step_index: int
+    action_type: WorkflowActionType
+    target: str = ""
+    status: Literal["success", "error"]
+    message: str
+
+
+class WorkflowRunRecord(BaseModel):
+    id: str
+    workflow_id: str
+    workflow_name: str
+    triggered_by: str
+    trigger_detail: str = ""
+    started_at: str
+    finished_at: str
+    status: Literal["success", "error"]
+    summary: str
+    step_results: list[WorkflowStepResult] = Field(default_factory=list)
+
+
+class WorkflowListResponse(BaseModel):
+    workflows: list[WorkflowDefinition] = Field(default_factory=list)
+    recent_runs: list[WorkflowRunRecord] = Field(default_factory=list)
+    ntfy_listener: NtfyListenerStatus = Field(default_factory=NtfyListenerStatus)
+
+
+class NtfyIncomingEvent(BaseModel):
+    topic: str = Field(default="", max_length=64)
+    title: str = Field(default="", max_length=200)
+    message: str = Field(default="", max_length=2048)
+    tags: list[str] = Field(default_factory=list, max_length=16)
+    priority: int | str | None = None
+
+
+class NtfyIngestResponse(BaseModel):
+    status: Literal["ok", "ignored"]
+    matched_workflows: int
+    runs: list[WorkflowRunRecord] = Field(default_factory=list)
+    message: str
+
+
+# --- Container Image Updates Module ---
+ContainerUpdateStatus = Literal["up_to_date", "update_available", "local_only", "error"]
+
+
+class ContainerUpdateItem(BaseModel):
+    container_id: str
+    short_id: str
+    container_name: str
+    container_status: UnifiedStatus
+    image: str
+    registry: str
+    repository: str
+    tag: str
+    local_digest: str | None = None
+    remote_digest: str | None = None
+    status: ContainerUpdateStatus
+    message: str = ""
+    checked_at: str
+
+
+class ContainerUpdatesResponse(BaseModel):
+    checked_at: str | None = None
+    checking: bool = False
+    total: int = 0
+    updates_available: int = 0
+    up_to_date: int = 0
+    local_only: int = 0
+    errors: int = 0
+    items: list[ContainerUpdateItem] = Field(default_factory=list)
+
+
+class ContainerUpdateCheckRequest(BaseModel):
+    container_id: str | None = Field(default=None, max_length=128)
+    notify_ntfy: bool = True

@@ -5,6 +5,7 @@ import type {
   AuthSettingsUpdate,
   ContainerInfo,
   ContainerListResponse,
+  ContainerUpdatesResponse,
   FstabMountsResponse,
   HealthResponse,
   HostSummary,
@@ -12,6 +13,12 @@ import type {
   NetworkHistoryResponse,
   NetworkSnapshot,
   NetworkWindow,
+  NtfyIncomingEvent,
+  NtfyIngestResponse,
+  NtfyPriority,
+  NtfySettings,
+  NtfySettingsUpdate,
+  NtfyTestResponse,
   ResourceHistoryResponse,
   SfrBoxStatus,
   SmartResponse,
@@ -37,6 +44,10 @@ import type {
   VmSnapshotCreateRequest,
   VmSnapshotInfo,
   VmSnapshotListResponse,
+  WorkflowCreate,
+  WorkflowDefinition,
+  WorkflowListResponse,
+  WorkflowRunRecord,
 } from "../types";
 
 const TOKEN_STORAGE_KEY = "irondock_access_token";
@@ -251,5 +262,52 @@ export const api = {
   deleteTheme: (themeId: string) =>
     request<UiSettings>(`/api/v1/ui/themes/${encodeURIComponent(themeId)}`, {
       method: "DELETE",
+    }),
+
+  // --- NTFY Notifications ---
+  getNtfySettings: () => request<NtfySettings>("/api/v1/ntfy/settings"),
+  updateNtfySettings: (payload: NtfySettingsUpdate) =>
+    request<NtfySettings>("/api/v1/ntfy/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  testNtfyNotification: (payload?: { title?: string; message?: string; priority?: NtfyPriority }) =>
+    request<NtfyTestResponse>("/api/v1/ntfy/test", {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    }),
+
+  // --- Workflows ---
+  listWorkflows: () => request<WorkflowListResponse>("/api/v1/workflows"),
+  createWorkflow: (payload: WorkflowCreate) =>
+    request<WorkflowDefinition>("/api/v1/workflows", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateWorkflow: (id: string, payload: Partial<WorkflowCreate>) =>
+    request<WorkflowDefinition>(`/api/v1/workflows/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteWorkflow: (id: string) =>
+    request<{ status: string; id: string }>(`/api/v1/workflows/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  runWorkflow: (id: string) =>
+    request<WorkflowRunRecord>(`/api/v1/workflows/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+    }),
+  ingestNtfyAlert: (payload: NtfyIncomingEvent) =>
+    request<NtfyIngestResponse>("/api/v1/workflows/ntfy-ingest", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // --- Container Image Updates ---
+  getContainerUpdates: () => request<ContainerUpdatesResponse>("/api/v1/containers/updates"),
+  checkContainerUpdates: (payload?: { container_id?: string | null; notify_ntfy?: boolean }) =>
+    request<ContainerUpdatesResponse>("/api/v1/containers/updates/check", {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
     }),
 };

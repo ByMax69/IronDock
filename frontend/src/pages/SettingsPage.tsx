@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  Bell,
   CheckCircle2,
   Copy,
   Database,
@@ -17,10 +18,15 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import { AppearanceSettingsPanel } from "../components/AppearanceSettingsPanel";
+import { NtfySettingsPanel } from "../components/NtfySettingsPanel";
 import { useAuth } from "../context/AuthContext";
 import type { AuthSettings, TelemetrySettings } from "../types";
 
-type SettingsSection = "appearance" | "telemetry" | "auth";
+type SettingsSection = "appearance" | "ntfy" | "telemetry" | "auth";
+
+interface SettingsPageProps {
+  initialSection?: SettingsSection;
+}
 
 const RETENTION_PRESETS = [
   { hours: 6, label: "6h" },
@@ -39,10 +45,14 @@ const FLUSH_PRESETS = [
   { minutes: 10080, label: "1 fois / semaine" },
 ];
 
-export const SettingsPage: React.FC = () => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection = "appearance" }) => {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
-  const [section, setSection] = useState<SettingsSection>("appearance");
+  const [section, setSection] = useState<SettingsSection>(initialSection);
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
 
   // --- Telemetry / RAM / UPnP / SFR Box State ---
   const [telemetry, setTelemetry] = useState<TelemetrySettings | null>(null);
@@ -271,6 +281,18 @@ export const SettingsPage: React.FC = () => {
             <>
               <button
                 type="button"
+                onClick={() => setSection("ntfy")}
+                className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-semibold transition ${
+                  section === "ntfy"
+                    ? "bg-pf-blue text-white"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                <Bell className="h-3.5 w-3.5" />
+                Notifications NTFY
+              </button>
+              <button
+                type="button"
                 onClick={() => setSection("telemetry")}
                 className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-semibold transition ${
                   section === "telemetry"
@@ -302,6 +324,11 @@ export const SettingsPage: React.FC = () => {
           SECTION 0 : MODULES, LAYOUT ORDER, THEMES & SHAPES
          ============================================================ */}
       {section === "appearance" && <AppearanceSettingsPanel />}
+
+      {/* ============================================================
+          SECTION 0b : NTFY PUSH NOTIFICATIONS & INCOMING WORKFLOW LISTENER
+         ============================================================ */}
+      {isAdmin && section === "ntfy" && <NtfySettingsPanel />}
 
       {/* ============================================================
           SECTION 1 : TELEMETRY RETENTION, RAM-ONLY / DELAYED FLUSH & UPNP

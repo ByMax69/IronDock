@@ -1,0 +1,440 @@
+"""Comprehensive CVE regression checks, security audit tests, and E2E tests for NTFY, Workflows & Container Updates."""
+
+from __future__ import annotations
+
+import ast
+import base64
+import json
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.main import create_app
+from app.services.container_updates_service import (
+    is_safe_bearer_realm,
+    is_safe_registry_host,
+    parse_image_reference,
+)
+from app.services.docker_service import extract_traefik_urls
+from app.services.ntfy_service import validate_ntfy_server_url, validate_ntfy_topic
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _parse_version(raw: str) -> tuple[int, ...]:
+    nums = re.findall(r"\d+", raw)
+    return tuple(int(n) for n in nums[:3]) if nums else (0,)
+
+
+def _extract_requirement_versions(req_file: Path) -> dict[str, tuple[int, ...]]:
+    versions: dict[str, tuple[int, ...]] = {}
+    for line in req_file.read_text(encoding="utf-8").splitlines():
+        clean = line.split("#", 1)[0].split(";", 1)[0].strip()
+        if not clean:
+            continue
+        m = re.match(r"^([a-zA-Z0-9._-]+)(?:\[[^\]]+\])?\s*(?:==|>=)\s*([0-9][0-9a-zA-Z.-]*)", clean)
+        if m:
+            versions[m.group(1).lower()] = _parse_version(m.group(2))
+    return versions
+
+
+@pytest.fixture()
+def client() -> TestClient:
+    settings = Settings(
+        irondock_env="test",
+        mock_mode=True,
+        auth_local_enabled=True,
+        jwt_secret_key="cve-ntfy-workflows-updates-test-secret-key-min-32-bytes",
+        irondock_admin_user="admin",
+        irondock_admin_password="admin123!",
+        telemetry_interval_seconds=60.0,
+    )
+    app = create_app(settings_override=settings)
+    with TestClient(app) as tc:
+        yield tc
+
+
+def _login_headers(client: TestClient, username: str, password: str) -> dict[str, str]:
+    resp = client.post(
+        "/api/v1/auth/login",
+        json={"username": username, "password": password, "auth_method": "local"},
+    )
+    assert resp.status_code == 200
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+# ==============================================================================
+# 1. CVE & STATIC SECURITY EXPOSURE VERIFICATION TESTS
+# ==============================================================================
+
+
+def test_backend_dependencies_meet_patched_cve_floors() -> None:
+    """Verify requirements.txt pins versions above known 2025/2026 CVEs."""
+    req_path = REPO_ROOT / "backend" / "requirements.txt"
+    versions = _extract_requirement_versions(req_path)
+
+    # CVE-2026-48710 (BadHost), CVE-2025-54121, CVE-2026-54282
+    assert versions.get("starlette", (0,)) >= (1, 3, 1), f"starlette vulnerable: {versions.get('starlette')}"
+    assert versions.get("fastapi", (0,)) >= (0, 135, 0), f"fastapi outdated: {versions.get('fastapi')}"
+    # CVE-2025-45768, CVE-2026-102271, CVE-2026-101918
+    assert versions.get("pyjwt", (0,)) >= (2, 15, 0), f"PyJWT vulnerable: {versions.get('pyjwt')}"
+    # CVE-2026-26007, CVE-2026-39892, CVE-2026-34073
+    assert versions.get("cryptography", (0,)) >= (46, 0, 7), f"cryptography vulnerable: {versions.get('cryptography')}"
+    # CVE-2025-66418, CVE-2026-21441
+    assert versions.get("urllib3", (0,)) >= (2, 6, 3), f"urllib3 vulnerable: {versions.get('urllib3')}"
+    # CVE-2025-43859 (HTTP request smuggling)
+    assert versions.get("h11", (0,)) >= (0, 16, 0), f"h11 vulnerable: {versions.get('h11')}"
+    # PYSEC-2026-1845
+    assert versions.get("pytest", (0,)) >= (9, 0, 3), f"pytest vulnerable: {versions.get('pytest')}"
+
+
+def test_frontend_dependencies_meet_patched_cve_floors() -> None:
+    """Verify frontend/package.json enforces Vite >= 6.4.6 (patches CVE-2025-30208/31125 & CVE-2026-140097)."""
+    pkg = json.loads((REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
+    vite_spec = str((pkg.get("devDependencies") or {}).get("vite") or "")
+    assert _parse_version(vite_spec) >= (6, 4, 6), f"vite vulnerable floor: {vite_spec}"
+
+
+def test_no_dangerous_shell_or_code_execution_primitives_in_backend() -> None:
+    """Static AST audit ensuring zero shell=True, os.system, eval(), exec(), or pickle.loads() in backend/app."""
+    app_dir = REPO_ROOT / "backend" / "app"
+    for py_file in app_dir.rglob("*.py"):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                # Ban eval() / exec()
+                if isinstance(node.func, ast.Name) and node.func.id in {"eval", "exec"}:
+                    pytest.fail(f"Forbidden call {node.func.id}() in {py_file}:{node.lineno}")
+                # Ban os.system / os.popen / pickle.loads / yaml.load
+                if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+                    pair = (node.func.value.id, node.func.attr)
+                    if pair in {("os", "system"), ("os", "popen"), ("pickle", "loads"), ("pickle", "load")}:
+                        pytest.fail(f"Forbidden call {pair[0]}.{pair[1]}() in {py_file}:{node.lineno}")
+                # Ban shell=True in subprocess calls
+                for kw in node.keywords:
+                    if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                        pytest.fail(f"Forbidden shell=True in {py_file}:{node.lineno}")
+
+
+def test_jwt_alg_none_and_tampered_tokens_rejected(client: TestClient) -> None:
+    """Verify JWT alg=none forgery and malformed tokens are strictly rejected."""
+    hdr = base64.urlsafe_b64encode(json.dumps({"alg": "none", "typ": "JWT"}).encode()).decode().rstrip("=")
+    body = base64.urlsafe_b64encode(json.dumps({"sub": "admin", "role": "admin"}).encode()).decode().rstrip("=")
+    forged = f"{hdr}.{body}."
+    resp = client.get("/api/v1/workflows", headers={"Authorization": f"Bearer {forged}"})
+    assert resp.status_code == 401
+
+
+def test_ntfy_and_registry_ssrf_guardrails() -> None:
+    """Ensure cloud metadata, link-local, userinfo, and invalid schemes are rejected across NTFY & Registry parsers."""
+    assert validate_ntfy_server_url("https://ntfy.sh") == "https://ntfy.sh"
+    assert validate_ntfy_server_url("http://192.168.1.50:8080/") == "http://192.168.1.50:8080"
+
+    for bad_url in [
+        "http://169.254.169.254",
+        "http://169.254.169.254/latest/meta-data",
+        "http://metadata.google.internal",
+        "http://0.0.0.0:8080",
+        "file:///etc/passwd",
+        "gopher://127.0.0.1:6379",
+        "https://user:pass@ntfy.sh",
+        "https://ntfy.sh/topic?foo=bar",
+    ]:
+        with pytest.raises(ValueError):
+            validate_ntfy_server_url(bad_url)
+
+    for bad_topic in ["../admin", "foo/bar", "bad topic", "a" * 80]:
+        with pytest.raises(ValueError):
+            validate_ntfy_topic(bad_topic, allow_empty=False)
+
+    assert is_safe_registry_host("registry-1.docker.io") is True
+    assert is_safe_registry_host("ghcr.io") is True
+    assert is_safe_registry_host("169.254.169.254") is False
+    assert is_safe_registry_host("0.0.0.0:5000") is False
+    assert is_safe_registry_host("metadata.google.internal") is False
+    assert is_safe_bearer_realm("https://auth.docker.io/token") is True
+    assert is_safe_bearer_realm("http://auth.docker.io/token") is False
+    assert is_safe_bearer_realm("https://169.254.169.254/token") is False
+
+
+def test_traefik_xss_urls_rejected() -> None:
+    """Confirm XSS payloads in Docker Traefik labels are stripped."""
+    urls = extract_traefik_urls(
+        {
+            "traefik.http.routers.evil.rule": "Host(`javascript:alert(1)`) || Host(`ok.example.local`) && PathPrefix(`/../../etc`)",
+        }
+    )
+    assert all(not u.startswith("javascript:") and ".." not in u for u in urls)
+
+
+def test_csrf_and_security_headers_on_new_endpoints(client: TestClient) -> None:
+    """Confirm CSRF protection and no-store/CSP headers apply to NTFY, Workflows, and Container Updates endpoints."""
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"username": "admin", "password": "admin123!", "auth_method": "local"},
+    )
+    assert login.status_code == 200
+
+    for method, path, payload in [
+        ("PUT", "/api/v1/ntfy/settings", {"enabled": True, "server_url": "https://ntfy.sh", "topic": "test-topic"}),
+        ("POST", "/api/v1/containers/updates/check", {}),
+        (
+            "POST",
+            "/api/v1/workflows",
+            {
+                "name": "CSRF Test",
+                "steps": [{"action_type": "smart_refresh", "target": "", "params": {}}],
+            },
+        ),
+    ]:
+        resp = client.request(method, path, json=payload, headers={"Origin": "https://evil.attacker.example"})
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == "CSRF_ORIGIN_MISMATCH"
+        assert resp.headers.get("cache-control") == "no-store"
+        assert "default-src 'self'" in (resp.headers.get("content-security-policy") or "")
+
+
+# ==============================================================================
+# 2. NTFY PUSH NOTIFICATIONS SETTINGS & TEST FLOW
+# ==============================================================================
+
+
+def test_ntfy_settings_rbac_secret_protection_and_test_push(client: TestClient) -> None:
+    admin_h = _login_headers(client, "admin", "admin123!")
+    op_h = _login_headers(client, "operator", "operator123!")
+    viewer_h = _login_headers(client, "viewer", "viewer123!")
+
+    # Only admin can view/update NTFY settings
+    assert client.get("/api/v1/ntfy/settings", headers=viewer_h).status_code == 403
+    assert client.get("/api/v1/ntfy/settings", headers=op_h).status_code == 403
+
+    # SSRF attempt rejected with 400
+    bad = client.put(
+        "/api/v1/ntfy/settings",
+        json={"enabled": True, "server_url": "http://169.254.169.254", "topic": "alerts"},
+        headers=admin_h,
+    )
+    assert bad.status_code == 400
+
+    # Valid update with write-only secrets
+    saved = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topic": "irondock-prod-alerts",
+            "auth_mode": "token",
+            "token": "tk_super_secret_value",
+            "priority": "high",
+            "notify_on_alerts": True,
+            "notify_on_container_updates": True,
+            "incoming_enabled": True,
+            "incoming_topic": "irondock-cmd-in",
+            "incoming_secret": "my-shared-webhook-secret",
+        },
+        headers=admin_h,
+    )
+    assert saved.status_code == 200
+    body = saved.json()
+    assert body["enabled"] is True
+    assert body["topic"] == "irondock-prod-alerts"
+    assert body["token_set"] is True
+    assert body["incoming_secret_set"] is True
+    assert "tk_super_secret_value" not in json.dumps(body)
+    assert "my-shared-webhook-secret" not in json.dumps(body)
+
+    # Test push succeeds in test/mock mode
+    test_res = client.post(
+        "/api/v1/ntfy/test",
+        json={"title": "Test", "message": "Hello from IronDock"},
+        headers=admin_h,
+    )
+    assert test_res.status_code == 200
+    assert test_res.json()["status"] == "ok"
+
+
+# ==============================================================================
+# 3. WORKFLOWS MODULE & INCOMING NTFY TRIGGER TESTS
+# ==============================================================================
+
+
+def test_workflows_crud_manual_run_and_ntfy_webhook_trigger(client: TestClient) -> None:
+    admin_h = _login_headers(client, "admin", "admin123!")
+    op_h = _login_headers(client, "operator", "operator123!")
+    viewer_h = _login_headers(client, "viewer", "viewer123!")
+
+    # Viewer can read workflows, cannot create/run
+    assert client.get("/api/v1/workflows", headers=viewer_h).status_code == 200
+    assert (
+        client.post(
+            "/api/v1/workflows",
+            json={"name": "Viewer Fail", "steps": [{"action_type": "smart_refresh"}]},
+            headers=viewer_h,
+        ).status_code
+        == 403
+    )
+
+    # Malicious snapshot prefix rejected
+    bad_wf = client.post(
+        "/api/v1/workflows",
+        json={
+            "name": "Bad Snap",
+            "steps": [{"action_type": "vm_snapshot", "target": "rhel9-prod-app01", "params": {"name_prefix": "../;id"}}],
+        },
+        headers=op_h,
+    )
+    assert bad_wf.status_code == 400
+
+    # Configure NTFY incoming listener + secret
+    cfg = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topic": "irondock-out",
+            "incoming_enabled": True,
+            "incoming_topic": "irondock-in",
+            "incoming_secret": "webhook-secret-999",
+        },
+        headers=admin_h,
+    )
+    assert cfg.status_code == 200
+
+    # Create a workflow triggered by incoming NTFY alert
+    created = client.post(
+        "/api/v1/workflows",
+        json={
+            "name": "Relance Redis + Check Updates",
+            "description": "Déclenché par alerte NTFY",
+            "enabled": True,
+            "trigger": {
+                "type": "ntfy",
+                "ntfy_topic": "irondock-in",
+                "match_text": "fix-redis",
+                "match_tag": "ops",
+            },
+            "steps": [
+                {"action_type": "container_action", "target": "redis-session-cache", "params": {"action": "restart"}},
+                {"action_type": "check_container_updates", "target": "", "params": {"notify_ntfy": False}},
+                {"action_type": "ntfy_notify", "target": "", "params": {"title": "Done", "message": "Redis OK"}},
+            ],
+        },
+        headers=op_h,
+    )
+    assert created.status_code == 200
+    wf_id = created.json()["id"]
+
+    # Manual run by operator
+    run_res = client.post(f"/api/v1/workflows/{wf_id}/run", headers=op_h)
+    assert run_res.status_code == 200
+    run_body = run_res.json()
+    assert run_body["status"] == "success"
+    assert len(run_body["step_results"]) == 3
+    assert all(sr["status"] == "success" for sr in run_body["step_results"])
+
+    # Incoming NTFY webhook security: reject missing or invalid secret
+    client.cookies.clear()
+    assert (
+        client.post(
+            "/api/v1/workflows/ntfy-ingest",
+            json={"topic": "irondock-in", "title": "Alert", "message": "fix-redis", "tags": ["ops"]},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.post(
+            "/api/v1/workflows/ntfy-ingest",
+            json={"topic": "irondock-in", "title": "Alert", "message": "fix-redis", "tags": ["ops"]},
+            headers={"X-IronDock-Secret": "wrong-secret"},
+        ).status_code
+        == 401
+    )
+
+    # Valid secret triggers matching workflow
+    ingest = client.post(
+        "/api/v1/workflows/ntfy-ingest",
+        json={"topic": "irondock-in", "title": "Ops", "message": "Please fix-redis now", "tags": ["ops"]},
+        headers={"X-IronDock-Secret": "webhook-secret-999"},
+    )
+    assert ingest.status_code == 200
+    ingest_body = ingest.json()
+    assert ingest_body["status"] == "ok"
+    assert ingest_body["matched_workflows"] >= 1
+    assert any(r["workflow_id"] == wf_id for r in ingest_body["runs"])
+
+    # Non-matching message is ignored
+    ignored = client.post(
+        "/api/v1/workflows/ntfy-ingest",
+        json={"topic": "irondock-in", "title": "Info", "message": "unrelated message", "tags": ["info"]},
+        headers={"X-IronDock-Secret": "webhook-secret-999"},
+    )
+    assert ignored.status_code == 200
+    assert ignored.json()["status"] == "ignored"
+    assert ignored.json()["matched_workflows"] == 0
+
+    # Delete workflow
+    deleted = client.delete(f"/api/v1/workflows/{wf_id}", headers=op_h)
+    assert deleted.status_code == 200
+
+
+# ==============================================================================
+# 4. CONTAINER IMAGE UPDATES MODULE & MODULAR SETTINGS TESTS
+# ==============================================================================
+
+
+def test_parse_image_reference_variants() -> None:
+    r1 = parse_image_reference("nginx:1.27-alpine")
+    assert r1 is not None
+    assert (r1.registry, r1.repository, r1.tag) == ("registry-1.docker.io", "library/nginx", "1.27-alpine")
+
+    r2 = parse_image_reference("grafana/grafana")
+    assert r2 is not None
+    assert (r2.registry, r2.repository, r2.tag) == ("registry-1.docker.io", "grafana/grafana", "latest")
+
+    r3 = parse_image_reference("ghcr.io/bymax69/irondock:v1.2.0")
+    assert r3 is not None
+    assert (r3.registry, r3.repository, r3.tag) == ("ghcr.io", "bymax69/irondock", "v1.2.0")
+
+    assert parse_image_reference("169.254.169.254/evil/img:latest") is None
+
+
+def test_container_updates_endpoints_and_ui_module_toggles(client: TestClient) -> None:
+    admin_h = _login_headers(client, "admin", "admin123!")
+    op_h = _login_headers(client, "operator", "operator123!")
+    viewer_h = _login_headers(client, "viewer", "viewer123!")
+
+    # Viewer can read cached updates, cannot trigger live check
+    cached = client.get("/api/v1/containers/updates", headers=viewer_h)
+    assert cached.status_code == 200
+    assert cached.json()["total"] >= 1
+    assert client.post("/api/v1/containers/updates/check", headers=viewer_h).status_code == 403
+
+    # Operator triggers full registry update check
+    checked = client.post(
+        "/api/v1/containers/updates/check",
+        json={"notify_ntfy": False},
+        headers=op_h,
+    )
+    assert checked.status_code == 200
+    body = checked.json()
+    assert body["total"] >= 1
+    assert body["updates_available"] >= 1
+    assert body["up_to_date"] >= 1
+    assert body["checked_at"] is not None
+
+    # Modular toggles for workflows & container_updates persist via /ui/settings
+    ui_cur = client.get("/api/v1/ui/settings", headers=admin_h).json()
+    assert ui_cur["modules"]["workflows"] is True
+    assert ui_cur["modules"]["container_updates"] is True
+    assert "workflows" in ui_cur["nav_order"]
+    assert "updates" in ui_cur["nav_order"]
+
+    ui_cur["modules"]["workflows"] = False
+    ui_cur["modules"]["container_updates"] = False
+    ui_saved = client.put("/api/v1/ui/settings", json=ui_cur, headers=admin_h)
+    assert ui_saved.status_code == 200
+    assert ui_saved.json()["modules"]["workflows"] is False
+    assert ui_saved.json()["modules"]["container_updates"] is False
