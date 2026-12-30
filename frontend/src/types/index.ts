@@ -869,6 +869,23 @@ export interface NtfyIngestResponse {
   message: string;
 }
 
+export interface NtfyTopicNotificationSample {
+  topic: string;
+  title: string;
+  message: string;
+  suggested_keyword: string;
+  tags: string[];
+  state: "up" | "down" | "unknown";
+  timestamp?: string | null;
+}
+
+export interface NtfyTopicSamplesResponse {
+  topic: string;
+  source: "ntfy_server" | "local_cache" | "mock";
+  items: NtfyTopicNotificationSample[];
+  warning?: string | null;
+}
+
 // --- Container Image Updates ---
 export type ContainerUpdateStatus = "up_to_date" | "update_available" | "local_only" | "error";
 

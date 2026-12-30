@@ -19,6 +19,7 @@ import type {
   NtfySettings,
   NtfySettingsUpdate,
   NtfyTestResponse,
+  NtfyTopicSamplesResponse,
   ResourceHistoryResponse,
   SfrBoxStatus,
   SmartResponse,
@@ -307,6 +308,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getNtfyTopicSamples: (topic?: string) =>
+    request<NtfyTopicSamplesResponse>(
+      `/api/v1/workflows/ntfy-samples${topic ? `?topic=${encodeURIComponent(topic)}` : ""}`
+    ),
 
   // --- Container Image Updates ---
   getContainerUpdates: () => request<ContainerUpdatesResponse>("/api/v1/containers/updates"),

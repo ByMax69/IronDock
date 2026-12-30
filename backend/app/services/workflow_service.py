@@ -22,6 +22,8 @@ from app.models.schemas import (
     NtfyIncomingEvent,
     NtfyIngestResponse,
     NtfyListenerStatus,
+    NtfyTopicNotificationSample,
+    NtfyTopicSamplesResponse,
     WorkflowCreate,
     WorkflowDefinition,
     WorkflowListResponse,
@@ -34,7 +36,7 @@ from app.services.container_updates_service import ContainerUpdatesService
 from app.services.docker_service import DockerService
 from app.services.host_service import HostMetricsService
 from app.services.libvirt_service import LibvirtService
-from app.services.ntfy_service import NtfyService, validate_ntfy_topic
+from app.services.ntfy_service import NtfyService, validate_ntfy_server_url, validate_ntfy_topic
 from app.services.smart_service import SmartService
 
 logger = logging.getLogger("irondock.workflows")
@@ -84,6 +86,59 @@ def detect_ntfy_notification_state(event: NtfyIncomingEvent) -> str:
     return "unknown"
 
 
+def _strip_secret_lines(message: str) -> str:
+    """Strip any 'secret:...' authentication lines before returning notification previews."""
+    kept = [ln for ln in (message or "").splitlines() if not ln.strip().lower().startswith("secret:")]
+    return "\n".join(kept).strip()
+
+
+def _build_ntfy_sample(
+    *,
+    topic: str,
+    title: str,
+    message: str,
+    tags: list[str],
+    timestamp: str | None = None,
+) -> NtfyTopicNotificationSample:
+    clean_title = (title or "").strip()[:200]
+    clean_msg = _strip_secret_lines(message)[:500]
+    clean_tags = [t.strip()[:32] for t in tags if t.strip() and not t.strip().lower().startswith("secret:")]
+    first_line = next((ln.strip() for ln in clean_msg.splitlines() if ln.strip()), "")
+    suggested = (clean_title or first_line)[:128]
+    evt = NtfyIncomingEvent(topic=topic, title=clean_title, message=clean_msg, tags=clean_tags)
+    state = detect_ntfy_notification_state(evt)
+    return NtfyTopicNotificationSample(
+        topic=topic,
+        title=clean_title,
+        message=clean_msg,
+        suggested_keyword=suggested,
+        tags=clean_tags[:10],
+        state=state,  # type: ignore[arg-type]
+        timestamp=timestamp,
+    )
+
+
+def _dedupe_ntfy_samples(
+    samples: list[NtfyTopicNotificationSample],
+    limit: int = 30,
+) -> list[NtfyTopicNotificationSample]:
+    """Deduplicate notifications by normalized (title, first message line), preserving newest order."""
+    unique: list[NtfyTopicNotificationSample] = []
+    seen: set[tuple[str, str]] = set()
+    for s in samples:
+        if not s.suggested_keyword:
+            continue
+        first_line = next((ln.strip().lower() for ln in s.message.splitlines() if ln.strip()), "")
+        key = (s.title.strip().lower(), first_line)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(s)
+        if len(unique) >= limit:
+            break
+    return unique
+
+
 class WorkflowService:
     """Manages structured automation workflows, manual/alert/NTFY triggers, and NTFY stream listener."""
 
@@ -109,6 +164,7 @@ class WorkflowService:
         self._file = Path(settings.data_dir) / "workflows.json"
         self._workflows: dict[str, WorkflowDefinition] = {}
         self._runs: list[WorkflowRunRecord] = []
+        self._recent_ntfy_samples: list[NtfyTopicNotificationSample] = []
         self._lock = asyncio.Lock()
         self._listener_task: asyncio.Task[None] | None = None
         self._alert_cooldowns: dict[str, float] = {}
@@ -116,6 +172,8 @@ class WorkflowService:
         self._load()
         if not self._workflows and settings.mock_mode:
             self._seed_demo_workflows()
+        if settings.mock_mode and not self._recent_ntfy_samples:
+            self._seed_demo_ntfy_samples()
 
     def _seed_demo_workflows(self) -> None:
         now = datetime.now(timezone.utc)
@@ -210,6 +268,27 @@ class WorkflowService:
                     )
                 ],
             )
+        ]
+
+    def _seed_demo_ntfy_samples(self) -> None:
+        now = datetime.now(timezone.utc)
+        demo_rows = [
+            ("irondock-ops", "[DOWN] traefik-edge-proxy", "Service traefik-edge-proxy est hors ligne (HTTP 502) — restart-traefik", ["red_circle", "ops"], 12),
+            ("irondock-ops", "[UP] traefik-edge-proxy", "Service traefik-edge-proxy rétabli et en ligne (HTTP 200)", ["green_circle", "ops"], 10),
+            ("irondock-ops", "[DOWN] redis-session-cache", "Redis ne répond plus sur le port 6379", ["rotating_light", "cache"], 45),
+            ("irondock-ops", "[UP] redis-session-cache", "Redis est de nouveau healthy", ["white_check_mark", "cache"], 40),
+            ("irondock-ops", "Audit Docker — check-updates", "Lancer check-updates sur les conteneurs", ["package", "ops"], 180),
+            ("irondock-ops", "Sauvegarde Restic échouée", "Backup nightly failed on /mnt/backup", ["warning", "backup"], 320),
+        ]
+        self._recent_ntfy_samples = [
+            _build_ntfy_sample(
+                topic=t,
+                title=ti,
+                message=msg,
+                tags=tags,
+                timestamp=(now - timedelta(minutes=mins)).isoformat(),
+            )
+            for t, ti, msg, tags, mins in demo_rows
         ]
 
     def _load(self) -> None:
@@ -585,6 +664,19 @@ class WorkflowService:
         triggered_by: str,
     ) -> NtfyIngestResponse:
         global_topics = self.ntfy_service.get_settings().incoming_topics
+        sample_topic = event.topic.strip() or (global_topics[0] if global_topics else "direct")
+        self._recent_ntfy_samples.insert(
+            0,
+            _build_ntfy_sample(
+                topic=sample_topic,
+                title=event.title,
+                message=event.message,
+                tags=event.tags,
+                timestamp=datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        self._recent_ntfy_samples = self._recent_ntfy_samples[:100]
+
         matched = [wf for wf in self._workflows.values() if self._matches_ntfy_workflow(wf, event, global_topics)]
 
         # Update listener stats
@@ -617,6 +709,92 @@ class WorkflowService:
             matched_workflows=len(matched),
             runs=runs,
             message=f"{len(matched)} workflow(s) déclenché(s) suite à l'alerte NTFY.",
+        )
+
+    async def fetch_ntfy_topic_samples(self, topic: str | None = None) -> NtfyTopicSamplesResponse:
+        """Fetch distinct recent notifications for a given NTFY topic (NTFY poll=1 + local ingested cache)."""
+        cfg = self.ntfy_service.get_settings()
+        raw_topic = (topic or "").strip() or (cfg.incoming_topics[0] if cfg.incoming_topics else "")
+        try:
+            clean_topic = validate_ntfy_topic(raw_topic, allow_empty=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        local_matching = [s for s in self._recent_ntfy_samples if s.topic == clean_topic]
+        if self.settings.mock_mode:
+            pool = local_matching or list(self._recent_ntfy_samples)
+            relabelled = [s.model_copy(update={"topic": clean_topic}) for s in pool]
+            return NtfyTopicSamplesResponse(
+                topic=clean_topic,
+                source="mock",
+                items=_dedupe_ntfy_samples(relabelled),
+            )
+
+        if self.settings.irondock_env == "test":
+            return NtfyTopicSamplesResponse(
+                topic=clean_topic,
+                source="local_cache",
+                items=_dedupe_ntfy_samples(local_matching),
+            )
+
+        try:
+            server_url = validate_ntfy_server_url(cfg.server_url)
+        except ValueError as exc:
+            return NtfyTopicSamplesResponse(
+                topic=clean_topic,
+                source="local_cache",
+                items=_dedupe_ntfy_samples(local_matching),
+                warning=str(exc),
+            )
+
+        poll_url = f"{server_url}/{clean_topic}/json?poll=1&since=all"
+        auth_headers = self.ntfy_service.build_auth_headers()
+        remote_samples: list[NtfyTopicNotificationSample] = []
+        warning: str | None = None
+        try:
+            async with httpx.AsyncClient(
+                timeout=6.0,
+                verify=cfg.verify_ssl,
+                follow_redirects=False,
+            ) as client:
+                resp = await client.get(poll_url, headers=auth_headers)
+            if 200 <= resp.status_code < 300:
+                raw_text = resp.content[: 512 * 1024].decode("utf-8", errors="ignore")
+                for line in reversed(raw_text.splitlines()):
+                    if not line.strip():
+                        continue
+                    try:
+                        frame = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if frame.get("event") != "message":
+                        continue
+                    ts_val = frame.get("time")
+                    iso_ts = (
+                        datetime.fromtimestamp(int(ts_val), tz=timezone.utc).isoformat()
+                        if isinstance(ts_val, (int, float))
+                        else None
+                    )
+                    remote_samples.append(
+                        _build_ntfy_sample(
+                            topic=str(frame.get("topic") or clean_topic),
+                            title=str(frame.get("title") or ""),
+                            message=str(frame.get("message") or ""),
+                            tags=[str(t) for t in (frame.get("tags") or []) if isinstance(t, str)],
+                            timestamp=iso_ts,
+                        )
+                    )
+            else:
+                warning = f"Serveur NTFY a répondu HTTP {resp.status_code} pour le topic '{clean_topic}'."
+        except Exception as exc:
+            warning = f"Impossible d'interroger le cache NTFY ({exc})."
+
+        merged = _dedupe_ntfy_samples(remote_samples + local_matching)
+        return NtfyTopicSamplesResponse(
+            topic=clean_topic,
+            source="ntfy_server" if remote_samples else "local_cache",
+            items=merged,
+            warning=warning,
         )
 
     async def handle_alerts(self, alerts: list[HostAlert]) -> None:

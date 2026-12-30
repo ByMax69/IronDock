@@ -994,6 +994,23 @@ class NtfyIngestResponse(BaseModel):
     message: str
 
 
+class NtfyTopicNotificationSample(BaseModel):
+    topic: str
+    title: str = ""
+    message: str = ""
+    suggested_keyword: str = ""
+    tags: list[str] = Field(default_factory=list)
+    state: Literal["up", "down", "unknown"] = "unknown"
+    timestamp: str | None = None
+
+
+class NtfyTopicSamplesResponse(BaseModel):
+    topic: str
+    source: Literal["ntfy_server", "local_cache", "mock"]
+    items: list[NtfyTopicNotificationSample] = Field(default_factory=list)
+    warning: str | None = None
+
+
 # --- Container Image Updates Module ---
 ContainerUpdateStatus = Literal["up_to_date", "update_available", "local_only", "error"]
 

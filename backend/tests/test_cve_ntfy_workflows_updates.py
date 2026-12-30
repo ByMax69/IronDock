@@ -800,3 +800,54 @@ def test_retention_in_days_and_dmc_custom_icon_asset(client: TestClient) -> None
     assert asset.status_code == 200
     assert asset.headers.get("content-type") == "image/webp"
     assert asset.content[:4] == b"RIFF"
+
+
+def test_ntfy_topic_samples_deduplication_rbac_and_secret_scrubbing(client: TestClient) -> None:
+    """Verify GET /workflows/ntfy-samples enforces RBAC, validates topic, deduplicates messages, and scrubs secrets."""
+    op_h = _login_headers(client, "operator", "operator123!")
+    viewer_h = _login_headers(client, "viewer", "viewer123!")
+
+    # Viewer cannot query topic samples
+    assert client.get("/api/v1/workflows/ntfy-samples?topic=kuma-alerts", headers=viewer_h).status_code == 403
+
+    # Invalid topic rejected with 400
+    assert client.get("/api/v1/workflows/ntfy-samples?topic=../evil", headers=op_h).status_code == 400
+
+    # Ingest 3 notifications on 'kuma-alerts' (2 identical DOWN + 1 distinct UP with secret line/tag)
+    for payload in [
+        {
+            "topic": "kuma-alerts",
+            "title": "[DOWN] Jellyfin",
+            "message": "Jellyfin est hors ligne\nsecret:my-secret-value",
+            "tags": ["red_circle", "secret:my-secret-value"],
+        },
+        {
+            "topic": "kuma-alerts",
+            "title": "[DOWN] Jellyfin",
+            "message": "Jellyfin est hors ligne",
+            "tags": ["red_circle"],
+        },
+        {
+            "topic": "kuma-alerts",
+            "title": "[UP] Jellyfin",
+            "message": "Jellyfin est de nouveau en ligne",
+            "tags": ["green_circle"],
+        },
+    ]:
+        resp = client.post("/api/v1/workflows/ntfy-ingest", json=payload, headers=op_h)
+        assert resp.status_code == 200
+
+    samples_resp = client.get("/api/v1/workflows/ntfy-samples?topic=kuma-alerts", headers=op_h)
+    assert samples_resp.status_code == 200
+    body = samples_resp.json()
+    assert body["topic"] == "kuma-alerts"
+    titles = [it["title"] for it in body["items"]]
+    assert titles.count("[DOWN] Jellyfin") == 1
+    assert titles.count("[UP] Jellyfin") == 1
+    # Ensure secret lines/tags are never leaked in samples
+    assert "my-secret-value" not in json.dumps(body)
+    down_item = next(it for it in body["items"] if it["title"] == "[DOWN] Jellyfin")
+    up_item = next(it for it in body["items"] if it["title"] == "[UP] Jellyfin")
+    assert down_item["state"] == "down"
+    assert up_item["state"] == "up"
+    assert down_item["suggested_keyword"] == "[DOWN] Jellyfin"

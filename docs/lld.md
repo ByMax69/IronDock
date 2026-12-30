@@ -286,6 +286,7 @@ Format : `application/json` (UTF-8)
 | `PUT` | `/ntfy/settings` | `admin` | Valide (anti-SSRF, format topics et `topic_routes`), persiste (`/data/ntfy_settings.json` `0600`) et redémarre l'écouteur NTFY entrant multi-topics. |
 | `POST` | `/ntfy/test` | `admin` | Envoie une notification push NTFY de test sur tous les topics configurés ou sur un `topic` ciblé (en-tête `Title` encodé RFC 2047 UTF-8 Base64 si non-ASCII, corps UTF-8). |
 | `GET` | `/workflows` | `viewer+` | Liste les workflows configurés, les 40 dernières exécutions et le statut de l'écouteur NTFY. |
+| `GET` | `/workflows/ntfy-samples` | `operator+` | Retourne la liste dédupliquée des notifications distinctes récentes d'un `?topic=` NTFY (`?poll=1` + cache local, sans jamais exposer les lignes/tags `secret:`) avec état `up`/`down`/`unknown` et mot-clé suggéré. |
 | `POST` | `/workflows` | `operator+` | Crée un workflow (`manual` / `ntfy` avec filtre `ntfy_state` `any\|down\|up` / `alert`, `retry_count` 0–10, `retry_delay_seconds` 0–3600 et 1 à 10 étapes structurées validées). |
 | `PUT` / `PATCH` | `/workflows/{id}` | `operator+` | Édite complètement un workflow existant (nom, déclencheur UP/DOWN, retries, délai, étapes) ou active/met en pause. |
 | `DELETE` | `/workflows/{id}` | `operator+` | Supprime un workflow. |

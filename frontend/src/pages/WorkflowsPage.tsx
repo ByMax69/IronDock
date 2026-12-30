@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  ChevronDown,
   Pencil,
   Play,
   Plus,
@@ -21,6 +22,7 @@ import { useAuth } from "../context/AuthContext";
 import { useRealtime } from "../context/RealtimeContext";
 import type {
   NtfyNotificationState,
+  NtfyTopicNotificationSample,
   WorkflowActionType,
   WorkflowDefinition,
   WorkflowListResponse,
@@ -84,6 +86,14 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
   const [retryDelaySeconds, setRetryDelaySeconds] = useState(30);
   const [steps, setSteps] = useState<WorkflowStep[]>([defaultStep("container_action")]);
 
+  // Distinct NTFY notifications picker for the keyword field
+  const [topicSamples, setTopicSamples] = useState<NtfyTopicNotificationSample[]>([]);
+  const [samplesTopicLoaded, setSamplesTopicLoaded] = useState<string>("");
+  const [loadingSamples, setLoadingSamples] = useState(false);
+  const [samplesWarning, setSamplesWarning] = useState<string | null>(null);
+  const [showKeywordPicker, setShowKeywordPicker] = useState(false);
+  const keywordPickerRef = useRef<HTMLDivElement | null>(null);
+
   // Simulate incoming NTFY alert state
   const [showSim, setShowSim] = useState(false);
   const [simTopic, setSimTopic] = useState("");
@@ -106,6 +116,55 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
   useEffect(() => {
     load();
   }, [load]);
+
+  const effectiveSampleTopic = (ntfyTopic.trim() || data?.ntfy_listener.topics?.[0] || data?.ntfy_listener.topic || "").trim();
+
+  const fetchTopicSamples = useCallback(async (topic: string) => {
+    const clean = topic.trim();
+    if (!clean) {
+      setTopicSamples([]);
+      setSamplesTopicLoaded("");
+      setSamplesWarning(null);
+      return;
+    }
+    setLoadingSamples(true);
+    setSamplesWarning(null);
+    try {
+      const res = await api.getNtfyTopicSamples(clean);
+      setTopicSamples(res.items || []);
+      setSamplesTopicLoaded(res.topic);
+      setSamplesWarning(res.warning || null);
+    } catch (err: any) {
+      setTopicSamples([]);
+      setSamplesTopicLoaded(clean);
+      setSamplesWarning(err?.message || "Impossible de récupérer les notifications de ce topic.");
+    } finally {
+      setLoadingSamples(false);
+    }
+  }, []);
+
+  // Auto-load distinct notifications when topic is entered/changed in the Workflow Builder
+  useEffect(() => {
+    if (!showBuilder || triggerType !== "ntfy" || !effectiveSampleTopic) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      fetchTopicSamples(effectiveSampleTopic);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [showBuilder, triggerType, effectiveSampleTopic, fetchTopicSamples]);
+
+  // Close keyword notification picker on outside click
+  useEffect(() => {
+    if (!showKeywordPicker) return;
+    const onMouseDown = (ev: MouseEvent) => {
+      if (keywordPickerRef.current && !keywordPickerRef.current.contains(ev.target as Node)) {
+        setShowKeywordPicker(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, [showKeywordPicker]);
 
   const resetBuilder = () => {
     setEditingId(null);
@@ -529,6 +588,22 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                 <>
                   <div>
                     <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                      Topic NTFY (requis pour lister les alertes)
+                    </label>
+                    <input
+                      type="text"
+                      list="wf-ntfy-topics"
+                      value={ntfyTopic}
+                      onChange={(e) => setNtfyTopic(e.target.value)}
+                      placeholder={
+                        listener?.topics?.[0] ? `Par défaut : ${listener.topics[0]}` : "ex: uptime-kuma"
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
                       État notification (UP / DOWN)
                     </label>
                     <select
@@ -541,18 +616,7 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                       <option value="up">Retour UP uniquement</option>
                     </select>
                   </div>
-                  <div>
-                    <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
-                      Mot-clé dans message/titre
-                    </label>
-                    <input
-                      type="text"
-                      value={matchText}
-                      onChange={(e) => setMatchText(e.target.value)}
-                      placeholder="ex: restart-nginx"
-                      className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono"
-                    />
-                  </div>
+
                   <div>
                     <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
                       Tag NTFY requis (optionnel)
@@ -565,18 +629,205 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                       className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono"
                     />
                   </div>
-                  <div className="md:col-span-2">
-                    <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
-                      Topic spécifique (optionnel)
-                    </label>
-                    <input
-                      type="text"
-                      list="wf-ntfy-topics"
-                      value={ntfyTopic}
-                      onChange={(e) => setNtfyTopic(e.target.value)}
-                      placeholder="Sinon topics entrants globaux"
-                      className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-mono"
-                    />
+
+                  <div className="md:col-span-4 relative" ref={keywordPickerRef}>
+                    <div className="flex items-center justify-between mb-1 gap-2">
+                      <label className="block font-medium text-slate-600 dark:text-slate-300">
+                        Mot-clé dans message/titre
+                        {effectiveSampleTopic && (
+                          <span className="ml-1.5 font-normal text-[11px] text-slate-400">
+                            (cliquez pour choisir parmi les notifications distinctes de{" "}
+                            <span className="font-mono text-pf-blue dark:text-pf-blue-light">{effectiveSampleTopic}</span>)
+                          </span>
+                        )}
+                      </label>
+                      {effectiveSampleTopic && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowKeywordPicker(true);
+                            fetchTopicSamples(effectiveSampleTopic);
+                          }}
+                          disabled={loadingSamples}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-pf-blue dark:text-pf-blue-light hover:underline disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${loadingSamples ? "animate-spin" : ""}`} />
+                          Recharger ({topicSamples.length})
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={matchText}
+                        onFocus={() => {
+                          if (effectiveSampleTopic) {
+                            setShowKeywordPicker(true);
+                            if (samplesTopicLoaded !== effectiveSampleTopic && !loadingSamples) {
+                              fetchTopicSamples(effectiveSampleTopic);
+                            }
+                          }
+                        }}
+                        onChange={(e) => {
+                          setMatchText(e.target.value);
+                          if (effectiveSampleTopic) setShowKeywordPicker(true);
+                        }}
+                        placeholder={
+                          effectiveSampleTopic
+                            ? "Sélectionnez une notification ci-dessous ou saisissez un mot-clé..."
+                            : "Renseignez d'abord un topic NTFY pour afficher ses notifications..."
+                        }
+                        className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 pl-2.5 pr-8 py-1.5 font-mono"
+                      />
+                      {effectiveSampleTopic && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !showKeywordPicker;
+                            setShowKeywordPicker(next);
+                            if (next && samplesTopicLoaded !== effectiveSampleTopic) {
+                              fetchTopicSamples(effectiveSampleTopic);
+                            }
+                          }}
+                          aria-label="Afficher les notifications du topic"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                        >
+                          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showKeywordPicker ? "rotate-180" : ""}`} />
+                        </button>
+                      )}
+                    </div>
+
+                    {showKeywordPicker && effectiveSampleTopic && (
+                      <div className="mt-1.5 max-h-64 overflow-y-auto rounded-lg border border-pf-blue/40 bg-white dark:bg-slate-900 shadow-lg divide-y divide-slate-100 dark:divide-slate-800 z-20">
+                        <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                          <span>
+                            Notifications distinctes sur « {effectiveSampleTopic} » ({topicSamples.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowKeywordPicker(false)}
+                            className="text-slate-400 hover:text-slate-200"
+                          >
+                            Fermer ✕
+                          </button>
+                        </div>
+
+                        {loadingSamples ? (
+                          <div className="px-3 py-4 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin text-pf-blue-light" />
+                            Récupération des notifications du topic {effectiveSampleTopic}...
+                          </div>
+                        ) : (
+                          <>
+                            {samplesWarning && (
+                              <div className="px-3 py-1.5 text-[11px] text-amber-600 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/40">
+                                {samplesWarning}
+                              </div>
+                            )}
+                            {(() => {
+                              const needle = matchText.trim().toLowerCase();
+                              const filtered = needle
+                                ? topicSamples.filter((s) =>
+                                    `${s.title} ${s.message} ${s.tags.join(" ")}`.toLowerCase().includes(needle)
+                                  )
+                                : topicSamples;
+                              const displayed = filtered.length > 0 ? filtered : topicSamples;
+
+                              if (displayed.length === 0) {
+                                return (
+                                  <div className="px-3 py-4 text-center text-xs text-slate-500">
+                                    Aucune notification récente trouvée sur ce topic. Vous pouvez saisir un mot-clé manuellement.
+                                  </div>
+                                );
+                              }
+
+                              return displayed.map((sample, sIdx) => {
+                                const firstLine = sample.message.split("\n").find((l) => l.trim())?.trim() || "";
+                                const hasDistinctMessage =
+                                  Boolean(sample.title) && Boolean(firstLine) && firstLine !== sample.title;
+                                return (
+                                  <div
+                                    key={`${sample.title}-${firstLine}-${sIdx}`}
+                                    onClick={() => {
+                                      setMatchText(sample.suggested_keyword);
+                                      setShowKeywordPicker(false);
+                                    }}
+                                    role="button"
+                                    tabIndex={0}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        setMatchText(sample.suggested_keyword);
+                                        setShowKeywordPicker(false);
+                                      }
+                                    }}
+                                    className="px-3 py-2 hover:bg-pf-blue/10 cursor-pointer transition space-y-1"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span
+                                          className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold shrink-0 ${
+                                            sample.state === "down"
+                                              ? "bg-red-100 text-red-700 dark:bg-red-950/70 dark:text-red-300"
+                                              : sample.state === "up"
+                                              ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
+                                              : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                                          }`}
+                                        >
+                                          {sample.state === "down" ? "DOWN" : sample.state === "up" ? "UP" : "INFO"}
+                                        </span>
+                                        <span className="font-semibold text-slate-900 dark:text-white truncate">
+                                          {sample.title || firstLine}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        {hasDistinctMessage && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setMatchText(firstLine.slice(0, 128));
+                                              setShowKeywordPicker(false);
+                                            }}
+                                            title="Utiliser le message comme mot-clé plutôt que le titre"
+                                            className="rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300 hover:border-pf-blue hover:text-pf-blue"
+                                          >
+                                            Prendre message
+                                          </button>
+                                        )}
+                                        {sample.timestamp && (
+                                          <span className="font-mono text-[10px] text-slate-400">
+                                            {formatDate(sample.timestamp)}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                    {sample.message && sample.message !== sample.title && (
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                                        {sample.message}
+                                      </p>
+                                    )}
+                                    {sample.tags.length > 0 && (
+                                      <div className="flex flex-wrap gap-1">
+                                        {sample.tags.map((t) => (
+                                          <span
+                                            key={t}
+                                            className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-500 dark:text-slate-400"
+                                          >
+                                            #{t}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              });
+                            })()}
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </>
               )}

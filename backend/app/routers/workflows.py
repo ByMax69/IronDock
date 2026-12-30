@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.audit import record_audit_event
 from app.core.security import AuthenticatedUser, extract_client_ip, require_role
 from app.models.schemas import (
     NtfyIncomingEvent,
     NtfyIngestResponse,
+    NtfyTopicSamplesResponse,
     WorkflowCreate,
     WorkflowDefinition,
     WorkflowListResponse,
@@ -26,6 +27,15 @@ async def list_workflows(
     services: ServiceContainer = Depends(get_services),
 ) -> WorkflowListResponse:
     return services.workflow_service.list_all()
+
+
+@router.get("/ntfy-samples", response_model=NtfyTopicSamplesResponse)
+async def get_ntfy_topic_samples(
+    topic: str = Query(default="", max_length=64, description="Topic NTFY à inspecter"),
+    _user: AuthenticatedUser = Depends(require_role("operator")),
+    services: ServiceContainer = Depends(get_services),
+) -> NtfyTopicSamplesResponse:
+    return await services.workflow_service.fetch_ntfy_topic_samples(topic=topic)
 
 
 @router.post("", response_model=WorkflowDefinition)
