@@ -11,7 +11,57 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "../api/client";
-import type { NtfyAuthMode, NtfyPriority, NtfySettings } from "../types";
+import type { NtfyAuthMode, NtfyPriority, NtfySettings, NtfyTopicRoutes } from "../types";
+
+const ALERT_MODULE_ROWS: {
+  routeKey: keyof NtfyTopicRoutes;
+  flagKey:
+    | "notify_on_host_alerts"
+    | "notify_on_smart_alerts"
+    | "notify_on_fstab_alerts"
+    | "notify_on_connector_alerts"
+    | "notify_on_container_updates"
+    | "notify_on_workflow_runs";
+  label: string;
+  description: string;
+}[] = [
+  {
+    routeKey: "host",
+    flagKey: "notify_on_host_alerts",
+    label: "Alertes Hôte (CPU & RAM)",
+    description: "Saturation CPU ou mémoire vive ≥ 90 % (anti-spam 15 min)",
+  },
+  {
+    routeKey: "smart",
+    flagKey: "notify_on_smart_alerts",
+    label: "Alertes disques SMART",
+    description: "Température élevée, usure SSD/NVMe ou statut FAILED",
+  },
+  {
+    routeKey: "fstab",
+    flagKey: "notify_on_fstab_alerts",
+    label: "Alertes points de montage (fstab)",
+    description: "Disque démonté, lecture seule (RO) ou saturation partition",
+  },
+  {
+    routeKey: "connectors",
+    flagKey: "notify_on_connector_alerts",
+    label: "Alertes connecteurs (Docker & KVM)",
+    description: "Indisponibilité du socket Docker ou libvirt",
+  },
+  {
+    routeKey: "container_updates",
+    flagKey: "notify_on_container_updates",
+    label: "Mises à jour d'images Docker",
+    description: "Nouvelles images détectées sur registres OCI / Docker Hub / GHCR",
+  },
+  {
+    routeKey: "workflows",
+    flagKey: "notify_on_workflow_runs",
+    label: "Exécutions des Workflows",
+    description: "Compte-rendu de fin d'exécution des traitements automatisés",
+  },
+];
 
 const TOPIC_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 
@@ -80,7 +130,11 @@ export const NtfySettingsPanel: React.FC = () => {
   const removeOutTopic = (topicToRemove: string) => {
     if (!settings) return;
     const next = settings.topics.filter((t) => t !== topicToRemove);
-    setSettings({ ...settings, topics: next, topic: next[0] || "" });
+    const cleanedRoutes: NtfyTopicRoutes = { ...settings.topic_routes };
+    (Object.keys(cleanedRoutes) as (keyof NtfyTopicRoutes)[]).forEach((k) => {
+      if (cleanedRoutes[k] === topicToRemove) cleanedRoutes[k] = "";
+    });
+    setSettings({ ...settings, topics: next, topic: next[0] || "", topic_routes: cleanedRoutes });
   };
 
   const addInTopic = () => {
@@ -132,9 +186,18 @@ export const NtfySettingsPanel: React.FC = () => {
       clear_password: clearPassword,
       priority: settings.priority,
       verify_ssl: settings.verify_ssl,
-      notify_on_alerts: settings.notify_on_alerts,
+      notify_on_alerts:
+        settings.notify_on_host_alerts ||
+        settings.notify_on_smart_alerts ||
+        settings.notify_on_fstab_alerts ||
+        settings.notify_on_connector_alerts,
+      notify_on_host_alerts: settings.notify_on_host_alerts,
+      notify_on_smart_alerts: settings.notify_on_smart_alerts,
+      notify_on_fstab_alerts: settings.notify_on_fstab_alerts,
+      notify_on_connector_alerts: settings.notify_on_connector_alerts,
       notify_on_container_updates: settings.notify_on_container_updates,
       notify_on_workflow_runs: settings.notify_on_workflow_runs,
+      topic_routes: settings.topic_routes,
       incoming_enabled: settings.incoming_enabled,
       incoming_topic: nextInTopics[0] || "",
       incoming_topics: nextInTopics,
@@ -456,39 +519,17 @@ export const NtfySettingsPanel: React.FC = () => {
             )}
           </div>
 
-          {/* Notification routing checkboxes */}
-          <div className="rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 space-y-2">
-            <div className="font-semibold text-slate-700 dark:text-slate-200">
-              Événements déclenchant une notification push
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={settings.notify_on_alerts}
-                  onChange={(e) => setSettings({ ...settings, notify_on_alerts: e.target.checked })}
-                  className="accent-pf-blue"
-                />
-                <span>Alertes hôte, SMART, fstab &amp; connecteurs (anti-spam 15 min)</span>
-              </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={settings.notify_on_container_updates}
-                  onChange={(e) => setSettings({ ...settings, notify_on_container_updates: e.target.checked })}
-                  className="accent-pf-blue"
-                />
-                <span>Nouvelles images Docker détectées</span>
-              </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={settings.notify_on_workflow_runs}
-                  onChange={(e) => setSettings({ ...settings, notify_on_workflow_runs: e.target.checked })}
-                  className="accent-pf-blue"
-                />
-                <span>Compte-rendu d&apos;exécution des Workflows</span>
-              </label>
+          {/* Per-Module Alert Toggles & Topic Routing */}
+          <div className="rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold text-slate-800 dark:text-slate-100">
+                  Alertes &amp; Routage NTFY séparés par module
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Activez chaque catégorie indépendamment et assignez-lui un topic dédié (ou laissez sur tous les topics sortants).
+                </p>
+              </div>
               <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
                 <input
                   type="checkbox"
@@ -496,8 +537,70 @@ export const NtfySettingsPanel: React.FC = () => {
                   onChange={(e) => setSettings({ ...settings, verify_ssl: e.target.checked })}
                   className="accent-pf-blue"
                 />
-                <span>Vérifier le certificat TLS/SSL du serveur NTFY</span>
+                <span>Vérifier TLS/SSL</span>
               </label>
+            </div>
+
+            <div className="divide-y divide-slate-200/80 dark:divide-slate-700/70 rounded border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/40">
+              {ALERT_MODULE_ROWS.map((row) => {
+                const enabled = settings[row.flagKey];
+                const currentRoute = settings.topic_routes[row.routeKey] || "";
+                const routeChoices =
+                  currentRoute && !settings.topics.includes(currentRoute)
+                    ? [currentRoute, ...settings.topics]
+                    : settings.topics;
+                return (
+                  <div
+                    key={row.routeKey}
+                    className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3 py-2.5 ${
+                      enabled ? "" : "opacity-60"
+                    }`}
+                  >
+                    <label className="inline-flex items-start gap-2.5 cursor-pointer min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            [row.flagKey]: e.target.checked,
+                          })
+                        }
+                        className="mt-0.5 h-4 w-4 accent-pf-blue shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-800 dark:text-slate-100">{row.label}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">{row.description}</div>
+                      </div>
+                    </label>
+
+                    <div className="sm:w-56 shrink-0">
+                      <select
+                        disabled={!enabled}
+                        value={currentRoute}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            topic_routes: {
+                              ...settings.topic_routes,
+                              [row.routeKey]: e.target.value,
+                            },
+                          })
+                        }
+                        aria-label={`Topic NTFY pour ${row.label}`}
+                        className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1 font-mono text-[11px] disabled:opacity-50"
+                      >
+                        <option value="">Tous les topics sortants (défaut)</option>
+                        {routeChoices.map((t) => (
+                          <option key={t} value={t}>
+                            Topic : {t}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

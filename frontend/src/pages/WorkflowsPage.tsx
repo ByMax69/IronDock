@@ -71,7 +71,7 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
   const [ntfyTopic, setNtfyTopic] = useState("");
   const [matchText, setMatchText] = useState("");
   const [matchTag, setMatchTag] = useState("");
-  const [alertSource, setAlertSource] = useState<"any" | "smart" | "host" | "libvirt" | "docker">("any");
+  const [alertSource, setAlertSource] = useState<"any" | "smart" | "host" | "fstab" | "libvirt" | "docker">("any");
   const [alertSeverity, setAlertSeverity] = useState<"any" | "warning" | "critical">("critical");
   const [steps, setSteps] = useState<WorkflowStep[]>([defaultStep("container_action")]);
 
@@ -513,8 +513,9 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                       className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5"
                     >
                       <option value="any">Toutes sources</option>
-                      <option value="host">Hôte / fstab</option>
+                      <option value="host">Hôte (CPU &amp; RAM)</option>
                       <option value="smart">SMART disques</option>
+                      <option value="fstab">Points de montage (fstab)</option>
                       <option value="docker">Docker</option>
                       <option value="libvirt">KVM / libvirt</option>
                     </select>

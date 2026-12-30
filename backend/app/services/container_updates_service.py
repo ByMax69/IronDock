@@ -559,10 +559,11 @@ class ContainerUpdatesService:
                         names = ", ".join(f"{i.container_name} ({i.image})" for i in outdated[:6])
                         suffix = f" (+{len(outdated) - 6} autres)" if len(outdated) > 6 else ""
                         await self.ntfy_service.send_notification(
-                            title=f"[IronDock] {len(outdated)} mise(s) à jour Docker disponible(s)",
+                            title=f"[IronDock • Docker] {len(outdated)} mise(s) à jour disponible(s)",
                             message=f"Des images plus récentes ont été détectées : {names}{suffix}.",
                             priority="default",
                             tags=["package", "whale", "irondock"],
+                            topic_override=self.ntfy_service.resolve_topic_override("container_updates"),
                         )
 
                 return self.get_cached()

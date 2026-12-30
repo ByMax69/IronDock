@@ -282,8 +282,8 @@ Format : `application/json` (UTF-8)
 ### 3.4b. Notifications NTFY & Module Workflows
 | Méthode | Endpoint | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/ntfy/settings` | `admin` | Lit la configuration NTFY sortante/entrante (`topics`, `incoming_topics`, secrets write-only via `*_set`, statut live de l'écouteur multi-topics). |
-| `PUT` | `/ntfy/settings` | `admin` | Valide (anti-SSRF et format topics), persiste (`/data/ntfy_settings.json` `0600`) et redémarre l'écouteur NTFY entrant multi-topics. |
+| `GET` | `/ntfy/settings` | `admin` | Lit la configuration NTFY sortante/entrante (`topics`, `incoming_topics`, filtres d'alertes séparés par module `host`/`smart`/`fstab`/`connectors`/`container_updates`/`workflows`, `topic_routes`, secrets write-only via `*_set`, statut live de l'écouteur multi-topics). |
+| `PUT` | `/ntfy/settings` | `admin` | Valide (anti-SSRF, format topics et `topic_routes`), persiste (`/data/ntfy_settings.json` `0600`) et redémarre l'écouteur NTFY entrant multi-topics. |
 | `POST` | `/ntfy/test` | `admin` | Envoie une notification push NTFY de test sur tous les topics configurés ou sur un `topic` ciblé (en-tête `Title` encodé RFC 2047 UTF-8 Base64 si non-ASCII, corps UTF-8). |
 | `GET` | `/workflows` | `viewer+` | Liste les workflows configurés, les 40 dernières exécutions et le statut de l'écouteur NTFY. |
 | `POST` | `/workflows` | `operator+` | Crée un workflow (`manual` / `ntfy` / `alert` + 1 à 10 étapes structurées validées). |

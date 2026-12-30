@@ -27,6 +27,7 @@ from app.models.schemas import (
     NtfySettings,
     NtfySettingsUpdate,
     NtfyTestResponse,
+    NtfyTopicRoutes,
 )
 
 logger = logging.getLogger("irondock.ntfy")
@@ -132,8 +133,20 @@ class NtfyService:
             "priority": "default",
             "verify_ssl": True,
             "notify_on_alerts": True,
+            "notify_on_host_alerts": True,
+            "notify_on_smart_alerts": True,
+            "notify_on_fstab_alerts": True,
+            "notify_on_connector_alerts": True,
             "notify_on_container_updates": True,
             "notify_on_workflow_runs": False,
+            "topic_routes": {
+                "host": "",
+                "smart": "",
+                "fstab": "",
+                "connectors": "",
+                "container_updates": "",
+                "workflows": "",
+            },
             "incoming_enabled": False,
             "incoming_topic": "",
             "incoming_topics": [],
@@ -150,11 +163,22 @@ class NtfyService:
             raw = json.loads(self._file.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 self._state.update(raw)
-                # Backward compatibility migration from single topic -> list of topics
+                # Backward compatibility migration from single topic / bundled alerts -> per-module alerts & routes
                 if not self._state.get("topics") and self._state.get("topic"):
                     self._state["topics"] = [str(self._state["topic"])]
                 if not self._state.get("incoming_topics") and self._state.get("incoming_topic"):
                     self._state["incoming_topics"] = [str(self._state["incoming_topic"])]
+                legacy_alerts = bool(raw.get("notify_on_alerts", True))
+                for k in (
+                    "notify_on_host_alerts",
+                    "notify_on_smart_alerts",
+                    "notify_on_fstab_alerts",
+                    "notify_on_connector_alerts",
+                ):
+                    if k not in raw:
+                        self._state[k] = legacy_alerts
+                if not isinstance(self._state.get("topic_routes"), dict):
+                    self._state["topic_routes"] = NtfyTopicRoutes().model_dump()
         except Exception as exc:
             logger.warning("Could not load NTFY settings (%s): %s", self._file, exc)
 
@@ -187,6 +211,12 @@ class NtfyService:
         if not incoming_topics and self._state.get("incoming_topic"):
             incoming_topics = [str(self._state["incoming_topic"])]
 
+        host_al = bool(self._state.get("notify_on_host_alerts", True))
+        smart_al = bool(self._state.get("notify_on_smart_alerts", True))
+        fstab_al = bool(self._state.get("notify_on_fstab_alerts", True))
+        conn_al = bool(self._state.get("notify_on_connector_alerts", True))
+        routes = NtfyTopicRoutes.model_validate(self._state.get("topic_routes") or {})
+
         return NtfySettings(
             enabled=bool(self._state["enabled"]),
             server_url=str(self._state["server_url"]),
@@ -198,9 +228,14 @@ class NtfyService:
             password_set=bool(self._state["password"]),
             priority=self._state["priority"],
             verify_ssl=bool(self._state["verify_ssl"]),
-            notify_on_alerts=bool(self._state["notify_on_alerts"]),
+            notify_on_alerts=host_al or smart_al or fstab_al or conn_al,
+            notify_on_host_alerts=host_al,
+            notify_on_smart_alerts=smart_al,
+            notify_on_fstab_alerts=fstab_al,
+            notify_on_connector_alerts=conn_al,
             notify_on_container_updates=bool(self._state["notify_on_container_updates"]),
             notify_on_workflow_runs=bool(self._state["notify_on_workflow_runs"]),
+            topic_routes=routes,
             incoming_enabled=bool(self._state["incoming_enabled"]),
             incoming_topic=incoming_topics[0] if incoming_topics else "",
             incoming_topics=incoming_topics,
@@ -219,8 +254,24 @@ class NtfyService:
                 else ([payload.incoming_topic] if payload.incoming_topic else [])
             )
             incoming_topics = validate_ntfy_topics(raw_in, allow_empty=not payload.incoming_enabled)
+            raw_routes = payload.topic_routes or NtfyTopicRoutes.model_validate(self._state.get("topic_routes") or {})
+            validated_routes = NtfyTopicRoutes(
+                host=validate_ntfy_topic(raw_routes.host, allow_empty=True),
+                smart=validate_ntfy_topic(raw_routes.smart, allow_empty=True),
+                fstab=validate_ntfy_topic(raw_routes.fstab, allow_empty=True),
+                connectors=validate_ntfy_topic(raw_routes.connectors, allow_empty=True),
+                container_updates=validate_ntfy_topic(raw_routes.container_updates, allow_empty=True),
+                workflows=validate_ntfy_topic(raw_routes.workflows, allow_empty=True),
+            )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        host_al = bool(payload.notify_on_alerts if payload.notify_on_host_alerts is None else payload.notify_on_host_alerts)
+        smart_al = bool(payload.notify_on_alerts if payload.notify_on_smart_alerts is None else payload.notify_on_smart_alerts)
+        fstab_al = bool(payload.notify_on_alerts if payload.notify_on_fstab_alerts is None else payload.notify_on_fstab_alerts)
+        conn_al = bool(
+            payload.notify_on_alerts if payload.notify_on_connector_alerts is None else payload.notify_on_connector_alerts
+        )
 
         self._state["enabled"] = bool(payload.enabled)
         self._state["server_url"] = server_url
@@ -230,9 +281,14 @@ class NtfyService:
         self._state["username"] = (payload.username or "").strip()[:128]
         self._state["priority"] = payload.priority
         self._state["verify_ssl"] = bool(payload.verify_ssl)
-        self._state["notify_on_alerts"] = bool(payload.notify_on_alerts)
+        self._state["notify_on_host_alerts"] = host_al
+        self._state["notify_on_smart_alerts"] = smart_al
+        self._state["notify_on_fstab_alerts"] = fstab_al
+        self._state["notify_on_connector_alerts"] = conn_al
+        self._state["notify_on_alerts"] = host_al or smart_al or fstab_al or conn_al
         self._state["notify_on_container_updates"] = bool(payload.notify_on_container_updates)
         self._state["notify_on_workflow_runs"] = bool(payload.notify_on_workflow_runs)
+        self._state["topic_routes"] = validated_routes.model_dump()
         self._state["incoming_enabled"] = bool(payload.incoming_enabled)
         self._state["incoming_topics"] = incoming_topics
         self._state["incoming_topic"] = incoming_topics[0] if incoming_topics else ""
@@ -403,26 +459,69 @@ class NtfyService:
             server_url=server_url,
         )
 
+    @staticmethod
+    def classify_alert_category(alert: HostAlert) -> str:
+        if alert.source == "smart":
+            return "smart"
+        if alert.source == "fstab" or alert.id.startswith("mount-"):
+            return "fstab"
+        if alert.source in {"libvirt", "docker"}:
+            return "connectors"
+        return "host"
+
+    def is_category_enabled(self, category: str) -> bool:
+        if not self._state.get("enabled"):
+            return False
+        mapping = {
+            "host": "notify_on_host_alerts",
+            "smart": "notify_on_smart_alerts",
+            "fstab": "notify_on_fstab_alerts",
+            "connectors": "notify_on_connector_alerts",
+            "container_updates": "notify_on_container_updates",
+            "workflows": "notify_on_workflow_runs",
+        }
+        key = mapping.get(category)
+        return bool(self._state.get(key, False)) if key else False
+
+    def resolve_topic_override(self, category: str) -> str | None:
+        routes = self._state.get("topic_routes") or {}
+        if isinstance(routes, dict):
+            val = str(routes.get(category) or "").strip()
+            if val:
+                return val
+        return None
+
     async def notify_alerts(self, alerts: list[HostAlert]) -> None:
-        if not self.notify_on_alerts or not alerts:
+        if not self._state.get("enabled") or not alerts:
             return
         now = time.monotonic()
         # Clean stale cooldown records
         self._alert_sent_ts = {
             k: ts for k, ts in self._alert_sent_ts.items() if (now - ts) < ALERT_COOLDOWN_SECONDS
         }
+        category_labels = {
+            "host": "Hôte",
+            "smart": "SMART",
+            "fstab": "fstab",
+            "connectors": "Connecteur",
+        }
         for alert in alerts:
             if alert.severity not in {"warning", "critical"}:
                 continue
-            fingerprint = f"{alert.id}:{alert.severity}:{alert.message}"
+            category = self.classify_alert_category(alert)
+            if not self.is_category_enabled(category):
+                continue
+            fingerprint = f"{category}:{alert.id}:{alert.severity}:{alert.message}"
             if fingerprint in self._alert_sent_ts:
                 continue
             self._alert_sent_ts[fingerprint] = now
             prio: NtfyPriority = "high" if alert.severity == "critical" else "default"
-            tags = ["rotating_light" if alert.severity == "critical" else "warning", alert.source, "irondock"]
+            tags = ["rotating_light" if alert.severity == "critical" else "warning", category, "irondock"]
+            label = category_labels.get(category, alert.source)
             await self.send_notification(
-                title=f"[IronDock] {alert.title}",
-                message=f"{alert.message}\nSource : {alert.source} • Niveau : {alert.severity.upper()} • {datetime.now(timezone.utc).strftime('%H:%M UTC')}",
+                title=f"[IronDock • {label}] {alert.title}",
+                message=f"{alert.message}\nModule : {label} • Niveau : {alert.severity.upper()} • {datetime.now(timezone.utc).strftime('%H:%M UTC')}",
                 priority=prio,
                 tags=tags,
+                topic_override=self.resolve_topic_override(category),
             )

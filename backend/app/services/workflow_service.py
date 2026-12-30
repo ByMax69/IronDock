@@ -473,10 +473,11 @@ class WorkflowService:
 
         if self.ntfy_service.notify_on_workflow_runs and not any(s.action_type == "ntfy_notify" for s in wf.steps):
             await self.ntfy_service.send_notification(
-                title=f"[Workflow] {wf.name} — {'OK' if overall == 'success' else 'ERREUR'}",
+                title=f"[IronDock • Workflow] {wf.name} — {'OK' if overall == 'success' else 'ERREUR'}",
                 message=f"Déclencheur : {triggered_by}\n{summary}",
                 priority="high" if overall == "error" else "default",
                 tags=["white_check_mark" if overall == "success" else "x", "irondock"],
+                topic_override=self.ntfy_service.resolve_topic_override("workflows"),
             )
 
         return record

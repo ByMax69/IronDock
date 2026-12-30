@@ -326,7 +326,7 @@ class ResourceCounters(BaseModel):
 class HostAlert(BaseModel):
     id: str
     severity: Literal["warning", "critical", "info"]
-    source: Literal["smart", "host", "libvirt", "docker"]
+    source: Literal["smart", "host", "fstab", "libvirt", "docker"]
     title: str
     message: str
 
@@ -798,6 +798,15 @@ class NtfyListenerStatus(BaseModel):
     events_received: int = 0
 
 
+class NtfyTopicRoutes(BaseModel):
+    host: str = Field(default="", max_length=64)
+    smart: str = Field(default="", max_length=64)
+    fstab: str = Field(default="", max_length=64)
+    connectors: str = Field(default="", max_length=64)
+    container_updates: str = Field(default="", max_length=64)
+    workflows: str = Field(default="", max_length=64)
+
+
 class NtfySettings(BaseModel):
     enabled: bool = False
     server_url: str = Field(default="https://ntfy.sh", max_length=256)
@@ -810,8 +819,13 @@ class NtfySettings(BaseModel):
     priority: NtfyPriority = "default"
     verify_ssl: bool = True
     notify_on_alerts: bool = True
+    notify_on_host_alerts: bool = True
+    notify_on_smart_alerts: bool = True
+    notify_on_fstab_alerts: bool = True
+    notify_on_connector_alerts: bool = True
     notify_on_container_updates: bool = True
     notify_on_workflow_runs: bool = False
+    topic_routes: NtfyTopicRoutes = Field(default_factory=NtfyTopicRoutes)
     incoming_enabled: bool = False
     incoming_topic: str = Field(default="", max_length=64)
     incoming_topics: list[str] = Field(default_factory=list, max_length=20)
@@ -833,8 +847,13 @@ class NtfySettingsUpdate(BaseModel):
     priority: NtfyPriority = "default"
     verify_ssl: bool = True
     notify_on_alerts: bool = True
+    notify_on_host_alerts: bool | None = None
+    notify_on_smart_alerts: bool | None = None
+    notify_on_fstab_alerts: bool | None = None
+    notify_on_connector_alerts: bool | None = None
     notify_on_container_updates: bool = True
     notify_on_workflow_runs: bool = False
+    topic_routes: NtfyTopicRoutes | None = None
     incoming_enabled: bool = False
     incoming_topic: str = Field(default="", max_length=64)
     incoming_topics: list[str] | None = Field(default=None, max_length=20)
@@ -878,7 +897,7 @@ class WorkflowTrigger(BaseModel):
     ntfy_topic: str = Field(default="", max_length=64)
     match_text: str = Field(default="", max_length=128)
     match_tag: str = Field(default="", max_length=64)
-    alert_source: Literal["any", "smart", "host", "libvirt", "docker"] = "any"
+    alert_source: Literal["any", "smart", "host", "fstab", "libvirt", "docker"] = "any"
     alert_severity: Literal["any", "warning", "critical"] = "critical"
 
 

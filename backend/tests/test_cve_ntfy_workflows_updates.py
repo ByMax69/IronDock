@@ -354,6 +354,92 @@ def test_ntfy_multi_topics_add_remove_and_workflow_dispatch(client: TestClient) 
     assert miss.json()["matched_workflows"] == 0
 
 
+def test_ntfy_per_module_alert_separation_and_topic_routing(client: TestClient) -> None:
+    """Verify host, SMART, fstab, and connector alerts can be toggled and routed to separate NTFY topics."""
+    import asyncio
+    from app.models.schemas import HostAlert
+
+    admin_h = _login_headers(client, "admin", "admin123!")
+
+    # Reject invalid routed topic
+    bad_route = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topics": ["alerts-default"],
+            "topic_routes": {"fstab": "../bad-topic"},
+        },
+        headers=admin_h,
+    )
+    assert bad_route.status_code == 400
+
+    # Save per-module flags (SMART disabled, Host + fstab enabled with separate topics)
+    saved = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topics": ["alerts-host", "alerts-smart", "alerts-fstab"],
+            "notify_on_host_alerts": True,
+            "notify_on_smart_alerts": False,
+            "notify_on_fstab_alerts": True,
+            "notify_on_connector_alerts": False,
+            "notify_on_container_updates": True,
+            "notify_on_workflow_runs": False,
+            "topic_routes": {
+                "host": "alerts-host",
+                "smart": "alerts-smart",
+                "fstab": "alerts-fstab",
+                "connectors": "",
+                "container_updates": "",
+                "workflows": "",
+            },
+        },
+        headers=admin_h,
+    )
+    assert saved.status_code == 200
+    body = saved.json()
+    assert body["notify_on_host_alerts"] is True
+    assert body["notify_on_smart_alerts"] is False
+    assert body["notify_on_fstab_alerts"] is True
+    assert body["notify_on_connector_alerts"] is False
+    assert body["topic_routes"]["host"] == "alerts-host"
+    assert body["topic_routes"]["fstab"] == "alerts-fstab"
+
+    # Spy on NtfyService.send_notification to verify exact filtering & per-module topic routing
+    ntfy_svc = client.app.state.services.ntfy_service
+    sent_calls: list[dict] = []
+
+    async def fake_send(**kwargs):
+        sent_calls.append(kwargs)
+        return True, "ok"
+
+    original_send = ntfy_svc.send_notification
+    ntfy_svc.send_notification = fake_send  # type: ignore[assignment]
+    try:
+        asyncio.run(
+            ntfy_svc.notify_alerts(
+                [
+                    HostAlert(id="host-cpu", severity="critical", source="host", title="CPU", message="95%"),
+                    HostAlert(id="smart-/dev/sda", severity="critical", source="smart", title="SMART", message="Temp 65C"),
+                    HostAlert(id="mount-/data", severity="critical", source="fstab", title="Mount", message="Unmounted"),
+                    HostAlert(id="docker-offline", severity="warning", source="docker", title="Docker", message="Down"),
+                ]
+            )
+        )
+    finally:
+        ntfy_svc.send_notification = original_send  # type: ignore[assignment]
+
+    # Only host & fstab should be sent (smart & connectors are disabled), each to its routed topic!
+    assert len(sent_calls) == 2
+    by_topic = {c["topic_override"]: c for c in sent_calls}
+    assert "alerts-host" in by_topic
+    assert "Hôte" in by_topic["alerts-host"]["title"]
+    assert "alerts-fstab" in by_topic
+    assert "fstab" in by_topic["alerts-fstab"]["title"]
+
+
 def test_ntfy_utf8_title_header_encoded_as_ascii_rfc2047() -> None:
     """Verify non-ASCII NTFY titles (e.g. em-dash '—', French accents) encode to RFC 2047 ASCII for httpx."""
     from email.header import decode_header

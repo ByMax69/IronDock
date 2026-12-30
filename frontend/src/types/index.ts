@@ -300,7 +300,7 @@ export interface ResourceCounters {
 export interface HostAlert {
   id: string;
   severity: "warning" | "critical" | "info";
-  source: "smart" | "host" | "libvirt" | "docker";
+  source: "smart" | "host" | "fstab" | "libvirt" | "docker";
   title: string;
   message: string;
 }
@@ -697,6 +697,15 @@ export interface NtfyListenerStatus {
   events_received: number;
 }
 
+export interface NtfyTopicRoutes {
+  host: string;
+  smart: string;
+  fstab: string;
+  connectors: string;
+  container_updates: string;
+  workflows: string;
+}
+
 export interface NtfySettings {
   enabled: boolean;
   server_url: string;
@@ -709,8 +718,13 @@ export interface NtfySettings {
   priority: NtfyPriority;
   verify_ssl: boolean;
   notify_on_alerts: boolean;
+  notify_on_host_alerts: boolean;
+  notify_on_smart_alerts: boolean;
+  notify_on_fstab_alerts: boolean;
+  notify_on_connector_alerts: boolean;
   notify_on_container_updates: boolean;
   notify_on_workflow_runs: boolean;
+  topic_routes: NtfyTopicRoutes;
   incoming_enabled: boolean;
   incoming_topic: string;
   incoming_topics: string[];
@@ -732,8 +746,13 @@ export interface NtfySettingsUpdate {
   priority: NtfyPriority;
   verify_ssl: boolean;
   notify_on_alerts: boolean;
+  notify_on_host_alerts: boolean;
+  notify_on_smart_alerts: boolean;
+  notify_on_fstab_alerts: boolean;
+  notify_on_connector_alerts: boolean;
   notify_on_container_updates: boolean;
   notify_on_workflow_runs: boolean;
+  topic_routes: NtfyTopicRoutes;
   incoming_enabled: boolean;
   incoming_topic: string;
   incoming_topics: string[];
@@ -765,7 +784,7 @@ export interface WorkflowTrigger {
   ntfy_topic: string;
   match_text: string;
   match_tag: string;
-  alert_source: "any" | "smart" | "host" | "libvirt" | "docker";
+  alert_source: "any" | "smart" | "host" | "fstab" | "libvirt" | "docker";
   alert_severity: "any" | "warning" | "critical";
 }
 

@@ -123,7 +123,7 @@ class TelemetryHub:
                         HostAlert(
                             id=f"mount-{m.mountpoint}",
                             severity="critical" if m.status in {"UNMOUNTED", "CRITICAL"} else "warning",
-                            source="host",
+                            source="fstab",
                             title=f"Montage {m.mountpoint} ({m.device})",
                             message="; ".join(m.alerts) or f"Statut montage {m.status}",
                         )

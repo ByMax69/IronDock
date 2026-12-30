@@ -387,11 +387,13 @@ export const ControlPlaneDashboard: React.FC<ControlPlaneDashboardProps> = ({
     .slice(0, 2);
 
   // Feed for Recent Activity & Alerts (real alerts + live operational status bullets so panel stays rich)
+  const alertSourceTag = (src: string) =>
+    src === "smart" ? "[SMART]" : src === "fstab" ? "[fstab]" : src === "host" ? "[Hôte]" : src === "docker" ? "[Docker]" : "[KVM]";
   const activityFeed: { id: string; dot: string; text: string }[] = [
     ...alerts.slice(0, 4).map((a) => ({
       id: a.id,
       dot: a.severity === "critical" ? "bg-red-500" : a.severity === "warning" ? "bg-amber-400" : "bg-sky-400",
-      text: `${a.title} : ${a.message}`,
+      text: `${alertSourceTag(a.source)} ${a.title} : ${a.message}`,
     })),
   ];
   if (activityFeed.length < 3) {

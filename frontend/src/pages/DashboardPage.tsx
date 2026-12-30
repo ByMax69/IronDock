@@ -370,17 +370,32 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             Alertes actives ({alerts.length})
           </div>
           <div className="space-y-1">
-            {alerts.map((a) => (
-              <div key={a.id} className="text-xs text-amber-900 dark:text-amber-100 flex items-center gap-2">
-                <span
-                  className={`inline-block h-2 w-2 rounded-full ${
-                    a.severity === "critical" ? "bg-pf-danger" : "bg-pf-warning"
-                  }`}
-                />
-                <span className="font-semibold">{a.title} :</span>
-                <span>{a.message}</span>
-              </div>
-            ))}
+            {alerts.map((a) => {
+              const srcLabel =
+                a.source === "smart"
+                  ? "SMART"
+                  : a.source === "fstab"
+                  ? "FSTAB"
+                  : a.source === "host"
+                  ? "HÔTE"
+                  : a.source === "docker"
+                  ? "DOCKER"
+                  : "KVM";
+              return (
+                <div key={a.id} className="text-xs text-amber-900 dark:text-amber-100 flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${
+                      a.severity === "critical" ? "bg-pf-danger" : "bg-pf-warning"
+                    }`}
+                  />
+                  <span className="rounded bg-amber-200/80 dark:bg-amber-900/70 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-900 dark:text-amber-200">
+                    {srcLabel}
+                  </span>
+                  <span className="font-semibold">{a.title} :</span>
+                  <span>{a.message}</span>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
