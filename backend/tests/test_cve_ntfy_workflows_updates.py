@@ -936,3 +936,82 @@ def test_workflow_ntfy_listener_auto_topic_matching_and_diagnostics(client: Test
     assert hit_res.status_code == 200
     assert hit_res.json()["matched_workflows"] == 1
     assert hit_res.json()["runs"][0]["workflow_name"] == "Relance Plex panne"
+
+
+def test_ntfy_settings_test_push_triggers_title_message_and_combined_workflows(client: TestClient) -> None:
+    """Verify 'Tester NTFY' in Settings triggers workflows matching title (em-dash/hyphen), message (accents), and both."""
+    admin_h = _login_headers(client, "admin", "admin123!")
+    op_h = _login_headers(client, "operator", "operator123!")
+
+    # Configure NTFY outgoing + incoming on the same topic (no shared secret)
+    cfg = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topics": ["test-roundtrip"],
+            "incoming_enabled": True,
+            "incoming_topics": ["test-roundtrip"],
+        },
+        headers=admin_h,
+    )
+    assert cfg.status_code == 200
+
+    # Create 3 workflows testing title-only (with ASCII '-' vs '—'), message-only (without accents), and title+message
+    wf_specs = [
+        ("Match Titre tiret", "IronDock - Test NTFY"),
+        ("Match Message sans accent", "envoyee depuis les parametres IronDock"),
+        ("Match Titre et Message", "Test NTFY Notification push de test"),
+    ]
+    wf_ids: list[str] = []
+    for name, kw in wf_specs:
+        r = client.post(
+            "/api/v1/workflows",
+            json={
+                "name": name,
+                "enabled": True,
+                "trigger": {
+                    "type": "ntfy",
+                    "ntfy_topic": "test-roundtrip",
+                    "ntfy_state": "any",
+                    "match_text": kw,
+                },
+                "steps": [{"action_type": "smart_refresh", "target": "", "params": {}}],
+            },
+            headers=op_h,
+        )
+        assert r.status_code == 200
+        wf_ids.append(r.json()["id"])
+
+    # Simulate Settings "Tester NTFY" sequence: save unchanged settings then POST /api/v1/ntfy/test
+    re_save = client.put(
+        "/api/v1/ntfy/settings",
+        json={
+            "enabled": True,
+            "server_url": "https://ntfy.sh",
+            "topics": ["test-roundtrip"],
+            "incoming_enabled": True,
+            "incoming_topics": ["test-roundtrip"],
+        },
+        headers=admin_h,
+    )
+    assert re_save.status_code == 200
+
+    test_push = client.post(
+        "/api/v1/ntfy/test",
+        json={
+            "title": "IronDock — Test NTFY",
+            "message": "Notification push de test envoyée depuis les paramètres IronDock.",
+            "topic": "test-roundtrip",
+        },
+        headers=admin_h,
+    )
+    assert test_push.status_code == 200
+    assert test_push.json()["status"] == "ok"
+
+    # All 3 workflows (title, message, combined) MUST have executed once!
+    listing = client.get("/api/v1/workflows", headers=op_h).json()
+    by_id = {w["id"]: w for w in listing["workflows"]}
+    for wf_id in wf_ids:
+        assert by_id[wf_id]["run_count"] == 1
+        assert by_id[wf_id]["last_status"] == "success"

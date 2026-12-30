@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Awaitable, Callable
 from email.header import decode_header
 import json
@@ -117,11 +118,25 @@ def _decode_rfc2047(raw: str) -> str:
         return val
 
 
+_DASH_TRANSLATE = str.maketrans({
+    "\u2014": "-",  # em-dash —
+    "\u2013": "-",  # en-dash –
+    "\u2012": "-",  # figure dash ‒
+    "\u2011": "-",  # non-breaking hyphen ‑
+    "\u2212": "-",  # minus sign −
+    "\u2019": "'",  # right single quotation mark ’
+    "\u2018": "'",  # left single quotation mark ‘
+    "\u201c": '"',  # left double quotation mark “
+    "\u201d": '"',  # right double quotation mark ”
+})
+
+
 def _normalize_match_text(text: str) -> tuple[str, str]:
-    """Return (collapsed_lower, accent_folded_lower) for resilient substring matching."""
+    """Return (collapsed_lower, accent_and_punctuation_folded_lower) for resilient title/message matching."""
     collapsed = re.sub(r"\s+", " ", (text or "")).strip().lower()
+    punct_folded = collapsed.translate(_DASH_TRANSLATE)
     folded = "".join(
-        ch for ch in unicodedata.normalize("NFKD", collapsed) if unicodedata.category(ch) != "Mn"
+        ch for ch in unicodedata.normalize("NFKD", punct_folded) if unicodedata.category(ch) != "Mn"
     )
     return collapsed, folded
 
@@ -252,6 +267,9 @@ class WorkflowService:
         self._lock = asyncio.Lock()
         self._listener_task: asyncio.Task[None] | None = None
         self._listener_topics: list[str] = []
+        self._listener_signature: tuple | None = None
+        self._listener_ready_event: asyncio.Event | None = None
+        self._seen_ntfy_ids: deque[str] = deque(maxlen=500)
         self._dispatch_tasks: set[asyncio.Task[None]] = set()
         self._on_workflow_executed: Callable[[], Awaitable[None]] | None = None
         self._alert_cooldowns: dict[str, float] = {}
@@ -743,10 +761,18 @@ class WorkflowService:
             return False, f"topic '{evt_topic}' hors topics globaux ({', '.join(global_topics)})"
 
         decoded_title = _decode_rfc2047(event.title)
-        hay_raw, hay_folded = _normalize_match_text(f"{decoded_title} {event.message}")
+        clean_message = _strip_secret_lines(event.message)
         needle_raw, needle_folded = _normalize_match_text(wf.trigger.match_text)
-        if needle_raw and needle_raw not in hay_raw and needle_folded not in hay_folded:
-            return False, f"mot-clé '{wf.trigger.match_text.strip()}' absent du titre/message"
+        if needle_raw:
+            candidates = [
+                _normalize_match_text(decoded_title),
+                _normalize_match_text(clean_message),
+                _normalize_match_text(event.message),
+                _normalize_match_text(f"{decoded_title} {clean_message}"),
+                _normalize_match_text(f"{decoded_title} {event.message}"),
+            ]
+            if not any((needle_raw in raw_c or needle_folded in folded_c) for raw_c, folded_c in candidates):
+                return False, f"mot-clé '{wf.trigger.match_text.strip()}' absent du titre/message"
 
         raw_tag_filter = wf.trigger.match_tag.strip()
         if raw_tag_filter:
@@ -1022,6 +1048,8 @@ class WorkflowService:
             except asyncio.CancelledError:
                 pass
         self._listener_task = None
+        self._listener_signature = None
+        self._listener_ready_event = None
         for task in list(self._dispatch_tasks):
             if not task.done():
                 task.cancel()
@@ -1030,11 +1058,51 @@ class WorkflowService:
         st.connected = False
         self.ntfy_service.set_listener_status(st)
 
-    async def restart_listener(self) -> None:
-        await self.stop()
+    async def wait_listener_ready(self, timeout: float = 2.5) -> bool:
+        """Wait until the live NTFY listener stream has confirmed subscription (avoids test-push race)."""
+        ev = self._listener_ready_event
+        if ev is None:
+            return self.ntfy_service.get_listener_status().connected
+        if ev.is_set():
+            return True
+        try:
+            await asyncio.wait_for(ev.wait(), timeout=timeout)
+            return True
+        except asyncio.TimeoutError:
+            return self.ntfy_service.get_listener_status().connected
+
+    async def restart_listener(self, *, force: bool = False) -> None:
         enabled, server_url, configured_topics, verify_ssl, auth_headers = self.ntfy_service.get_incoming_stream_config()
+        clean_server = server_url.rstrip("/")
         topics = self._effective_listener_topics(configured_topics)
+        signature = (
+            bool(enabled and topics),
+            clean_server,
+            tuple(topics),
+            bool(verify_ssl),
+            tuple(sorted(auth_headers.items())),
+        )
+
+        # Keep existing live stream untouched when config has not changed and listener is already connected
+        if (
+            not force
+            and signature == self._listener_signature
+            and signature[0]
+            and (
+                self.settings.mock_mode
+                or self.settings.irondock_env == "test"
+                or (
+                    self._listener_task is not None
+                    and not self._listener_task.done()
+                    and self.ntfy_service.get_listener_status().connected
+                )
+            )
+        ):
+            return
+
+        await self.stop()
         self._listener_topics = list(topics)
+        self._listener_signature = signature
         prev = self.ntfy_service.get_listener_status()
         joined_topics = ", ".join(topics)
         st = NtfyListenerStatus(
@@ -1051,16 +1119,22 @@ class WorkflowService:
             self.ntfy_service.set_listener_status(st)
             return
 
+        ready_event = asyncio.Event()
+        self._listener_ready_event = ready_event
+
         if self.settings.mock_mode or self.settings.irondock_env == "test":
             st.connected = True
             self.ntfy_service.set_listener_status(st)
+            ready_event.set()
             return
 
         self.ntfy_service.set_listener_status(st)
         self._listener_task = asyncio.create_task(
-            self._ntfy_listener_loop(server_url.rstrip("/"), topics, verify_ssl, auth_headers),
+            self._ntfy_listener_loop(clean_server, topics, verify_ssl, auth_headers, ready_event),
             name="irondock-ntfy-listener",
         )
+        # Wait briefly so NTFY confirms subscription ('open' event) before callers send test notifications
+        await self.wait_listener_ready(timeout=3.0)
 
     def _spawn_stream_ingest(self, event: NtfyIncomingEvent) -> None:
         async def _runner() -> None:
@@ -1079,6 +1153,7 @@ class WorkflowService:
         topics: list[str],
         verify_ssl: bool,
         auth_headers: dict[str, str],
+        ready_event: asyncio.Event | None = None,
     ) -> None:
         backoff = 2.0
         topics_path = ",".join(topics)
@@ -1120,8 +1195,23 @@ class WorkflowService:
                                     frame = json.loads(line)
                                 except json.JSONDecodeError:
                                     continue
-                                if frame.get("event") != "message":
+                                event_kind = frame.get("event")
+                                if event_kind == "open":
+                                    if ready_event is not None:
+                                        ready_event.set()
                                     continue
+                                if event_kind != "message":
+                                    if ready_event is not None:
+                                        ready_event.set()
+                                    continue
+                                if ready_event is not None:
+                                    ready_event.set()
+
+                                frame_id = str(frame.get("id") or "").strip()
+                                if frame_id:
+                                    if frame_id in self._seen_ntfy_ids:
+                                        continue
+                                    self._seen_ntfy_ids.append(frame_id)
                                 # Optional shared-secret validation inside incoming NTFY messages
                                 raw_msg = str(frame.get("message") or "")
                                 raw_title = _decode_rfc2047(str(frame.get("title") or ""))

@@ -8,7 +8,13 @@ from fastapi import APIRouter, Depends, Request
 
 from app.core.audit import record_audit_event
 from app.core.security import AuthenticatedUser, extract_client_ip, require_role
-from app.models.schemas import NtfySettings, NtfySettingsUpdate, NtfyTestRequest, NtfyTestResponse
+from app.models.schemas import (
+    NtfyIncomingEvent,
+    NtfySettings,
+    NtfySettingsUpdate,
+    NtfyTestRequest,
+    NtfyTestResponse,
+)
 from app.services.container import ServiceContainer, get_services
 
 router = APIRouter(prefix="/api/v1/ntfy", tags=["ntfy"])
@@ -49,12 +55,34 @@ async def test_ntfy_notification(
     user: AuthenticatedUser = Depends(require_role("admin")),
     services: ServiceContainer = Depends(get_services),
 ) -> NtfyTestResponse:
+    # Ensure any recently restarted NTFY listener has confirmed subscription before publishing the test message
+    await services.workflow_service.wait_listener_ready(timeout=2.5)
+
     res = await services.ntfy_service.send_test(
         title=body.title,
         message=body.message,
         priority=body.priority,
         topic=body.topic,
     )
+
+    # In demo/mock mode there is no remote NTFY broker pushing back over HTTP; mirror the test event locally
+    # onto subscribed incoming topics when incoming NTFY is enabled without an incompatible shared secret.
+    if res.status == "ok" and (services.settings.mock_mode or services.settings.irondock_env == "test"):
+        st = services.ntfy_service.get_listener_status()
+        if st.enabled and st.topics and not services.ntfy_service.has_incoming_secret():
+            for t in res.topics:
+                if t in st.topics:
+                    await services.workflow_service.ingest_ntfy_event(
+                        NtfyIncomingEvent(
+                            topic=t,
+                            title=body.title,
+                            message=body.message,
+                            tags=["white_check_mark", "irondock"],
+                            priority=body.priority or "default",
+                        ),
+                        triggered_by=f"ntfy:{t}",
+                    )
+
     record_audit_event(
         actor=user.username,
         role=user.role,

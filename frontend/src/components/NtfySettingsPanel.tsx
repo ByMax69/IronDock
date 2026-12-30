@@ -247,6 +247,15 @@ export const NtfySettingsPanel: React.FC = () => {
         topic: singleTopic,
       });
       setToast({ type: res.status === "ok" ? "ok" : "err", msg: res.message });
+      if (res.status === "ok") {
+        // Refresh listener status shortly after the test push so incoming reception & workflow match diagnostics appear live
+        window.setTimeout(() => {
+          api
+            .getNtfySettings()
+            .then((fresh) => setSettings((prev) => (prev ? { ...prev, listener_status: fresh.listener_status } : fresh)))
+            .catch(() => undefined);
+        }, 1200);
+      }
     } catch (err: any) {
       setToast({ type: "err", msg: err?.message || "Échec de l'envoi de test NTFY." });
     } finally {
