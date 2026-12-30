@@ -84,6 +84,19 @@ def _sanitize_header_value(val: str, max_len: int = 200) -> str:
     return SAFE_HEADER_RE.sub(" ", val or "").strip()[:max_len]
 
 
+def _encode_ntfy_header(val: str, max_len: int = 200) -> str:
+    """Return an ASCII-safe HTTP header value using RFC 2047 UTF-8 Base64 when non-ASCII characters are present."""
+    clean = _sanitize_header_value(val, max_len)
+    if not clean or clean.isascii():
+        return clean
+    b64 = base64.b64encode(clean.encode("utf-8")).decode("ascii")
+    return f"=?UTF-8?B?{b64}?="
+
+
+def _sanitize_ascii_header_value(val: str, max_len: int = 512) -> str:
+    return _sanitize_header_value(val, max_len).encode("ascii", "ignore").decode("ascii").strip()
+
+
 class NtfyService:
     """Manages NTFY push settings, outbound notifications, and incoming listener credentials."""
 
@@ -204,7 +217,7 @@ class NtfyService:
     def build_auth_headers(self) -> dict[str, str]:
         mode: NtfyAuthMode = self._state.get("auth_mode", "none")
         if mode == "token" and self._state.get("token"):
-            return {"Authorization": f"Bearer {_sanitize_header_value(str(self._state['token']), 512)}"}
+            return {"Authorization": f"Bearer {_sanitize_ascii_header_value(str(self._state['token']), 512)}"}
         if mode == "basic" and self._state.get("username") and self._state.get("password"):
             raw = f"{self._state['username']}:{self._state['password']}".encode("utf-8")
             return {"Authorization": f"Basic {base64.b64encode(raw).decode('ascii')}"}
@@ -263,14 +276,17 @@ class NtfyService:
 
         clean_title = _sanitize_header_value(title or "IronDock", 120)
         clean_priority = priority or self._state.get("priority", "default")
-        clean_tags = ",".join(_sanitize_header_value(t, 32) for t in (tags or []) if t.strip())
+        clean_tags = ",".join(
+            _sanitize_ascii_header_value(t, 32) for t in (tags or []) if _sanitize_ascii_header_value(t, 32)
+        )
 
         if self.settings.mock_mode or self.settings.irondock_env == "test":
             logger.info("NTFY simulated push [%s/%s] (%s): %s", server_url, topic, clean_priority, clean_title)
             return True, f"Notification NTFY envoyée (mode démo/test) vers {server_url}/{topic}."
 
         headers = self.build_auth_headers()
-        headers["Title"] = clean_title
+        headers["Content-Type"] = "text/plain; charset=utf-8"
+        headers["Title"] = _encode_ntfy_header(clean_title, 120)
         headers["Priority"] = str(clean_priority)
         if clean_tags:
             headers["Tags"] = clean_tags

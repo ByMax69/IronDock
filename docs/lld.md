@@ -284,7 +284,7 @@ Format : `application/json` (UTF-8)
 | :--- | :--- | :--- | :--- |
 | `GET` | `/ntfy/settings` | `admin` | Lit la configuration NTFY sortante/entrante (secrets write-only via `*_set`, statut live de l'écouteur). |
 | `PUT` | `/ntfy/settings` | `admin` | Valide (anti-SSRF), persiste (`/data/ntfy_settings.json` `0600`) et redémarre l'écouteur NTFY entrant. |
-| `POST` | `/ntfy/test` | `admin` | Envoie une notification push NTFY de test sur le topic configuré. |
+| `POST` | `/ntfy/test` | `admin` | Envoie une notification push NTFY de test sur le topic configuré (en-tête `Title` encodé RFC 2047 UTF-8 Base64 si non-ASCII, corps UTF-8). |
 | `GET` | `/workflows` | `viewer+` | Liste les workflows configurés, les 40 dernières exécutions et le statut de l'écouteur NTFY. |
 | `POST` | `/workflows` | `operator+` | Crée un workflow (`manual` / `ntfy` / `alert` + 1 à 10 étapes structurées validées). |
 | `PUT` / `PATCH` | `/workflows/{id}` | `operator+` | Met à jour ou active/met en pause un workflow. |

@@ -19,7 +19,7 @@ from app.services.container_updates_service import (
     parse_image_reference,
 )
 from app.services.docker_service import extract_traefik_urls
-from app.services.ntfy_service import validate_ntfy_server_url, validate_ntfy_topic
+from app.services.ntfy_service import _encode_ntfy_header, validate_ntfy_server_url, validate_ntfy_topic
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -254,6 +254,30 @@ def test_ntfy_settings_rbac_secret_protection_and_test_push(client: TestClient) 
     )
     assert test_res.status_code == 200
     assert test_res.json()["status"] == "ok"
+
+
+def test_ntfy_utf8_title_header_encoded_as_ascii_rfc2047() -> None:
+    """Verify non-ASCII NTFY titles (e.g. em-dash '—', French accents) encode to RFC 2047 ASCII for httpx."""
+    from email.header import decode_header
+    import httpx
+
+    raw_title = "IronDock — Test NTFY éàü"
+    encoded = _encode_ntfy_header(raw_title)
+    assert encoded.isascii()
+    assert encoded.startswith("=?UTF-8?B?")
+
+    # Verify httpx accepts the encoded header without UnicodeEncodeError
+    req = httpx.Request("POST", "https://ntfy.sh/test-topic", headers={"Title": encoded}, content="Succès — OK".encode("utf-8"))
+    assert req.headers["title"] == encoded
+
+    # Verify RFC 2047 decodes back to the exact original UTF-8 title
+    decoded_parts = decode_header(encoded)
+    decoded = "".join(
+        part.decode(charset or "utf-8") if isinstance(part, bytes) else part
+        for part, charset in decoded_parts
+    )
+    assert decoded == raw_title
+    assert _encode_ntfy_header("Plain ASCII Title") == "Plain ASCII Title"
 
 
 # ==============================================================================
