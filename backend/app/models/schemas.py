@@ -1013,6 +1013,9 @@ class NtfyTopicSamplesResponse(BaseModel):
     topic: str
     source: Literal["ntfy_server", "local_cache", "mock"]
     items: list[NtfyTopicNotificationSample] = Field(default_factory=list)
+    total_available: int = 0
+    limit: int = 150
+    has_more: bool = False
     warning: str | None = None
 
 

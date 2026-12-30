@@ -48,6 +48,9 @@ logger = logging.getLogger("irondock.workflows")
 
 MAX_WORKFLOWS = 50
 MAX_RUN_HISTORY = 100
+MAX_STORED_NTFY_SAMPLES = 500
+MAX_NTFY_POLL_BYTES = 4 * 1024 * 1024
+NTFY_SINCE_RE = re.compile(r"^(?:all|\d{1,4}[smhd])$")
 ALERT_TRIGGER_COOLDOWN_SECONDS = 900.0
 SAFE_SNAP_PREFIX_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$")
 ALLOWED_CONTAINER_ACTIONS = {"start", "stop", "restart"}
@@ -219,16 +222,22 @@ def _build_ntfy_sample(
 
 def _dedupe_ntfy_samples(
     samples: list[NtfyTopicNotificationSample],
-    limit: int = 30,
+    limit: int = 150,
+    *,
+    include_topic_in_key: bool = False,
 ) -> list[NtfyTopicNotificationSample]:
     """Deduplicate notifications by normalized (title, first message line), preserving newest order."""
     unique: list[NtfyTopicNotificationSample] = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, ...]] = set()
     for s in samples:
         if not s.suggested_keyword:
             continue
         first_line = next((ln.strip().lower() for ln in s.message.splitlines() if ln.strip()), "")
-        key = (s.title.strip().lower(), first_line)
+        key: tuple[str, ...] = (
+            (s.topic.strip().lower(), s.title.strip().lower(), first_line)
+            if include_topic_in_key
+            else (s.title.strip().lower(), first_line)
+        )
         if key in seen:
             continue
         seen.add(key)
@@ -409,6 +418,11 @@ class WorkflowService:
                 self._workflows[wf.id] = wf
             for run in raw.get("runs", []):
                 self._runs.append(WorkflowRunRecord.model_validate(run))
+            for sample in raw.get("ntfy_samples", [])[:MAX_STORED_NTFY_SAMPLES]:
+                try:
+                    self._recent_ntfy_samples.append(NtfyTopicNotificationSample.model_validate(sample))
+                except Exception:
+                    continue
         except Exception as exc:
             logger.warning("Could not load workflows from %s: %s", self._file, exc)
 
@@ -421,6 +435,7 @@ class WorkflowService:
             payload = {
                 "workflows": [w.model_dump() for w in self._workflows.values()],
                 "runs": [r.model_dump() for r in self._runs[:MAX_RUN_HISTORY]],
+                "ntfy_samples": [s.model_dump() for s in self._recent_ntfy_samples[:MAX_STORED_NTFY_SAMPLES]],
             }
             tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
             try:
@@ -430,6 +445,20 @@ class WorkflowService:
             os.replace(tmp, self._file)
         except OSError as exc:
             logger.debug("Skipping workflows persistence: %s", exc)
+
+    def _remember_ntfy_samples(self, new_samples: list[NtfyTopicNotificationSample], *, persist: bool = True) -> None:
+        if not new_samples:
+            return
+        before_len = len(self._recent_ntfy_samples)
+        before_head = self._recent_ntfy_samples[0].model_dump() if self._recent_ntfy_samples else None
+        self._recent_ntfy_samples = _dedupe_ntfy_samples(
+            new_samples + self._recent_ntfy_samples,
+            limit=MAX_STORED_NTFY_SAMPLES,
+            include_topic_in_key=True,
+        )
+        after_head = self._recent_ntfy_samples[0].model_dump() if self._recent_ntfy_samples else None
+        if persist and (len(self._recent_ntfy_samples) != before_len or after_head != before_head):
+            self._save()
 
     def _validate_steps(self, steps: list[WorkflowStep]) -> None:
         if not steps or len(steps) > 10:
@@ -810,17 +839,18 @@ class WorkflowService:
         global_topics = self.ntfy_service.get_settings().incoming_topics
         sample_topic = normalized_event.topic or (global_topics[0] if global_topics else "direct")
         detected_state = detect_ntfy_notification_state(normalized_event)
-        self._recent_ntfy_samples.insert(
-            0,
-            _build_ntfy_sample(
-                topic=sample_topic,
-                title=normalized_event.title,
-                message=normalized_event.message,
-                tags=normalized_event.tags,
-                timestamp=datetime.now(timezone.utc).isoformat(),
-            ),
+        self._remember_ntfy_samples(
+            [
+                _build_ntfy_sample(
+                    topic=sample_topic,
+                    title=normalized_event.title,
+                    message=normalized_event.message,
+                    tags=normalized_event.tags,
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                )
+            ],
+            persist=True,
         )
-        self._recent_ntfy_samples = self._recent_ntfy_samples[:100]
 
         matched: list[WorkflowDefinition] = []
         topic_mismatch_reasons: list[str] = []
@@ -891,8 +921,14 @@ class WorkflowService:
             message=f"{len(matched)} workflow(s) déclenché(s) suite à l'alerte NTFY ({names}).",
         )
 
-    async def fetch_ntfy_topic_samples(self, topic: str | None = None) -> NtfyTopicSamplesResponse:
-        """Fetch distinct recent notifications for a given NTFY topic (NTFY poll=1 + local ingested cache)."""
+    async def fetch_ntfy_topic_samples(
+        self,
+        topic: str | None = None,
+        *,
+        limit: int = 150,
+        since: str = "all",
+    ) -> NtfyTopicSamplesResponse:
+        """Fetch distinct recent notifications for a given NTFY topic (NTFY poll=1 + persisted local cache)."""
         cfg = self.ntfy_service.get_settings()
         raw_topic = (topic or "").strip() or (cfg.incoming_topics[0] if cfg.incoming_topics else "")
         try:
@@ -900,40 +936,60 @@ class WorkflowService:
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+        clean_since = (since or "all").strip().lower()
+        if not NTFY_SINCE_RE.match(clean_since):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Paramètre 'since' invalide (ex: 'all', '24h', '7d', '30d').",
+            )
+        safe_limit = max(10, min(MAX_STORED_NTFY_SAMPLES, int(limit)))
+
         local_matching = [s for s in self._recent_ntfy_samples if s.topic == clean_topic]
         if self.settings.mock_mode:
             pool = local_matching or list(self._recent_ntfy_samples)
             relabelled = [s.model_copy(update={"topic": clean_topic}) for s in pool]
+            all_unique = _dedupe_ntfy_samples(relabelled, limit=MAX_STORED_NTFY_SAMPLES)
             return NtfyTopicSamplesResponse(
                 topic=clean_topic,
                 source="mock",
-                items=_dedupe_ntfy_samples(relabelled),
+                items=all_unique[:safe_limit],
+                total_available=len(all_unique),
+                limit=safe_limit,
+                has_more=len(all_unique) > safe_limit,
             )
 
         if self.settings.irondock_env == "test":
+            all_unique = _dedupe_ntfy_samples(local_matching, limit=MAX_STORED_NTFY_SAMPLES)
             return NtfyTopicSamplesResponse(
                 topic=clean_topic,
                 source="local_cache",
-                items=_dedupe_ntfy_samples(local_matching),
+                items=all_unique[:safe_limit],
+                total_available=len(all_unique),
+                limit=safe_limit,
+                has_more=len(all_unique) > safe_limit,
             )
 
         try:
             server_url = validate_ntfy_server_url(cfg.server_url)
         except ValueError as exc:
+            all_unique = _dedupe_ntfy_samples(local_matching, limit=MAX_STORED_NTFY_SAMPLES)
             return NtfyTopicSamplesResponse(
                 topic=clean_topic,
                 source="local_cache",
-                items=_dedupe_ntfy_samples(local_matching),
+                items=all_unique[:safe_limit],
+                total_available=len(all_unique),
+                limit=safe_limit,
+                has_more=len(all_unique) > safe_limit,
                 warning=str(exc),
             )
 
-        poll_url = f"{server_url}/{clean_topic}/json?poll=1&since=all"
+        poll_url = f"{server_url}/{clean_topic}/json?poll=1&since={clean_since}"
         auth_headers = {**self.ntfy_service.build_auth_headers(), "Accept-Encoding": "identity"}
         remote_samples: list[NtfyTopicNotificationSample] = []
         warning: str | None = None
         try:
             async with httpx.AsyncClient(
-                timeout=6.0,
+                timeout=12.0,
                 verify=cfg.verify_ssl,
                 follow_redirects=False,
             ) as client:
@@ -946,7 +1002,13 @@ class WorkflowService:
                     else:
                         break
             if 200 <= resp.status_code < 300:
-                raw_text = resp.content[: 512 * 1024].decode("utf-8", errors="ignore")
+                raw_bytes = resp.content
+                if len(raw_bytes) > MAX_NTFY_POLL_BYTES:
+                    # Keep the newest 4 MiB tail and advance past the first partial newline
+                    tail = raw_bytes[-MAX_NTFY_POLL_BYTES:]
+                    nl_idx = tail.find(b"\n")
+                    raw_bytes = tail[nl_idx + 1 :] if nl_idx != -1 else tail
+                raw_text = raw_bytes.decode("utf-8", errors="ignore")
                 for line in reversed(raw_text.splitlines()):
                     if not line.strip():
                         continue
@@ -976,11 +1038,17 @@ class WorkflowService:
         except Exception as exc:
             warning = f"Impossible d'interroger le cache NTFY ({exc})."
 
-        merged = _dedupe_ntfy_samples(remote_samples + local_matching)
+        if remote_samples:
+            self._remember_ntfy_samples(remote_samples, persist=True)
+
+        all_unique = _dedupe_ntfy_samples(remote_samples + local_matching, limit=MAX_STORED_NTFY_SAMPLES)
         return NtfyTopicSamplesResponse(
             topic=clean_topic,
             source="ntfy_server" if remote_samples else "local_cache",
-            items=merged,
+            items=all_unique[:safe_limit],
+            total_available=len(all_unique),
+            limit=safe_limit,
+            has_more=len(all_unique) > safe_limit,
             warning=warning,
         )
 

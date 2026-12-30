@@ -32,10 +32,12 @@ async def list_workflows(
 @router.get("/ntfy-samples", response_model=NtfyTopicSamplesResponse)
 async def get_ntfy_topic_samples(
     topic: str = Query(default="", max_length=64, description="Topic NTFY à inspecter"),
+    limit: int = Query(default=150, ge=10, le=500, description="Nombre maximal de notifications distinctes à retourner"),
+    since: str = Query(default="all", max_length=16, description="Profondeur temporelle NTFY (all, 24h, 7d, 30d...)"),
     _user: AuthenticatedUser = Depends(require_role("operator")),
     services: ServiceContainer = Depends(get_services),
 ) -> NtfyTopicSamplesResponse:
-    return await services.workflow_service.fetch_ntfy_topic_samples(topic=topic)
+    return await services.workflow_service.fetch_ntfy_topic_samples(topic=topic, limit=limit, since=since)
 
 
 @router.post("", response_model=WorkflowDefinition)

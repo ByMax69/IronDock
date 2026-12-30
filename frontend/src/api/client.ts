@@ -308,10 +308,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  getNtfyTopicSamples: (topic?: string) =>
-    request<NtfyTopicSamplesResponse>(
-      `/api/v1/workflows/ntfy-samples${topic ? `?topic=${encodeURIComponent(topic)}` : ""}`
-    ),
+  getNtfyTopicSamples: (topic?: string, opts?: { limit?: number; since?: string }) => {
+    const params = new URLSearchParams();
+    if (topic) params.set("topic", topic);
+    if (opts?.limit) params.set("limit", String(opts.limit));
+    if (opts?.since) params.set("since", opts.since);
+    const qs = params.toString();
+    return request<NtfyTopicSamplesResponse>(`/api/v1/workflows/ntfy-samples${qs ? `?${qs}` : ""}`);
+  },
 
   // --- Container Image Updates ---
   getContainerUpdates: () => request<ContainerUpdatesResponse>("/api/v1/containers/updates"),

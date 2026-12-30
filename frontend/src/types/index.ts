@@ -888,6 +888,9 @@ export interface NtfyTopicSamplesResponse {
   topic: string;
   source: "ntfy_server" | "local_cache" | "mock";
   items: NtfyTopicNotificationSample[];
+  total_available?: number;
+  limit?: number;
+  has_more?: boolean;
   warning?: string | null;
 }
 

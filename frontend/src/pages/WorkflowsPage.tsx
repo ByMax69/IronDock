@@ -11,6 +11,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Send,
   Settings,
   Trash2,
@@ -89,6 +90,11 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
   // Distinct NTFY notifications picker for the keyword field
   const [topicSamples, setTopicSamples] = useState<NtfyTopicNotificationSample[]>([]);
   const [samplesTopicLoaded, setSamplesTopicLoaded] = useState<string>("");
+  const [samplesLimit, setSamplesLimit] = useState<number>(150);
+  const [samplesTotalAvailable, setSamplesTotalAvailable] = useState<number>(0);
+  const [samplesHasMore, setSamplesHasMore] = useState<boolean>(false);
+  const [sampleSearch, setSampleSearch] = useState<string>("");
+  const [sampleStateFilter, setSampleStateFilter] = useState<"all" | "down" | "up" | "unknown">("all");
   const [loadingSamples, setLoadingSamples] = useState(false);
   const [samplesWarning, setSamplesWarning] = useState<string | null>(null);
   const [showKeywordPicker, setShowKeywordPicker] = useState(false);
@@ -119,29 +125,37 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
 
   const effectiveSampleTopic = (ntfyTopic.trim() || data?.ntfy_listener.topics?.[0] || data?.ntfy_listener.topic || "").trim();
 
-  const fetchTopicSamples = useCallback(async (topic: string) => {
+  const fetchTopicSamples = useCallback(async (topic: string, limitOverride?: number) => {
     const clean = topic.trim();
     if (!clean) {
       setTopicSamples([]);
       setSamplesTopicLoaded("");
+      setSamplesTotalAvailable(0);
+      setSamplesHasMore(false);
       setSamplesWarning(null);
       return;
     }
+    const targetLimit = limitOverride ?? samplesLimit;
     setLoadingSamples(true);
     setSamplesWarning(null);
     try {
-      const res = await api.getNtfyTopicSamples(clean);
-      setTopicSamples(res.items || []);
+      const res = await api.getNtfyTopicSamples(clean, { limit: targetLimit, since: "all" });
+      const items = res.items || [];
+      setTopicSamples(items);
       setSamplesTopicLoaded(res.topic);
+      setSamplesTotalAvailable(res.total_available ?? items.length);
+      setSamplesHasMore(Boolean(res.has_more));
       setSamplesWarning(res.warning || null);
     } catch (err: any) {
       setTopicSamples([]);
       setSamplesTopicLoaded(clean);
+      setSamplesTotalAvailable(0);
+      setSamplesHasMore(false);
       setSamplesWarning(err?.message || "Impossible de récupérer les notifications de ce topic.");
     } finally {
       setLoadingSamples(false);
     }
-  }, []);
+  }, [samplesLimit]);
 
   // Auto-load distinct notifications when topic is entered/changed in the Workflow Builder
   useEffect(() => {
@@ -759,133 +773,230 @@ export const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ onOpenSettings }) 
                     </div>
 
                     {showKeywordPicker && effectiveSampleTopic && (
-                      <div className="mt-1.5 max-h-64 overflow-y-auto rounded-lg border border-pf-blue/40 bg-white dark:bg-slate-900 shadow-lg divide-y divide-slate-100 dark:divide-slate-800 z-20">
-                        <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                          <span>
-                            Notifications distinctes sur « {effectiveSampleTopic} » ({topicSamples.length})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setShowKeywordPicker(false)}
-                            className="text-slate-400 hover:text-slate-200"
-                          >
-                            Fermer ✕
-                          </button>
+                      <div className="mt-1.5 rounded-lg border border-pf-blue/40 bg-white dark:bg-slate-900 shadow-lg overflow-hidden z-20">
+                        {/* Sticky Picker Header + Depth Controls + Search/State Filter */}
+                        <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-700 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                            <span>
+                              Notifications distinctes sur « {effectiveSampleTopic} » ({topicSamples.length}
+                              {samplesTotalAvailable > topicSamples.length ? ` / ${samplesTotalAvailable}` : ""})
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[10px] normal-case font-normal text-slate-400">Profondeur :</span>
+                              {[50, 150, 300, 500].map((lim) => (
+                                <button
+                                  key={lim}
+                                  type="button"
+                                  disabled={loadingSamples}
+                                  onClick={() => {
+                                    setSamplesLimit(lim);
+                                    fetchTopicSamples(effectiveSampleTopic, lim);
+                                  }}
+                                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition ${
+                                    samplesLimit === lim
+                                      ? "border-pf-blue bg-pf-blue text-white font-bold"
+                                      : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-pf-blue"
+                                  }`}
+                                >
+                                  {lim}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => setShowKeywordPicker(false)}
+                                className="ml-1 text-slate-400 hover:text-slate-200"
+                              >
+                                Fermer ✕
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="relative flex-1 min-w-[180px]">
+                              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="text"
+                                value={sampleSearch}
+                                onChange={(e) => setSampleSearch(e.target.value)}
+                                placeholder="Filtrer dans l'historique (titre, message, tag)..."
+                                className="w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 pl-7 pr-2 py-1 text-[11px]"
+                              />
+                            </div>
+                            <div className="flex items-center gap-1">
+                              {(
+                                [
+                                  { id: "all", label: "Tous" },
+                                  { id: "down", label: "DOWN" },
+                                  { id: "up", label: "UP" },
+                                  { id: "unknown", label: "INFO" },
+                                ] as const
+                              ).map((stOpt) => (
+                                <button
+                                  key={stOpt.id}
+                                  type="button"
+                                  onClick={() => setSampleStateFilter(stOpt.id)}
+                                  className={`rounded px-2 py-1 text-[10px] font-semibold border transition ${
+                                    sampleStateFilter === stOpt.id
+                                      ? "border-pf-blue bg-pf-blue text-white"
+                                      : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                  }`}
+                                >
+                                  {stOpt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                         </div>
 
-                        {loadingSamples ? (
-                          <div className="px-3 py-4 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
-                            <RefreshCw className="h-3.5 w-3.5 animate-spin text-pf-blue-light" />
-                            Récupération des notifications du topic {effectiveSampleTopic}...
-                          </div>
-                        ) : (
-                          <>
-                            {samplesWarning && (
-                              <div className="px-3 py-1.5 text-[11px] text-amber-600 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/40">
-                                {samplesWarning}
-                              </div>
-                            )}
-                            {(() => {
-                              const needle = matchText.trim().toLowerCase();
-                              const filtered = needle
-                                ? topicSamples.filter((s) =>
-                                    `${s.title} ${s.message} ${s.tags.join(" ")}`.toLowerCase().includes(needle)
-                                  )
-                                : topicSamples;
-                              const displayed = filtered.length > 0 ? filtered : topicSamples;
+                        <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                          {loadingSamples ? (
+                            <div className="px-3 py-5 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+                              <RefreshCw className="h-3.5 w-3.5 animate-spin text-pf-blue-light" />
+                              Récupération des notifications du topic {effectiveSampleTopic} (jusqu&apos;à {samplesLimit})...
+                            </div>
+                          ) : (
+                            <>
+                              {samplesWarning && (
+                                <div className="px-3 py-1.5 text-[11px] text-amber-600 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/40">
+                                  {samplesWarning}
+                                </div>
+                              )}
+                              {(() => {
+                                const searchNeedle = (sampleSearch.trim() || matchText.trim()).toLowerCase();
+                                const stateFiltered =
+                                  sampleStateFilter === "all"
+                                    ? topicSamples
+                                    : topicSamples.filter((s) => s.state === sampleStateFilter);
+                                const textFiltered = searchNeedle
+                                  ? stateFiltered.filter((s) =>
+                                      `${s.title} ${s.message} ${s.tags.join(" ")}`.toLowerCase().includes(searchNeedle)
+                                    )
+                                  : stateFiltered;
+                                const displayed =
+                                  sampleSearch.trim() || sampleStateFilter !== "all"
+                                    ? textFiltered
+                                    : textFiltered.length > 0
+                                    ? textFiltered
+                                    : stateFiltered;
 
-                              if (displayed.length === 0) {
-                                return (
-                                  <div className="px-3 py-4 text-center text-xs text-slate-500">
-                                    Aucune notification récente trouvée sur ce topic. Vous pouvez saisir un mot-clé manuellement.
-                                  </div>
-                                );
-                              }
-
-                              return displayed.map((sample, sIdx) => {
-                                const firstLine = sample.message.split("\n").find((l) => l.trim())?.trim() || "";
-                                const hasDistinctMessage =
-                                  Boolean(sample.title) && Boolean(firstLine) && firstLine !== sample.title;
-                                return (
-                                  <div
-                                    key={`${sample.title}-${firstLine}-${sIdx}`}
-                                    onClick={() => {
-                                      setMatchText(sample.suggested_keyword);
-                                      setShowKeywordPicker(false);
-                                    }}
-                                    role="button"
-                                    tabIndex={0}
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Enter" || e.key === " ") {
-                                        e.preventDefault();
-                                        setMatchText(sample.suggested_keyword);
-                                        setShowKeywordPicker(false);
-                                      }
-                                    }}
-                                    className="px-3 py-2 hover:bg-pf-blue/10 cursor-pointer transition space-y-1"
-                                  >
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex items-center gap-1.5 min-w-0">
-                                        <span
-                                          className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold shrink-0 ${
-                                            sample.state === "down"
-                                              ? "bg-red-100 text-red-700 dark:bg-red-950/70 dark:text-red-300"
-                                              : sample.state === "up"
-                                              ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
-                                              : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                                          }`}
-                                        >
-                                          {sample.state === "down" ? "DOWN" : sample.state === "up" ? "UP" : "INFO"}
-                                        </span>
-                                        <span className="font-semibold text-slate-900 dark:text-white truncate">
-                                          {sample.title || firstLine}
-                                        </span>
-                                      </div>
-                                      <div className="flex items-center gap-1.5 shrink-0">
-                                        {hasDistinctMessage && (
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setMatchText(firstLine.slice(0, 128));
-                                              setShowKeywordPicker(false);
-                                            }}
-                                            title="Utiliser le message comme mot-clé plutôt que le titre"
-                                            className="rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300 hover:border-pf-blue hover:text-pf-blue"
-                                          >
-                                            Prendre message
-                                          </button>
-                                        )}
-                                        {sample.timestamp && (
-                                          <span className="font-mono text-[10px] text-slate-400">
-                                            {formatDate(sample.timestamp)}
-                                          </span>
-                                        )}
-                                      </div>
+                                if (displayed.length === 0) {
+                                  return (
+                                    <div className="px-3 py-5 text-center text-xs text-slate-500">
+                                      {topicSamples.length > 0
+                                        ? "Aucune notification ne correspond à ce filtre. Effacez la recherche ou augmentez la profondeur ci-dessus."
+                                        : "Aucune notification récente trouvée sur ce topic. Vous pouvez saisir un mot-clé manuellement."}
                                     </div>
-                                    {sample.message && sample.message !== sample.title && (
-                                      <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
-                                        {sample.message}
-                                      </p>
-                                    )}
-                                    {sample.tags.length > 0 && (
-                                      <div className="flex flex-wrap gap-1">
-                                        {sample.tags.map((t) => (
-                                          <span
-                                            key={t}
-                                            className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-500 dark:text-slate-400"
-                                          >
-                                            #{t}
-                                          </span>
-                                        ))}
+                                  );
+                                }
+
+                                return (
+                                  <>
+                                    {displayed.map((sample, sIdx) => {
+                                      const firstLine = sample.message.split("\n").find((l) => l.trim())?.trim() || "";
+                                      const hasDistinctMessage =
+                                        Boolean(sample.title) && Boolean(firstLine) && firstLine !== sample.title;
+                                      return (
+                                        <div
+                                          key={`${sample.title}-${firstLine}-${sIdx}`}
+                                          onClick={() => {
+                                            setMatchText(sample.suggested_keyword);
+                                            setShowKeywordPicker(false);
+                                          }}
+                                          role="button"
+                                          tabIndex={0}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter" || e.key === " ") {
+                                              e.preventDefault();
+                                              setMatchText(sample.suggested_keyword);
+                                              setShowKeywordPicker(false);
+                                            }
+                                          }}
+                                          className="px-3 py-2 hover:bg-pf-blue/10 cursor-pointer transition space-y-1"
+                                        >
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                              <span
+                                                className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold shrink-0 ${
+                                                  sample.state === "down"
+                                                    ? "bg-red-100 text-red-700 dark:bg-red-950/70 dark:text-red-300"
+                                                    : sample.state === "up"
+                                                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
+                                                    : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                                                }`}
+                                              >
+                                                {sample.state === "down" ? "DOWN" : sample.state === "up" ? "UP" : "INFO"}
+                                              </span>
+                                              <span className="font-semibold text-slate-900 dark:text-white truncate">
+                                                {sample.title || firstLine}
+                                              </span>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                              {hasDistinctMessage && (
+                                                <button
+                                                  type="button"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setMatchText(firstLine.slice(0, 128));
+                                                    setShowKeywordPicker(false);
+                                                  }}
+                                                  title="Utiliser le message comme mot-clé plutôt que le titre"
+                                                  className="rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300 hover:border-pf-blue hover:text-pf-blue"
+                                                >
+                                                  Prendre message
+                                                </button>
+                                              )}
+                                              {sample.timestamp && (
+                                                <span className="font-mono text-[10px] text-slate-400">
+                                                  {formatDate(sample.timestamp)}
+                                                </span>
+                                              )}
+                                            </div>
+                                          </div>
+                                          {sample.message && sample.message !== sample.title && (
+                                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                                              {sample.message}
+                                            </p>
+                                          )}
+                                          {sample.tags.length > 0 && (
+                                            <div className="flex flex-wrap gap-1">
+                                              {sample.tags.map((t) => (
+                                                <span
+                                                  key={t}
+                                                  className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-500 dark:text-slate-400"
+                                                >
+                                                  #{t}
+                                                </span>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+
+                                    {(samplesHasMore || samplesLimit < 500) && (
+                                      <div className="px-3 py-2 bg-slate-50/80 dark:bg-slate-800/50 text-center">
+                                        <button
+                                          type="button"
+                                          disabled={loadingSamples}
+                                          onClick={() => {
+                                            const nextLimit = samplesLimit < 150 ? 150 : samplesLimit < 300 ? 300 : 500;
+                                            setSamplesLimit(nextLimit);
+                                            fetchTopicSamples(effectiveSampleTopic, nextLimit);
+                                          }}
+                                          className="inline-flex items-center gap-1.5 rounded border border-pf-blue/50 bg-pf-blue/10 px-3 py-1 text-[11px] font-semibold text-pf-blue dark:text-pf-blue-light hover:bg-pf-blue hover:text-white transition"
+                                        >
+                                          <RefreshCw className={`h-3 w-3 ${loadingSamples ? "animate-spin" : ""}`} />
+                                          Remonter plus loin (charger jusqu&apos;à{" "}
+                                          {samplesLimit < 150 ? 150 : samplesLimit < 300 ? 300 : 500} notifications)
+                                        </button>
                                       </div>
                                     )}
-                                  </div>
+                                  </>
                                 );
-                              });
-                            })()}
-                          </>
-                        )}
+                              })()}
+                            </>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>

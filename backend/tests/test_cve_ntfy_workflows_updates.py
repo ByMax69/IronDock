@@ -1151,3 +1151,47 @@ def test_ntfy_per_topic_incoming_secrets_isolation_and_vm_stop_actions(client: T
     )
     assert cleared.status_code == 200
     assert cleared.json()["incoming_topic_secrets_set"] == ["topic-beta"]
+
+
+def test_ntfy_topic_samples_deep_history_limit_and_since_validation(client: TestClient) -> None:
+    """Verify /workflows/ntfy-samples supports >30 distinct notifications (up to 500), pagination metadata, and strict since validation."""
+    op_h = _login_headers(client, "operator", "operator123!")
+
+    # Reject invalid 'since' parameter (anti-query injection)
+    bad_since = client.get("/api/v1/workflows/ntfy-samples?topic=deep-topic&since=all&foo=1", headers=op_h)
+    assert bad_since.status_code == 200
+    assert client.get("/api/v1/workflows/ntfy-samples?topic=deep-topic&since=../evil", headers=op_h).status_code == 400
+    assert client.get("/api/v1/workflows/ntfy-samples?topic=deep-topic&since=999999d", headers=op_h).status_code == 400
+
+    # Ingest 45 distinct notifications on 'deep-topic' (previously capped at 30)
+    for i in range(45):
+        r = client.post(
+            "/api/v1/workflows/ntfy-ingest",
+            json={
+                "topic": "deep-topic",
+                "title": f"[DOWN] Service-{i:02d}",
+                "message": f"Alerte historique numéro {i:02d}",
+                "tags": ["red_circle"],
+            },
+            headers=op_h,
+        )
+        assert r.status_code == 200
+
+    # Requesting limit=20 reports has_more=True and total_available=45
+    page_small = client.get("/api/v1/workflows/ntfy-samples?topic=deep-topic&limit=20&since=all", headers=op_h)
+    assert page_small.status_code == 200
+    body_small = page_small.json()
+    assert len(body_small["items"]) == 20
+    assert body_small["total_available"] == 45
+    assert body_small["has_more"] is True
+    assert body_small["limit"] == 20
+
+    # Requesting default/deep limit=150 returns all 45 distinct notifications (newest first)
+    page_full = client.get("/api/v1/workflows/ntfy-samples?topic=deep-topic&limit=150&since=30d", headers=op_h)
+    assert page_full.status_code == 200
+    body_full = page_full.json()
+    assert len(body_full["items"]) == 45
+    assert body_full["total_available"] == 45
+    assert body_full["has_more"] is False
+    assert body_full["items"][0]["title"] == "[DOWN] Service-44"
+    assert body_full["items"][-1]["title"] == "[DOWN] Service-00"
